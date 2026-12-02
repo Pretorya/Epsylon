@@ -39,7 +39,12 @@ describe("epsylon", () => {
 
   it.each(steps.map((step) => step.name))("%s --json prints valid JSON", async (name) => {
     const { stdout, exitCode } = await run(name, "--json");
-    expect(JSON.parse(stdout)).toEqual({ command: name, status: "not_implemented" });
+    expect(JSON.parse(stdout)).toEqual({
+      schemaVersion: 1,
+      command: name,
+      status: "not_implemented",
+      errors: [],
+    });
     expect(exitCode).toBe(EXIT_NOT_IMPLEMENTED);
   });
 });
