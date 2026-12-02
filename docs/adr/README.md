@@ -15,6 +15,8 @@ the French docs when behaviour is implemented.
 | [0001](./0001-canonical-architecture-and-stack.md) | Canonical architecture and stack | Accepted |
 | [0002](./0002-manifest-and-epsylon-yaml.md) | Manifest (`epsylon.yaml`) and validation | Accepted |
 | [0003](./0003-json-output-contract.md) | Machine-readable CLI output (`--json`) | Accepted |
+| [0004](./0004-manifest-v1-and-init.md) | Manifest schema v1 and `init` behaviour | Accepted |
+| [0005](./0005-compliance-check-contract.md) | Compliance `check` contract | Accepted |
 
 ## Format
 
@@ -26,5 +28,5 @@ Each ADR uses:
 - **Consequences** — Trade-offs and follow-ups
 
 ```bash
-# Next number: 0004
+# Next number: 0006
 ```
