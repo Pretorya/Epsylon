@@ -1,0 +1,22 @@
+import type { CommandStep } from "./stub.js";
+
+/** The four MVP commands, in the order a migration runs them. */
+export const steps = [
+  { name: "init", description: "Analyse the repository and write epsylon.yaml" },
+  {
+    name: "plan",
+    description: "Generate the Dockerfile, docker-compose.yml and migration runbook",
+  },
+  { name: "check", description: "Run the compliance checks and print a report" },
+  { name: "deploy", description: "Deploy the generated configuration to a Coolify instance" },
+] as const satisfies readonly CommandStep[];
+
+export type StepName = (typeof steps)[number]["name"];
+
+export function stepByName(name: StepName): CommandStep {
+  const step = steps.find((candidate) => candidate.name === name);
+  if (step === undefined) {
+    throw new Error(`unknown command: ${name}`);
+  }
+  return step;
+}
