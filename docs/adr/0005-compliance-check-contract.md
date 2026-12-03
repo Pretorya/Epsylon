@@ -30,8 +30,16 @@ Each evaluated rule produces:
 | `severity` | Copied from rule definition |
 | `message` | Human-readable summary |
 | `remediation` | From rule when `fail` or `unverifiable` |
+| `evidence` | `static` \| `declared` \| `mixed` — how the rule reached its outcome |
 
 **Semantics**
+
+- **`static`** — conclusion from repo artefacts (compose, files, `package.json`
+  scan) without trusting user declarations.
+- **`declared`** — conclusion from `epsylon.yaml` `compliance.*` or manifest-only
+  fields (cadrage « déclaré »).
+- **`mixed`** — both static and declared inputs; message should state which part
+  failed or is missing.
 
 - **`unverifiable`** — prerequisite missing (often declarative `compliance.*` or
   unknown generated files); distinct from failure.
@@ -58,8 +66,16 @@ per-rule shape above.
 
 ### Human output (MVP)
 
-- **Terminal only** — table or aligned text on stdout; no `COMPLIANCE.md` file.
-- No `--report` flag in MVP; file export may be added later.
+- **Terminal only** — table or aligned text on stdout (include `evidence` column or
+  suffix where helpful); no `COMPLIANCE.md` file.
+- Machine-readable **`--json`** remains the sole structured export at MVP.
+- No `--report` flag in MVP; Markdown file export may be added later.
+
+### Strict mode
+
+See [ADR-0006](./0006-deploy-packaging-and-governance.md): **`check --strict`**
+promotes `unverifiable` outcomes on **error**-severity rules to **`fail`** for
+global status. Default `check` stays permissive for early migration workflows.
 
 ### Inputs
 

@@ -26,8 +26,9 @@ validation, documentation, and tests.
 ### File location and versioning
 
 - Filename: **`epsylon.yaml`** at the **root** of the user repository.
-- Include a **`schemaVersion`** field in the manifest (integer or semver string
-  tied to Epsylon releases — exact field format defined when schema lands).
+- Include a **`schemaVersion`** field in the manifest — a **positive integer**
+  independent of the npm package version. Format and v1 fields are normative in
+  [ADR-0004](./0004-manifest-v1-and-init.md).
 - Breaking manifest changes require a major **package** semver bump and a
   migration note in the changelog.
 
@@ -48,16 +49,18 @@ implemented with Zod; this ADR fixes responsibilities only:
 Secrets **never** appear in `epsylon.yaml`. They are referenced by name only
 and supplied via Coolify or environment at deploy time.
 
-### Merge semantics (`init`)
+### `init` semantics (`init`)
 
-- Detectors contribute **fragments**; the manifest layer merges them with
-  documented precedence (later detectors may not overwrite user-edited fields on
-  re-run — behaviour: **do not overwrite existing `epsylon.yaml` without
-  `--force`**; flag to be added with `init` implementation).
+Normative behaviour is defined in [ADR-0004](./0004-manifest-v1-and-init.md):
+
+- Detectors contribute **fragments** merged in memory **only on first write**.
+- If `epsylon.yaml` already exists, **`init` refuses** (exit `1`) unless
+  **`--force`**, which replaces the entire file with a fresh detection run.
+- **No partial merge** on re-init in MVP.
 
 ## Consequences
 
 - Zod adds a runtime dependency; acceptable for a Node-distributed CLI.
 - JSON Schema export may need `zod-to-json-schema` or equivalent dev dependency.
-- Example repos under `test/fixtures/` (or dedicated `examples/`) become the
-  contract tests alongside Zod.
+- Example repos under `test/fixtures/<scenario>/` only (ADR-0004) become contract
+  tests alongside Zod.

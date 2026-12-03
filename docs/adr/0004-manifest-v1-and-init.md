@@ -5,7 +5,7 @@
 | **Status** | Accepted |
 | **Date** | 2026-12-02 |
 | **Depends on** | [ADR-0002](./0002-manifest-and-epsylon-yaml.md) |
-| **Defers** | Compliance **report** semantics → planned ADR-0005 (choices recorded in §Deferred) |
+| **See also** | [ADR-0005](./0005-compliance-check-contract.md), [ADR-0006](./0006-deploy-packaging-and-governance.md) |
 
 ## Context
 
@@ -34,9 +34,10 @@ the Epsylon repo.
 | No `epsylon.yaml` | Run detectors, validate, write file | `0` / JSON success |
 | `epsylon.yaml` already exists | **Refuse**; print path and hint to use `--force` | `1` / JSON error |
 | `epsylon init --force` | Replace file entirely from fresh detection (no merge) | `0` or `1` |
+| Repo is not Next.js (MVP scope) | Do not write; `UNSUPPORTED_STACK` | `1` |
 
 Detectors do **not** perform partial merges on re-init in MVP; user edits are
-protected by the default refuse behaviour.
+protected by the default refuse behaviour. Unsupported stacks: [ADR-0006](./0006-deploy-packaging-and-governance.md).
 
 **Flags (MVP):**
 
@@ -98,7 +99,7 @@ vercel:
     unstableCache: boolean
   vendorServices:
     - package: string         # e.g. @vercel/kv
-      blocking: boolean       # true for kv/blob/postgres analytics per cadrage
+      impact: blocking | advisory   # blocking = hard migration stop; advisory = runbook only
   routing:
     redirects: object[]       # verbatim JSON-shaped entries from vercel.json
     headers: object[]
@@ -174,20 +175,6 @@ For a fixture matching `test/fixtures/next-postgres-vercel-minimal/`:
   known crons or vendor packages).
 - Second `init` without `--force` exits non-zero and leaves the file unchanged.
 
-## Deferred to ADR-0005 (`check`)
-
-The following were decided in the same workshop but **out of scope** for this
-ADR; they govern `check` only and will be recorded in ADR-0005:
-
-| Topic | Choice |
-| --- | --- |
-| Per-rule outcomes | `pass` \| `fail` \| `unverifiable` \| `not_applicable` + severity in bundled YAML |
-| Global status / exit | `error` if any rule **fails** with severity `error`; `partial` if only warnings fail; else `success` |
-| Human output | Terminal table only at MVP (no `COMPLIANCE.md` file) |
-
-Manifest v1 includes the fields those rules read (`compliance`, generated files
-paths in later ADRs); it does not define evaluators.
-
 ## Consequences
 
 **Positive**
@@ -207,4 +194,4 @@ paths in later ADRs); it does not define evaluators.
 
 - Implement `manifestV1Schema` and wire `init --force` refusal.
 - Add the three `test/fixtures/*` trees when detectors exist.
-- Author [ADR-0005](./0005-compliance-check-contract.md) for rules and reporting.
+- Map `impact: blocking` vendor packages to prominent `MIGRATION.md` sections.

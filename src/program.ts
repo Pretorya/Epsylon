@@ -41,13 +41,23 @@ export function buildProgram(io: ProgramIO = processIO): Command {
     .configureOutput({ writeOut: io.writeOut, writeErr: io.writeErr });
 
   for (const step of steps) {
-    program
+    const cmd = program
       .command(step.name)
       .description(step.description)
-      .option("--json", "print machine-readable JSON output")
-      .action((options: { json?: boolean }) => {
-        process.exitCode = notImplemented(step.name, options.json === true, io);
-      });
+      .option("--json", "print machine-readable JSON output");
+
+    if (step.name === "init") {
+      cmd
+        .option("--force", "overwrite an existing epsylon.yaml")
+        .option("--cwd <path>", "analyse another directory", process.cwd());
+    }
+    if (step.name === "check") {
+      cmd.option("--strict", "treat unverifiable error-severity rules as failures (for CI)");
+    }
+
+    cmd.action((options: { json?: boolean }) => {
+      process.exitCode = notImplemented(step.name, options.json === true, io);
+    });
   }
 
   return program;

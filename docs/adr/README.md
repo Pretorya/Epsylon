@@ -17,6 +17,17 @@ the French docs when behaviour is implemented.
 | [0003](./0003-json-output-contract.md) | Machine-readable CLI output (`--json`) | Accepted |
 | [0004](./0004-manifest-v1-and-init.md) | Manifest schema v1 and `init` behaviour | Accepted |
 | [0005](./0005-compliance-check-contract.md) | Compliance `check` contract | Accepted |
+| [0006](./0006-deploy-packaging-and-governance.md) | Deploy auth, npm `rules/`, rule catalogue, `--strict` | Accepted |
+
+## Implementation readiness
+
+| Milestone | ADRs | Notes |
+| --- | --- | --- |
+| `init` + Zod | 0002, 0004, 0006 | Refuse/`--force`, `UNSUPPORTED_STACK`, `impact` on vendor services |
+| `plan` | 0001, 0004 | Output under `.epsylon/` |
+| `check` | 0005, 0006 | `evidence`, bundled `rules/`, `--strict`, rule IDs |
+| `deploy` | 0001, 0006 | `COOLIFY_TOKEN`, Compose update by UUID |
+| Release | 0006 | `files` includes `dist` + `rules` |
 
 ## Format
 
@@ -28,5 +39,5 @@ Each ADR uses:
 - **Consequences** — Trade-offs and follow-ups
 
 ```bash
-# Next number: 0006
+# Next number: 0007
 ```

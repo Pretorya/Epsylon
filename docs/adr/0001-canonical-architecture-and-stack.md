@@ -99,7 +99,8 @@ src/
 ```
 
 Bundled compliance rule files live at **`rules/*.yaml`** at package root (shipped
-in the npm tarball alongside `dist/`).
+in the npm tarball via `package.json` `files`: `dist` and `rules` — see
+[ADR-0006](./0006-deploy-packaging-and-governance.md)).
 
 ### Generated artefacts in the user repo
 
@@ -145,7 +146,5 @@ progressively and must align with ADRs.
 
 **Follow-ups**
 
-- Record JSON envelope details in ADR-0003.
-- Record manifest fields in ADR-0002.
-- Add first `rules/*.yaml` and rule IDs when implementing `check`.
+- Implement bundled `rules/*.yaml` per [ADR-0006](./0006-deploy-packaging-and-governance.md).
 - NPM package name availability (`epsylon`) remains a release checklist item.
