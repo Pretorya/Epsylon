@@ -1,0 +1,161 @@
+import * as z from "zod";
+
+/**
+ * Manifest v1 for `epsylon.yaml` (ADR-0002, ADR-0004, ADR-0006).
+ * `check` decides whether a region is in the EU; this schema only checks shape.
+ * Non-EU codes stay valid so that rule can fail them.
+ */
+
+/** Manifest format version. Independent of the npm package and the CLI envelope. */
+export const MANIFEST_SCHEMA_VERSION = 1 as const;
+
+const iso3166Alpha2 = z
+  .string()
+  .regex(/^[A-Z]{2}$/, { error: "region must be an ISO 3166-1 alpha-2 code" });
+
+const envVarName = z
+  .string()
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, { error: "environment variable name is invalid" });
+
+/** JSON object, used for vercel.json redirects and headers copied verbatim. */
+const jsonObject = z.record(z.string(), z.json());
+
+const coolifyApiUrl = z.url().refine(
+  (value) => {
+    const url = new URL(value);
+    return url.username === "" && url.password === "";
+  },
+  { error: "apiUrl must not include credentials" },
+);
+
+const projectSchema = z.strictObject({
+  name: z.string().min(1),
+  root: z.string().min(1),
+});
+
+const stackSchema = z.strictObject({
+  framework: z.literal("nextjs", { error: "framework must be nextjs" }),
+  nextVersion: z.string().min(1).nullable(),
+  packageManager: z.enum(["npm", "pnpm", "yarn", "bun", "unknown"], {
+    error: "packageManager must be npm, pnpm, yarn, bun, or unknown",
+  }),
+});
+
+const databaseSchema = z.strictObject({
+  postgres: z.strictObject({
+    detected: z.boolean(),
+    hints: z.strictObject({
+      envVarNames: z.array(envVarName),
+    }),
+  }),
+});
+
+const environmentSchema = z.strictObject({
+  variables: z.array(
+    z.strictObject({
+      name: envVarName,
+      required: z.boolean(),
+      secret: z.boolean().meta({
+        description:
+          "True when the value must stay out of the repo. The value itself is never stored.",
+      }),
+    }),
+  ),
+});
+
+const complianceSchema = z.strictObject({
+  hosting: z.strictObject({
+    region: iso3166Alpha2.nullable().meta({
+      description:
+        "ISO 3166-1 alpha-2 country code, or null until the user sets it. A non-EU code is valid here.",
+    }),
+  }),
+  backup: z
+    .strictObject({
+      destinationRegion: z.string().min(1).nullable(),
+    })
+    .optional(),
+  logging: z
+    .strictObject({
+      retentionDays: z.number().int().nonnegative().nullable(),
+    })
+    .optional(),
+});
+
+const cronSchema = z.strictObject({
+  path: z.string().min(1),
+  schedule: z.string().min(1),
+});
+
+const vendorServiceSchema = z.strictObject({
+  package: z.string().min(1),
+  impact: z
+    .enum(["blocking", "advisory"], {
+      error: "impact must be blocking or advisory",
+    })
+    .meta({
+      description:
+        "blocking means the migration cannot finish without a replacement. advisory is runbook-only.",
+    }),
+});
+
+const vercelSchema = z.strictObject({
+  projectDetected: z.boolean(),
+  crons: z.array(cronSchema),
+  edge: z.strictObject({
+    edgeRoutes: z.array(z.string().min(1)),
+    middleware: z.boolean(),
+  }),
+  images: z.strictObject({
+    usesNextImage: z.boolean(),
+  }),
+  cache: z.strictObject({
+    isrSignals: z.array(z.string().min(1)),
+    unstableCache: z.boolean(),
+  }),
+  vendorServices: z.array(vendorServiceSchema),
+  routing: z.strictObject({
+    redirects: z.array(jsonObject),
+    headers: z.array(jsonObject),
+  }),
+});
+
+const targetSchema = z.strictObject({
+  coolify: z.strictObject({
+    apiUrl: coolifyApiUrl.nullable().meta({
+      description: "Coolify API base URL. No token and no userinfo.",
+    }),
+    teamSlug: z.string().min(1).nullable(),
+    applicationUuid: z.uuid().nullable(),
+  }),
+});
+
+export const manifestV1Schema = z
+  .strictObject({
+    schemaVersion: z.literal(MANIFEST_SCHEMA_VERSION, { error: "schemaVersion must be 1" }).meta({
+      description: "Manifest format version. Independent of the npm package version.",
+    }),
+    project: projectSchema,
+    stack: stackSchema,
+    database: databaseSchema,
+    environment: environmentSchema,
+    compliance: complianceSchema,
+    vercel: vercelSchema,
+    target: targetSchema,
+  })
+  .meta({
+    title: "Epsylon manifest v1",
+    description:
+      "epsylon.yaml written by init and read by plan, check, and deploy. Secrets are names only.",
+  });
+
+export type ManifestV1 = z.infer<typeof manifestV1Schema>;
+
+/** JSON Schema (draft 2020-12) for the manifest file. */
+export function manifestJsonSchema(): Record<string, unknown> {
+  return z.toJSONSchema(manifestV1Schema);
+}
+
+export function serializeManifestJsonSchema(): string {
+  return `${JSON.stringify(manifestJsonSchema(), null, 2)}\n`;
+}
