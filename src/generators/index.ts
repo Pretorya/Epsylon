@@ -1,6 +1,5 @@
 /**
  * Pure generators: manifest to files under `.epsylon/` (ADR-0001).
- * The runbook arrives with `plan`.
  */
 
 export type { GeneratedFile } from "./docker.js";
@@ -11,3 +10,4 @@ export {
   generateDockerFiles,
   generateDockerfile,
 } from "./docker.js";
+export { generateMigration, generatePlanFiles, MIGRATION_RELATIVE_PATH } from "./migration.js";

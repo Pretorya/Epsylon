@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!docs", "!test/fixtures"]
+    "includes": ["**", "!docs", "!test/fixtures", "!test/generators/snapshots"]
   },
   "formatter": {
     "indentStyle": "space",

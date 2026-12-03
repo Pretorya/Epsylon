@@ -38,12 +38,12 @@ describe("epsylon", () => {
     };
 
     expect(flags("init")).toEqual(["--json", "--force", "--cwd"]);
-    expect(flags("plan")).toEqual(["--json"]);
+    expect(flags("plan")).toEqual(["--json", "--cwd"]);
     expect(flags("check")).toEqual(["--json", "--strict"]);
     expect(flags("deploy")).toEqual(["--json"]);
   });
 
-  it.each(steps.map((step) => step.name).filter((name) => name !== "init"))(
+  it.each(steps.map((step) => step.name).filter((name) => name !== "init" && name !== "plan"))(
     "%s reports it is not implemented",
     async (name) => {
       const { stdout, stderr, exitCode } = await run(name);
@@ -53,7 +53,7 @@ describe("epsylon", () => {
     },
   );
 
-  it.each(steps.map((step) => step.name).filter((name) => name !== "init"))(
+  it.each(steps.map((step) => step.name).filter((name) => name !== "init" && name !== "plan"))(
     "%s --json prints the envelope only",
     async (name) => {
       const { stdout, stderr, exitCode } = await run(name, "--json");
