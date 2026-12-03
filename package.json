@@ -8,7 +8,8 @@
     "epsylon": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "rules"
   ],
   "engines": {
     "node": ">=24"

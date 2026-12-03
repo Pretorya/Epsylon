@@ -1,0 +1,10 @@
+# Catalogue for rule third-party-data-eu (ADR-0006). SPDX example entries only.
+# Expand during check implementation.
+
+packages:
+  - name: "@vercel/analytics"
+    category: analytics
+    defaultSeverity: warning
+  - name: "@segment/analytics-node"
+    category: analytics
+    defaultSeverity: warning

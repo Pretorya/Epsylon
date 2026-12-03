@@ -30,7 +30,9 @@ pnpm lint
 pnpm build
 ```
 
-Design documents (in French) live in [`docs/`](docs).
+**Architecture (canonical, English):** [`docs/adr/`](docs/adr).
+
+Older design notes (French) live in [`docs/`](docs); they are being aligned with the ADRs.
 
 ## License
 
