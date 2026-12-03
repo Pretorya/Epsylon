@@ -1,0 +1,8 @@
+# Placeholder — evaluator hooks up in src/rules (ADR-0006 catalogue).
+
+id: third-party-data-eu
+severity: warning
+description: Dependencies that send data to non-EU services must be listed.
+remediation: Remove the dependency or confirm an EU data path. See rules/catalog/third-party-saas.yaml.
+evaluator: thirdPartyDataEu
+evidence: static
