@@ -31,11 +31,14 @@ create_milestone() {
     echo "milestone: MVP implementation (already exists)"
     return 0
   fi
-  gh api "repos/${REPO}/milestones" -X POST \
+  if gh api "repos/${REPO}/milestones" -X POST \
     -f title='MVP implementation' \
     -f description='init → plan → check → deploy per docs/adr/README.md' \
-    -f state='open'
-  echo "milestone: MVP implementation (created)"
+    -f state='open'; then
+    echo "milestone: MVP implementation (created)"
+    return 0
+  fi
+  return 1
 }
 
 create_label() {
@@ -44,7 +47,9 @@ create_label() {
     echo "label: $name (already exists)"
     return 0
   fi
-  gh label create "$name" --repo "$REPO" --color "$color" --description "$desc"
+  if ! gh label create "$name" --repo "$REPO" --color "$color" --description "$desc"; then
+  fail "Could not create label $name (403 = wrong gh account; see mvp-github-issues.md)"
+  fi
   echo "label: $name (created)"
 }
 
