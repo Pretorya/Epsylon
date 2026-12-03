@@ -28,7 +28,8 @@ The four MVP commands are implemented on `dev`. Backlog:
 The usable release is
 [v0.1-github-issues.md](../implementation/v0.1-github-issues.md) (issues
 [#38–#43](https://github.com/Pretorya/Epsylon/issues/38)). `deploy` still does not
-ship the Next.js source to Coolify.
+ship the Next.js source. The chosen path is a Docker Compose Application from git
+([coolify-build-context.md](../spikes/coolify-build-context.md)).
 
 Run
 [create-mvp-github-metadata.sh](../../.github/scripts/create-mvp-github-metadata.sh)
