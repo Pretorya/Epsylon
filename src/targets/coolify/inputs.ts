@@ -1,0 +1,280 @@
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { parse } from "yaml";
+import { COMPOSE_RELATIVE_PATH, DOCKERFILE_RELATIVE_PATH } from "../../generators/docker.js";
+import type { ManifestV1 } from "../../manifest/schema.js";
+import { DeployPrerequisiteError } from "../errors.js";
+
+/** Sent to Coolify as the application URL. Never written to the manifest. */
+export const COOLIFY_DOMAIN = "COOLIFY_DOMAIN";
+
+export interface ServiceEnv {
+  key: string;
+  value: string;
+  is_shown_once: boolean;
+}
+
+export interface DeployFiles {
+  composeYaml: string;
+  serviceName: string;
+}
+
+/** `{origin}/api/v1`. A URL that already ends in `/api/v1` is left alone. */
+export function coolifyApiRoot(apiUrl: string): string {
+  let url: URL;
+  try {
+    url = new URL(apiUrl);
+  } catch {
+    throw new DeployPrerequisiteError("Coolify API URL is not a valid URL.");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new DeployPrerequisiteError("Coolify API URL must be http or https.");
+  }
+  if (url.username !== "" || url.password !== "") {
+    throw new DeployPrerequisiteError("Coolify API URL must not include credentials.");
+  }
+  const path = url.pathname.replace(/\/+$/, "");
+  if (path === "/api/v1" || path.endsWith("/api/v1")) {
+    url.pathname = path;
+  } else if (path === "") {
+    url.pathname = "/api/v1";
+  } else {
+    url.pathname = `${path}/api/v1`;
+  }
+  url.search = "";
+  url.hash = "";
+  return url.toString().replace(/\/$/, "");
+}
+
+/** Manifest `apiUrl` wins. `COOLIFY_URL` is the fallback when the manifest value is null. */
+export function resolveApiUrl(manifestUrl: string | null, envUrl: string | undefined): string {
+  if (manifestUrl !== null && manifestUrl !== "") {
+    return manifestUrl;
+  }
+  if (envUrl !== undefined && envUrl.trim() !== "") {
+    return envUrl.trim();
+  }
+  throw new DeployPrerequisiteError(
+    "Set target.coolify.apiUrl or COOLIFY_URL. The manifest value wins when both are set.",
+  );
+}
+
+export function requireToken(env: NodeJS.ProcessEnv): string {
+  const token = env.COOLIFY_TOKEN;
+  if (token === undefined || token.trim() === "") {
+    throw new DeployPrerequisiteError("COOLIFY_TOKEN is not set.");
+  }
+  return token.trim();
+}
+
+/** Force `https://`. Coolify's proxy terminates TLS for that URL. A path is rejected. */
+export function publicHttpsUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.includes("://")) {
+    let url: URL;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      throw new DeployPrerequisiteError("COOLIFY_DOMAIN is not a valid hostname.");
+    }
+    if (url.username !== "" || url.password !== "") {
+      throw new DeployPrerequisiteError("COOLIFY_DOMAIN must not include credentials.");
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      throw new DeployPrerequisiteError("COOLIFY_DOMAIN must be a hostname or an http(s) URL.");
+    }
+    const hasPath =
+      (url.pathname !== "" && url.pathname !== "/") || url.search !== "" || url.hash !== "";
+    if (hasPath) {
+      throw new DeployPrerequisiteError("COOLIFY_DOMAIN must be a hostname, without a path.");
+    }
+    if (url.host === "") {
+      throw new DeployPrerequisiteError("COOLIFY_DOMAIN is not a valid hostname.");
+    }
+    return `https://${url.host}`;
+  }
+  if (
+    trimmed === "" ||
+    trimmed.includes("/") ||
+    trimmed.includes(" ") ||
+    trimmed.includes("@") ||
+    trimmed.includes("?")
+  ) {
+    throw new DeployPrerequisiteError("COOLIFY_DOMAIN must be a hostname, without a path.");
+  }
+  return `https://${trimmed}`;
+}
+
+export function requirePublicUrl(env: NodeJS.ProcessEnv): string {
+  const raw = env[COOLIFY_DOMAIN];
+  if (raw === undefined || raw.trim() === "") {
+    throw new DeployPrerequisiteError(
+      "Set COOLIFY_DOMAIN to the public hostname. Deploy attaches an https:// URL on the Coolify proxy.",
+    );
+  }
+  return publicHttpsUrl(raw);
+}
+
+export function readDeployFiles(cwd: string): DeployFiles {
+  const root = resolve(cwd);
+  const composePath = join(root, COMPOSE_RELATIVE_PATH);
+  const dockerPath = join(root, DOCKERFILE_RELATIVE_PATH);
+  if (!existsSync(composePath)) {
+    throw new DeployPrerequisiteError(
+      `${displayPath(composePath)} was not found. Run epsylon plan first.`,
+    );
+  }
+  if (!existsSync(dockerPath)) {
+    throw new DeployPrerequisiteError(
+      `${displayPath(dockerPath)} was not found. Run epsylon plan first.`,
+    );
+  }
+  const composeYaml = readFileSync(composePath, "utf8");
+  if (composeYaml.trim() === "") {
+    throw new DeployPrerequisiteError(`${displayPath(composePath)} is empty.`);
+  }
+  return { composeYaml, serviceName: appServiceName(composeYaml) };
+}
+
+/**
+ * Values come from the process environment. Secret names are marked `is_shown_once`.
+ * `COOLIFY_TOKEN` is the API credential and is never copied onto the service.
+ * Postgres compose files need `POSTGRES_PASSWORD` even when the manifest omitted it.
+ */
+export function collectServiceEnv(manifest: ManifestV1, env: NodeJS.ProcessEnv): ServiceEnv[] {
+  const missing: string[] = [];
+  const items: ServiceEnv[] = [];
+  const seen = new Set<string>();
+
+  for (const variable of manifest.environment.variables) {
+    if (variable.name === "COOLIFY_TOKEN") {
+      continue;
+    }
+    const value = env[variable.name];
+    if (value === undefined || value === "") {
+      if (variable.required) {
+        missing.push(variable.name);
+      }
+      continue;
+    }
+    items.push({ key: variable.name, value, is_shown_once: variable.secret });
+    seen.add(variable.name);
+  }
+
+  if (manifest.database.postgres.detected && !seen.has("POSTGRES_PASSWORD")) {
+    const password = env.POSTGRES_PASSWORD;
+    if (password === undefined || password === "") {
+      missing.push("POSTGRES_PASSWORD");
+    } else {
+      items.push({ key: "POSTGRES_PASSWORD", value: password, is_shown_once: true });
+    }
+  }
+
+  if (missing.length > 0) {
+    throw new DeployPrerequisiteError(
+      `Missing required environment values: ${missing.join(", ")}. Set them in the process environment. epsylon.yaml stores names only.`,
+    );
+  }
+  return items;
+}
+
+export function selectUuid(
+  items: readonly { uuid: string; name: string }[],
+  override: string | undefined,
+  noun: string,
+  envName: string,
+): string {
+  const chosen = override?.trim();
+  if (chosen !== undefined && chosen !== "") {
+    if (items.length > 0 && !items.some((item) => item.uuid === chosen)) {
+      throw new DeployPrerequisiteError(`${envName} is not visible to this Coolify token.`);
+    }
+    return chosen;
+  }
+  if (items.length === 1) {
+    const only = items[0];
+    if (only === undefined) {
+      throw new DeployPrerequisiteError(`The Coolify token can see no ${noun}.`);
+    }
+    return only.uuid;
+  }
+  if (items.length === 0) {
+    throw new DeployPrerequisiteError(
+      `The Coolify token can see no ${noun}. Create one in Coolify, or set ${envName}.`,
+    );
+  }
+  const sample = items
+    .slice(0, 5)
+    .map((item) => `${item.name} (${item.uuid})`)
+    .join(", ");
+  throw new DeployPrerequisiteError(
+    `The Coolify token can see ${items.length} ${noun}s. Set ${envName} to choose one. Seen: ${sample}.`,
+  );
+}
+
+/** True when Coolify already reports the hostname we are about to attach. */
+export function domainAlreadyAttached(domains: readonly string[], desired: string): boolean {
+  let wanted: string;
+  try {
+    wanted = new URL(desired).host.toLowerCase();
+  } catch {
+    return false;
+  }
+  return domains.some((domain) => hostOf(domain) === wanted);
+}
+
+export function blankToUndefined(value: string | undefined): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
+function hostOf(domain: string): string | undefined {
+  const value = domain.trim();
+  if (value === "") {
+    return undefined;
+  }
+  try {
+    const url = value.includes("://") ? new URL(value) : new URL(`https://${value}`);
+    return url.host.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+function appServiceName(composeYaml: string): string {
+  let document: unknown;
+  try {
+    document = parse(composeYaml);
+  } catch {
+    throw new DeployPrerequisiteError(".epsylon/docker-compose.yml is not valid YAML.");
+  }
+  if (!isRecord(document) || !isRecord(document.services)) {
+    throw new DeployPrerequisiteError(".epsylon/docker-compose.yml has no services.");
+  }
+  const services = document.services;
+  const names = Object.keys(services);
+  const withBuild = names.find((name) => {
+    const service = services[name];
+    return isRecord(service) && Object.hasOwn(service, "build");
+  });
+  const chosen = withBuild ?? names.find((name) => name !== "postgres");
+  if (chosen === undefined) {
+    throw new DeployPrerequisiteError(".epsylon/docker-compose.yml has no application service.");
+  }
+  return chosen;
+}
+
+function displayPath(filePath: string): string {
+  const fromCwd = relative(process.cwd(), filePath);
+  if (fromCwd.startsWith("..") || isAbsolute(fromCwd)) {
+    return filePath;
+  }
+  return fromCwd.split(sep).join("/");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
