@@ -1,5 +1,3 @@
-/**
- * Stack and Vercel detectors. Each module reads the user repo and returns a
- * manifest fragment (ADR-0001). Implementations arrive with `init`.
- */
-export {};
+export { mergeFragments } from "./merge.js";
+export type { StackFragment } from "./stack.js";
+export { detectStack, UNSUPPORTED_STACK, UnsupportedStackError } from "./stack.js";
