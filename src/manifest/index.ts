@@ -3,6 +3,7 @@ export {
   parseManifestYaml,
   readManifestFile,
   serializeManifestYaml,
+  writeApplicationUuid,
   writeManifestFile,
 } from "./document.js";
 export type { ManifestError } from "./errors.js";
