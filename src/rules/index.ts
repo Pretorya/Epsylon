@@ -5,6 +5,15 @@
 
 export type { ThirdPartyPackage } from "./catalog.js";
 export { loadThirdPartyCatalogue } from "./catalog.js";
+export {
+  backupsEu,
+  dataVolumesIdentified,
+  encryptionAtRest,
+  evaluateDeclaredRule,
+  evaluateDeclaredRules,
+  hostingRegionEu,
+  logRetentionBounded,
+} from "./evaluators/declared.js";
 export type { EvaluationInput } from "./evaluators/static.js";
 export {
   databaseNotPublic,

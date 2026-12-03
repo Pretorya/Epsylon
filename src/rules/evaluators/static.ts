@@ -31,7 +31,7 @@ const evaluators: Record<string, StaticEvaluator> = {
   thirdPartyDataEu,
 };
 
-/** Runs rules whose evidence is `static`. Declared and mixed rules are left for later. */
+/** Runs rules whose evidence is `static`. */
 export function evaluateStaticRules(
   rules: readonly RuleDefinition[],
   input: EvaluationInput,
