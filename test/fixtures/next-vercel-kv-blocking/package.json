@@ -1,0 +1,16 @@
+{
+  "name": "next-vercel-kv-blocking",
+  "private": true,
+  "type": "module",
+  "packageManager": "yarn@1.22.22",
+  "scripts": {
+    "dev": "next dev"
+  },
+  "dependencies": {
+    "@vercel/analytics": "1.4.1",
+    "@vercel/kv": "3.0.0",
+    "next": "15.0.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  }
+}

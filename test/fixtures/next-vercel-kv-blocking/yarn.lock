@@ -1,0 +1,5 @@
+# Synthetic lockfile for package-manager detection. Not installable.
+# yarn lockfile v1
+
+next@15.0.0:
+  version "15.0.0"

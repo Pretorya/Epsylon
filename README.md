@@ -31,7 +31,11 @@ pnpm build
 ```
 
 Work happens on branches merged into `dev`, then promoted to `staging` and `main`: see
-[CONTRIBUTING.md](CONTRIBUTING.md). Design documents (in French) live in [`docs/`](docs).
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+**Architecture (canonical, English):** [`docs/adr/`](docs/adr).
+
+Older design notes (French) live in [`docs/`](docs); they are being aligned with the ADRs.
 
 ## License
 

@@ -1,0 +1,9 @@
+{
+  "redirects": [{ "source": "/old", "destination": "/new", "permanent": false }],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [{ "key": "X-Frame-Options", "value": "DENY" }]
+    }
+  ]
+}
