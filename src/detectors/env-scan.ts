@@ -30,7 +30,7 @@ export function scanEnv(cwd: string): EnvUsage {
   }
 
   const referenced = new Set<string>();
-  for (const file of sourceFiles(cwd)) {
+  for (const file of listSourceFiles(cwd)) {
     const text = readFileSync(file, "utf8");
     for (const pattern of SOURCE_PATTERNS) {
       pattern.lastIndex = 0;
@@ -87,7 +87,8 @@ function readExampleNames(filePath: string): string[] {
   }
 }
 
-function sourceFiles(cwd: string): string[] {
+/** Source files under `cwd`, skipping dependencies and build output. */
+export function listSourceFiles(cwd: string): string[] {
   const files: string[] = [];
   walk(cwd, files);
   return files;
