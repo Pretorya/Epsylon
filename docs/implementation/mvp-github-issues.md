@@ -1,8 +1,28 @@
 # MVP implementation — GitHub issues
 
-Track implementation on GitHub under the **MVP implementation** milestone (create with
-[`.github/scripts/create-mvp-github-metadata.sh`](../../.github/scripts/create-mvp-github-metadata.sh)
-if labels/milestone are missing — requires repo admin token).
+Track implementation on GitHub under the **MVP implementation** milestone.
+
+### Metadata (milestone + `area:*` labels)
+
+The Cursor/GitHub **integration** token can open issues but **cannot** create labels or milestones (`403 Resource not accessible by integration`). Use the **repo owner** account:
+
+```bash
+gh auth login          # log in as Pretorya, not cursor[bot]
+gh auth status
+bash .github/scripts/create-mvp-github-metadata.sh
+bash .github/scripts/assign-mvp-issue-labels.sh
+```
+
+If the script still fails, create resources in the UI (see script output) then run only `assign-mvp-issue-labels.sh`.
+
+| Label | Color |
+| --- | --- |
+| `area:foundation` | `#1d76db` |
+| `area:init` | `#0e8a16` |
+| `area:plan` | `#fbca04` |
+| `area:check` | `#d93f0b` |
+| `area:deploy` | `#5319e7` |
+| `type:spike` | `#c5def5` |
 
 | # | GitHub | Title |
 | --- | --- | --- |
