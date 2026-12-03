@@ -6,14 +6,9 @@ export interface CoolifyResource {
   name: string;
 }
 
-export interface CoolifyServiceWrite {
-  uuid: string;
-  domains: readonly string[];
-}
-
-export interface CoolifyUrlBinding {
+export interface CoolifyComposeDomain {
   name: string;
-  url: string;
+  domain: string;
 }
 
 export interface CoolifyEnvBinding {
@@ -22,24 +17,29 @@ export interface CoolifyEnvBinding {
   is_shown_once: boolean;
 }
 
-/** Body for `POST /api/v1/services`. `type` is omitted: it conflicts with raw compose. */
-export interface CoolifyCreateBody {
+/**
+ * Body for `POST /api/v1/applications/public` and `PATCH /api/v1/applications/{uuid}`.
+ * Coolify reads the compose file from the git clone. Do not send `docker_compose_raw`.
+ */
+export interface CoolifyApplicationBody {
   name: string;
-  project_uuid: string;
-  server_uuid: string;
+  project_uuid?: string;
+  server_uuid?: string;
   environment_name?: string;
   environment_uuid?: string;
-  docker_compose_raw: string;
-  instant_deploy: boolean;
-  urls: readonly CoolifyUrlBinding[];
+  git_repository: string;
+  git_branch: string;
+  build_pack: "dockercompose";
+  base_directory: "/";
+  docker_compose_location: string;
+  instant_deploy: true;
+  autogenerate_domain?: false;
+  docker_compose_domains?: readonly CoolifyComposeDomain[];
 }
 
-/** Body for `PATCH /api/v1/services/{uuid}`. Omit `urls` to leave domains untouched. */
-export interface CoolifyUpdateBody {
-  name?: string;
-  docker_compose_raw?: string;
-  instant_deploy?: boolean;
-  urls?: readonly CoolifyUrlBinding[];
+export interface CoolifyApplication {
+  uuid: string;
+  domains: readonly string[];
 }
 
 export interface CoolifyClientOptions {
@@ -50,7 +50,8 @@ export interface CoolifyClientOptions {
 
 /**
  * Coolify v4 HTTP API. The product is v4; the path on that generation is `/api/v1`.
- * See `docs/spikes/coolify-api-v4.md`.
+ * The source path is a Docker Compose application from git. See
+ * `docs/spikes/coolify-build-context.md`.
  */
 export class CoolifyClient {
   readonly apiRoot: string;
@@ -74,24 +75,28 @@ export class CoolifyClient {
     return this.list("/servers", "server");
   }
 
-  createService(body: CoolifyCreateBody): Promise<CoolifyServiceWrite> {
-    return this.send("POST", "/services", body).then(parseServiceWrite);
+  createApplication(body: CoolifyApplicationBody): Promise<{ uuid: string }> {
+    return this.send("POST", "/applications/public", body).then(parseApplicationUuid);
   }
 
-  updateService(uuid: string, body: CoolifyUpdateBody): Promise<CoolifyServiceWrite> {
-    return this.send("PATCH", servicePath(uuid), body).then(parseServiceWrite);
+  updateApplication(uuid: string, body: CoolifyApplicationBody): Promise<{ uuid: string }> {
+    return this.send("PATCH", applicationPath(uuid), body).then(parseApplicationUuid);
   }
 
   upsertEnvs(uuid: string, data: readonly CoolifyEnvBinding[]): Promise<void> {
-    return this.send("PATCH", `${servicePath(uuid)}/envs/bulk`, { data }).then(() => undefined);
+    return this.send("PATCH", `${applicationPath(uuid)}/envs/bulk`, { data }).then(() => undefined);
   }
 
-  async getService(uuid: string): Promise<{ uuid: string }> {
-    const body = await this.send("GET", servicePath(uuid));
-    if (!isRecord(body) || typeof body.uuid !== "string" || body.uuid === "") {
-      throw new DeployFailedError("Coolify did not return a service uuid.");
+  /** `null` when this uuid is not an application. A service uuid from an older deploy is that case. */
+  async findApplication(uuid: string): Promise<CoolifyApplication | null> {
+    try {
+      return parseApplication(await this.send("GET", applicationPath(uuid)));
+    } catch (error) {
+      if (error instanceof DeployFailedError && error.message.startsWith("Coolify API 404")) {
+        return null;
+      }
+      throw error;
     }
-    return { uuid: body.uuid };
   }
 
   private async list(path: string, noun: string): Promise<CoolifyResource[]> {
@@ -146,18 +151,77 @@ export class CoolifyClient {
   }
 }
 
-function servicePath(uuid: string): string {
-  return `/services/${encodeURIComponent(uuid)}`;
+function applicationPath(uuid: string): string {
+  return `/applications/${encodeURIComponent(uuid)}`;
 }
 
-function parseServiceWrite(body: unknown): CoolifyServiceWrite {
+function parseApplicationUuid(body: unknown): { uuid: string } {
   if (!isRecord(body) || typeof body.uuid !== "string" || body.uuid === "") {
-    throw new DeployFailedError("Coolify did not return a service uuid.");
+    throw new DeployFailedError("Coolify did not return an application uuid.");
   }
-  const domains = Array.isArray(body.domains)
-    ? body.domains.filter((domain): domain is string => typeof domain === "string")
-    : [];
-  return { uuid: body.uuid, domains };
+  return { uuid: body.uuid };
+}
+
+function parseApplication(body: unknown): CoolifyApplication {
+  const { uuid } = parseApplicationUuid(body);
+  if (!isRecord(body)) {
+    throw new DeployFailedError("Coolify did not return an application uuid.");
+  }
+  return { uuid, domains: applicationDomains(body) };
+}
+
+/** `fqdn` and `docker_compose_domains` are the domain fields on an application. There is no `domains` array. */
+function applicationDomains(body: Record<string, unknown>): string[] {
+  const domains: string[] = [];
+  pushDomainText(domains, body.fqdn);
+  const composeDomains = body.docker_compose_domains;
+  if (typeof composeDomains === "string") {
+    const parsed = parseJson(composeDomains);
+    if (parsed === undefined) {
+      pushDomainText(domains, composeDomains);
+    } else {
+      pushDomainValue(domains, parsed);
+    }
+  } else {
+    pushDomainValue(domains, composeDomains);
+  }
+  return domains;
+}
+
+function pushDomainValue(domains: string[], value: unknown): void {
+  if (typeof value === "string") {
+    pushDomainText(domains, value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry === "string") {
+        pushDomainText(domains, entry);
+      } else if (isRecord(entry)) {
+        pushDomainText(domains, entry.domain ?? entry.url ?? entry.fqdn);
+      }
+    }
+  }
+}
+
+function pushDomainText(domains: string[], value: unknown): void {
+  if (typeof value !== "string") {
+    return;
+  }
+  for (const part of value.split(",")) {
+    const domain = part.trim();
+    if (domain !== "") {
+      domains.push(domain);
+    }
+  }
+}
+
+function parseJson(value: string): unknown | undefined {
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 function formatApiError(status: number, text: string, token: string): string {

@@ -90,7 +90,7 @@ export async function runDeploy(
 
 function writeHuman(io: ProgramIO, result: TargetDeployResult): void {
   const verb = result.created ? "Created" : "Updated";
-  io.writeOut(`${verb} Coolify service ${result.serviceUuid}.\n`);
+  io.writeOut(`${verb} Coolify application ${result.serviceUuid}.\n`);
   if (result.url !== null) {
     io.writeOut(`Public URL: ${result.url}\n`);
   }
@@ -103,9 +103,9 @@ function saveCreatedUuid(manifestPath: string, serviceUuid: string): void {
   try {
     writeApplicationUuid(manifestPath, serviceUuid);
   } catch (error) {
-    const detail = error instanceof Error ? error.message : "could not save the service uuid";
+    const detail = error instanceof Error ? error.message : "could not save the application uuid";
     throw new DeployFailedError(
-      `Coolify service ${serviceUuid} was created but target.coolify.applicationUuid was not saved. ${detail}`,
+      `Coolify application ${serviceUuid} was created but target.coolify.applicationUuid was not saved. ${detail}`,
     );
   }
 }
@@ -121,7 +121,7 @@ function savedUuidMessage(
     writeApplicationUuid(manifestPath, error.serviceUuid);
   } catch (saveError) {
     const detail =
-      saveError instanceof Error ? saveError.message : "could not save the service uuid";
+      saveError instanceof Error ? saveError.message : "could not save the application uuid";
     return `${error.message} ${detail}`;
   }
   return `${error.message} Saved target.coolify.applicationUuid in ${MANIFEST_FILENAME}.`;
