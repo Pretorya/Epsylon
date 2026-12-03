@@ -19,6 +19,13 @@ the French docs when behaviour is implemented.
 | [0005](./0005-compliance-check-contract.md) | Compliance `check` contract | Accepted |
 | [0006](./0006-deploy-packaging-and-governance.md) | Deploy auth, npm `rules/`, rule catalogue, `--strict` | Accepted |
 
+## Implementation tracking
+
+GitHub backlog: [mvp-github-issues.md](../implementation/mvp-github-issues.md) (issues
+[#4–#18](https://github.com/Pretorya/Epsylon/issues/4)). Run
+[create-mvp-github-metadata.sh](../../.github/scripts/create-mvp-github-metadata.sh)
+once to add milestone `MVP implementation` and `area:*` labels if missing.
+
 ## Implementation readiness
 
 | Milestone | ADRs | Notes |
