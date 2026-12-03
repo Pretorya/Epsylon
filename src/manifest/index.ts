@@ -1,5 +1,21 @@
-/**
- * Manifest schema, parse, and write helpers for `epsylon.yaml` (ADR-0002).
- * The Zod schema is a follow-up; this module marks the layer.
- */
-export {};
+export {
+  MANIFEST_FILENAME,
+  parseManifestYaml,
+  readManifestFile,
+  serializeManifestYaml,
+  writeManifestFile,
+} from "./document.js";
+export type { ManifestError } from "./errors.js";
+export {
+  MANIFEST_INVALID,
+  ManifestValidationError,
+  manifestIssuesToErrors,
+  toJsonPointer,
+} from "./errors.js";
+export type { ManifestV1 } from "./schema.js";
+export {
+  MANIFEST_SCHEMA_VERSION,
+  manifestJsonSchema,
+  manifestV1Schema,
+  serializeManifestJsonSchema,
+} from "./schema.js";
