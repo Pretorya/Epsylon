@@ -1,0 +1,8 @@
+# Placeholder — evaluator hooks up in src/rules (ADR-0006 catalogue).
+
+id: log-retention-bounded
+severity: info
+description: Log retention must be a bounded number of days.
+remediation: Set compliance.logging.retentionDays in epsylon.yaml.
+evaluator: logRetentionBounded
+evidence: declared

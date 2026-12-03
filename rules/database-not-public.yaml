@@ -1,0 +1,8 @@
+# Placeholder — evaluator hooks up in src/rules (ADR-0006 catalogue).
+
+id: database-not-public
+severity: error
+description: The database must not listen on a public port.
+remediation: Remove host port mappings for the database service in .epsylon/docker-compose.yml.
+evaluator: databaseNotPublic
+evidence: static
