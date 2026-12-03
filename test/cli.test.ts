@@ -43,22 +43,28 @@ describe("epsylon", () => {
     expect(flags("deploy")).toEqual(["--json"]);
   });
 
-  it.each(steps.map((step) => step.name))("%s reports it is not implemented", async (name) => {
-    const { stdout, stderr, exitCode } = await run(name);
-    expect(stdout).toBe("");
-    expect(stderr).toBe(`epsylon ${name}: not implemented yet\n`);
-    expect(exitCode).toBe(EXIT_NOT_IMPLEMENTED);
-  });
+  it.each(steps.map((step) => step.name).filter((name) => name !== "init"))(
+    "%s reports it is not implemented",
+    async (name) => {
+      const { stdout, stderr, exitCode } = await run(name);
+      expect(stdout).toBe("");
+      expect(stderr).toBe(`epsylon ${name}: not implemented yet\n`);
+      expect(exitCode).toBe(EXIT_NOT_IMPLEMENTED);
+    },
+  );
 
-  it.each(steps.map((step) => step.name))("%s --json prints the envelope only", async (name) => {
-    const { stdout, stderr, exitCode } = await run(name, "--json");
-    expect(stderr).toBe("");
-    expect(JSON.parse(stdout)).toEqual({
-      schemaVersion: 1,
-      command: name,
-      status: "not_implemented",
-      errors: [],
-    });
-    expect(exitCode).toBe(EXIT_NOT_IMPLEMENTED);
-  });
+  it.each(steps.map((step) => step.name).filter((name) => name !== "init"))(
+    "%s --json prints the envelope only",
+    async (name) => {
+      const { stdout, stderr, exitCode } = await run(name, "--json");
+      expect(stderr).toBe("");
+      expect(JSON.parse(stdout)).toEqual({
+        schemaVersion: 1,
+        command: name,
+        status: "not_implemented",
+        errors: [],
+      });
+      expect(exitCode).toBe(EXIT_NOT_IMPLEMENTED);
+    },
+  );
 });
