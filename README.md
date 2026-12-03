@@ -3,18 +3,23 @@
 Migrate a Vercel-hosted Next.js app to sovereign European infrastructure with
 [Coolify](https://coolify.io), compliant by default.
 
-> **Status: early development.** The commands below exist but are not implemented yet.
+`init`, `plan`, `check`, and `deploy` are implemented. Run them from this
+repository until the package is published. The Coolify path, including the
+environment variables and `target.coolify.applicationUuid`, is
+[docs/deploy.md](docs/deploy.md).
 
-## What it will do
+## Commands
 
 | Command          | What it does                                                              |
 | ---------------- | ------------------------------------------------------------------------- |
 | `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                        |
 | `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook  |
 | `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…) |
-| `epsylon deploy` | Deploys the generated configuration to your Coolify instance              |
+| `epsylon deploy` | Creates or updates the Coolify application from a public git repository   |
 
-Every command accepts `--json` for use in CI or by other tools.
+Every command accepts `--json` for CI or other tools. In a release pipeline,
+run `epsylon check --strict` so an unverifiable error-severity rule fails the
+build. See [docs/deploy.md](docs/deploy.md).
 
 `epsylon check` helps you spot technical gaps. It does not certify GDPR compliance.
 

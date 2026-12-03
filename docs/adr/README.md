@@ -27,9 +27,10 @@ The four MVP commands are implemented on `dev`. Backlog:
 
 The usable release is
 [v0.1-github-issues.md](../implementation/v0.1-github-issues.md) (issues
-[#38–#43](https://github.com/Pretorya/Epsylon/issues/38)). `deploy` still does not
-ship the Next.js source. The chosen path is a Docker Compose Application from git
-([coolify-build-context.md](../spikes/coolify-build-context.md)).
+[#38–#43](https://github.com/Pretorya/Epsylon/issues/38)). `deploy` clones a public
+git repository as a Docker Compose application
+([coolify-build-context.md](../spikes/coolify-build-context.md)). The operator
+guide is [deploy.md](../deploy.md).
 
 Run
 [create-mvp-github-metadata.sh](../../.github/scripts/create-mvp-github-metadata.sh)
@@ -42,7 +43,7 @@ once to add milestone `MVP implementation` and `area:*` labels if missing.
 | `init` + Zod | 0002, 0004, 0006 | On `dev`. Refuse/`--force`, `UNSUPPORTED_STACK`, `impact` on vendor services |
 | `plan` | 0001, 0004 | On `dev`. Output under `.epsylon/` |
 | `check` | 0005, 0006 | On `dev`. `evidence`, bundled `rules/`, `--strict`, rule IDs |
-| `deploy` | 0001, 0006 | On `dev`. `COOLIFY_TOKEN`, Compose update by UUID. Source upload is 0.1 |
+| `deploy` | 0001, 0006 | On `dev`. Git clone, saved `applicationUuid`. Guide: [deploy.md](../deploy.md) |
 | 0.1 | 0001, 0006 | Saved uuid, build context, deploy guide, npm publish |
 | Release | 0006 | `files` includes `dist` + `rules` |
 
