@@ -80,7 +80,7 @@ describe("epsylon deploy", () => {
     expect(missingDockerfile.stderr).toContain("Dockerfile");
   });
 
-  it("creates a service, locks secrets, and does not write the manifest", async () => {
+  it("creates a service, locks secrets, and writes only applicationUuid", async () => {
     const cwd = writeProject(sampleManifest());
     const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
     const { fetch, calls } = recordedFetch(happyPath());
@@ -90,10 +90,13 @@ describe("epsylon deploy", () => {
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain(`Created Coolify service ${SERVICE}.`);
     expect(result.stdout).toContain("Public URL: https://app.example.com");
-    expect(result.stdout).toContain("target.coolify.applicationUuid");
+    expect(result.stdout).toContain("Saved target.coolify.applicationUuid in epsylon.yaml.");
     expect(result.stdout).not.toContain(TOKEN);
     expect(result.stdout).not.toContain(SECRET);
-    expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(before);
+    const after = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    expect(after).toBe(before.replace("applicationUuid: null", `applicationUuid: ${SERVICE}`));
+    expect(after).not.toContain(TOKEN);
+    expect(after).not.toContain(SECRET);
 
     const post = calls.find((call) => call.method === "POST");
     expect(post?.url).toBe("https://manifest.example.com/api/v1/services");
@@ -126,8 +129,9 @@ describe("epsylon deploy", () => {
     );
   });
 
-  it("reports the new service uuid when env upload fails after create", async () => {
+  it("saves the new service uuid when env upload fails after create", async () => {
     const cwd = writeProject(sampleManifest());
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
     const { fetch } = recordedFetch((call) => {
       if (call.url.endsWith("/envs/bulk")) {
         return { status: 422, json: { message: "env rejected" } };
@@ -139,8 +143,28 @@ describe("epsylon deploy", () => {
     const envelope = JSON.parse(result.stdout) as { errors: { code: string; message: string }[] };
     expect(envelope.errors[0]?.code).toBe(DEPLOY_FAILED);
     expect(envelope.errors[0]?.message).toContain(SERVICE);
-    expect(envelope.errors[0]?.message).toContain("target.coolify.applicationUuid");
+    expect(envelope.errors[0]?.message).toContain("Saved target.coolify.applicationUuid");
     expect(result.stdout).not.toContain(SECRET);
+    const after = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    expect(after).toBe(before.replace("applicationUuid: null", `applicationUuid: ${SERVICE}`));
+    expect(after).not.toContain(SECRET);
+  });
+
+  it("leaves the manifest untouched when Coolify returns a non-uuid", async () => {
+    const cwd = writeProject(sampleManifest());
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    const { fetch } = recordedFetch((call) => {
+      if (call.method === "POST" && call.url.endsWith("/services")) {
+        return { status: 201, json: { uuid: "og888os", domains: ["https://app.example.com"] } };
+      }
+      return happyPath()(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("og888os");
+    expect(result.stderr).toContain("was not saved");
+    expect(result.stderr).not.toContain(SECRET);
+    expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(before);
   });
 
   it("lets the manifest API URL win over COOLIFY_URL", async () => {
@@ -206,12 +230,14 @@ describe("epsylon deploy", () => {
     const manifest = sampleManifest();
     manifest.target.coolify.applicationUuid = SERVICE;
     const cwd = writeProject(manifest);
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
     const { fetch, calls } = recordedFetch(happyPath({ domains: ["https://app.example.com"] }));
     const result = await deploy(cwd, baseEnv(), fetch);
 
     expect(result.code).toBe(0);
     expect(result.stdout).toContain(`Updated Coolify service ${SERVICE}.`);
-    expect(result.stdout).not.toContain("Set target.coolify.applicationUuid");
+    expect(result.stdout).not.toContain("Saved target.coolify.applicationUuid");
+    expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(before);
     expect(calls.some((call) => call.method === "POST")).toBe(false);
     const patches = calls.filter(
       (call) => call.method === "PATCH" && !call.url.endsWith("/envs/bulk"),

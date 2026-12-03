@@ -6,18 +6,26 @@ export const DEPLOY_FAILED = "DEPLOY_FAILED";
 
 export class DeployPrerequisiteError extends Error {
   readonly code = DEPLOY_PREREQUISITE;
+  readonly serviceUuid?: string;
 
-  constructor(message: string) {
+  constructor(message: string, serviceUuid?: string) {
     super(message);
     this.name = "DeployPrerequisiteError";
+    if (serviceUuid !== undefined) {
+      this.serviceUuid = serviceUuid;
+    }
   }
 }
 
 export class DeployFailedError extends Error {
   readonly code = DEPLOY_FAILED;
+  readonly serviceUuid?: string;
 
-  constructor(message: string) {
+  constructor(message: string, serviceUuid?: string) {
     super(message);
     this.name = "DeployFailedError";
+    if (serviceUuid !== undefined) {
+      this.serviceUuid = serviceUuid;
+    }
   }
 }

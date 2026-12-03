@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { parse, stringify, YAMLParseError } from "yaml";
+import * as z from "zod";
 import { MANIFEST_INVALID, ManifestValidationError, manifestIssuesToErrors } from "./errors.js";
 import { type ManifestV1, manifestV1Schema } from "./schema.js";
 
@@ -34,6 +35,50 @@ export function writeManifestFile(filePath: string, manifest: ManifestV1): void 
   writeFileSync(filePath, yaml, "utf8");
 }
 
+/**
+ * Replaces only the `applicationUuid` line. Every other line stays as it was,
+ * including comments. The value must be a UUID the manifest schema accepts.
+ */
+export function writeApplicationUuid(filePath: string, uuid: string): void {
+  if (!z.uuid().safeParse(uuid).success) {
+    throw new ManifestValidationError([
+      {
+        code: MANIFEST_INVALID,
+        message: "applicationUuid must be a UUID",
+        path: "/target/coolify/applicationUuid",
+      },
+    ]);
+  }
+
+  const source = readFileSync(filePath, "utf8");
+  const matches = [...source.matchAll(/^([ \t]*applicationUuid:[ \t]*)(\S*)(.*)$/gm)];
+  const match = matches[0];
+  if (matches.length !== 1 || match?.index === undefined) {
+    throw new ManifestValidationError([
+      {
+        code: MANIFEST_INVALID,
+        message: "epsylon.yaml must contain one applicationUuid field",
+        path: "/target/coolify/applicationUuid",
+      },
+    ]);
+  }
+
+  const next = `${source.slice(0, match.index)}${match[1] ?? ""}${uuid}${match[3] ?? ""}${source.slice(match.index + match[0].length)}`;
+  const before = parseManifestYaml(source);
+  const after = parseManifestYaml(next);
+  before.target.coolify.applicationUuid = uuid;
+  if (!sameManifest(before, after)) {
+    throw new ManifestValidationError([
+      {
+        code: MANIFEST_INVALID,
+        message: "saving applicationUuid would change another manifest field",
+        path: "/target/coolify/applicationUuid",
+      },
+    ]);
+  }
+  writeFileSync(filePath, next, "utf8");
+}
+
 function parseManifestValue(value: unknown): ManifestV1 {
   if (!isMapping(value)) {
     throw new ManifestValidationError([
@@ -50,6 +95,10 @@ function parseManifestValue(value: unknown): ManifestV1 {
     throw new ManifestValidationError(manifestIssuesToErrors(result.error.issues));
   }
   return result.data;
+}
+
+function sameManifest(left: ManifestV1, right: ManifestV1): boolean {
+  return serializeManifestYaml(left) === serializeManifestYaml(right);
 }
 
 function isMapping(value: unknown): value is Record<string, unknown> {

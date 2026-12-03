@@ -167,12 +167,12 @@ async function pushEnv(
   await client.upsertEnvs(uuid, envs);
 }
 
-/** The service exists even when a later call fails. The uuid has to be saved or the next run creates another one. */
+/** The service exists even when a later call fails. The command saves this uuid. */
 function rememberService(error: unknown, uuid: string): Error {
   const message = error instanceof Error ? error.message : "deploy failed";
-  const withUuid = `${message} Coolify service ${uuid} was created. Set target.coolify.applicationUuid to that value before retrying.`;
+  const withUuid = `${message} Coolify service ${uuid} was created.`;
   if (error instanceof DeployPrerequisiteError) {
-    return new DeployPrerequisiteError(withUuid);
+    return new DeployPrerequisiteError(withUuid, uuid);
   }
-  return new DeployFailedError(withUuid);
+  return new DeployFailedError(withUuid, uuid);
 }
