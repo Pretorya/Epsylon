@@ -1,7 +1,7 @@
 /**
  * Coolify API v4 client and `CoolifyTarget` (ADR-0001).
  * The HTTP API is `/api/v1` on a Coolify v4 instance.
- * Endpoint notes: `docs/spikes/coolify-api-v4.md`.
+ * Source path: `docs/spikes/coolify-build-context.md`.
  */
 export { CoolifyClient } from "./client.js";
 export { coolifyApiRoot, publicHttpsUrl } from "./inputs.js";

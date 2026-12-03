@@ -8,6 +8,15 @@ import { DeployPrerequisiteError } from "../errors.js";
 /** Sent to Coolify as the application URL. Never written to the manifest. */
 export const COOLIFY_DOMAIN = "COOLIFY_DOMAIN";
 
+/** Public git repository Coolify clones. Not stored in the manifest. */
+export const GIT_REPOSITORY_ENV = "EPSYLON_GIT_REPOSITORY";
+
+/** Branch Coolify checks out. Not stored in the manifest. */
+export const GIT_BRANCH_ENV = "EPSYLON_GIT_BRANCH";
+
+/** Compose path inside the clone. Coolify resolves it from `base_directory` `/`. */
+export const COOLIFY_COMPOSE_LOCATION = `/${COMPOSE_RELATIVE_PATH}`;
+
 export interface ServiceEnv {
   key: string;
   value: string;
@@ -105,6 +114,21 @@ export function publicHttpsUrl(raw: string): string {
   return `https://${trimmed}`;
 }
 
+export function requireGitSource(env: NodeJS.ProcessEnv): { repository: string; branch: string } {
+  const repository = blankToUndefined(env[GIT_REPOSITORY_ENV]);
+  const branch = blankToUndefined(env[GIT_BRANCH_ENV]);
+  const missing = [
+    repository === undefined ? GIT_REPOSITORY_ENV : undefined,
+    branch === undefined ? GIT_BRANCH_ENV : undefined,
+  ].filter((name): name is string => name !== undefined);
+  if (missing.length > 0 || repository === undefined || branch === undefined) {
+    throw new DeployPrerequisiteError(
+      `Set ${missing.join(" and ")}. Coolify clones this public repository to build the application.`,
+    );
+  }
+  return { repository, branch };
+}
+
 export function requirePublicUrl(env: NodeJS.ProcessEnv): string {
   const raw = env[COOLIFY_DOMAIN];
   if (raw === undefined || raw.trim() === "") {
@@ -133,7 +157,9 @@ export function readDeployFiles(cwd: string): DeployFiles {
   if (composeYaml.trim() === "") {
     throw new DeployPrerequisiteError(`${displayPath(composePath)} is empty.`);
   }
-  return { composeYaml, serviceName: appServiceName(composeYaml) };
+  const serviceName = appServiceName(composeYaml);
+  requireRepositoryBuildContext(composeYaml, serviceName);
+  return { composeYaml, serviceName };
 }
 
 /**
@@ -242,6 +268,38 @@ function hostOf(domain: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Coolify resolves `build.context` from the repository root. `..` points outside
+ * the clone and the deployment stops before the image build.
+ */
+function requireRepositoryBuildContext(composeYaml: string, serviceName: string): void {
+  const service = composeService(composeYaml, serviceName);
+  const build = service.build;
+  const context = typeof build === "string" ? build : isRecord(build) ? build.context : undefined;
+  if (context !== ".") {
+    throw new DeployPrerequisiteError(
+      `Build context for ${serviceName} must be "." so Coolify builds inside the cloned repository. Run epsylon plan again.`,
+    );
+  }
+}
+
+function composeService(composeYaml: string, serviceName: string): Record<string, unknown> {
+  let document: unknown;
+  try {
+    document = parse(composeYaml);
+  } catch {
+    throw new DeployPrerequisiteError(".epsylon/docker-compose.yml is not valid YAML.");
+  }
+  if (!isRecord(document) || !isRecord(document.services)) {
+    throw new DeployPrerequisiteError(".epsylon/docker-compose.yml has no services.");
+  }
+  const service = document.services[serviceName];
+  if (!isRecord(service)) {
+    throw new DeployPrerequisiteError(".epsylon/docker-compose.yml has no application service.");
+  }
+  return service;
 }
 
 function appServiceName(composeYaml: string): string {

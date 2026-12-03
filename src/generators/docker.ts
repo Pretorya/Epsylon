@@ -87,7 +87,8 @@ export function generateCompose(manifest: ManifestV1): string {
   const app = [
     "  app:",
     "    build:",
-    "      context: ..",
+    // Coolify's project directory is the repository root, so `..` is outside the clone.
+    "      context: .",
     "      dockerfile: .epsylon/Dockerfile",
     "    ports:",
     `      - "${APP_PORT}:${APP_PORT}"`,

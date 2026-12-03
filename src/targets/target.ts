@@ -11,9 +11,9 @@ export interface TargetDeployInput {
 }
 
 export interface TargetDeployResult {
-  /** Service uuid. The user copies this into `target.coolify.applicationUuid`. */
+  /** Application uuid stored in `target.coolify.applicationUuid`. */
   serviceUuid: string;
-  /** True when this call created the service. An update of an existing uuid is false. */
+  /** True when this call created the application. An update of an existing uuid is false. */
   created: boolean;
   /** HTTPS URL requested for this deploy. `status` has no domain field and returns null. */
   url: string | null;
@@ -24,6 +24,6 @@ export interface Target {
   /** Check local inputs and that the token can see a project and a server. Does not deploy. */
   validate(input: TargetDeployInput): Promise<void>;
   deploy(input: TargetDeployInput): Promise<TargetDeployResult>;
-  /** Read the service named by `target.coolify.applicationUuid`. */
+  /** Read the application named by `target.coolify.applicationUuid`. */
   status(input: TargetDeployInput): Promise<TargetDeployResult>;
 }

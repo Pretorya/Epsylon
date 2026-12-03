@@ -1,12 +1,14 @@
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
 import type { Target, TargetDeployInput, TargetDeployResult } from "../target.js";
-import { CoolifyClient, type CoolifyCreateBody } from "./client.js";
+import { type CoolifyApplicationBody, CoolifyClient } from "./client.js";
 import {
   blankToUndefined,
+  COOLIFY_COMPOSE_LOCATION,
   collectServiceEnv,
   domainAlreadyAttached,
   readDeployFiles,
+  requireGitSource,
   requirePublicUrl,
   requireToken,
   resolveApiUrl,
@@ -20,21 +22,22 @@ export interface CoolifyTargetOptions {
 
 interface DeployPlan {
   client: CoolifyClient;
-  composeYaml: string;
   serviceName: string;
   publicUrl: string;
   projectUuid: string;
   serverUuid: string;
   environmentName: string;
   environmentUuid: string | undefined;
-  serviceUuid: string | null;
+  applicationUuid: string | null;
+  repository: string;
+  branch: string;
   envs: readonly ServiceEnv[];
 }
 
 /**
- * Creates or updates a Coolify Compose service (ADR-0006).
- * The manifest field `applicationUuid` stores the service uuid, not an application uuid.
- * This class does not write `epsylon.yaml`.
+ * Creates or updates a Coolify Docker Compose application from a public git repository.
+ * Coolify clones that repository and builds `.epsylon/docker-compose.yml` inside the clone.
+ * `target.coolify.applicationUuid` stores the application uuid. This class does not write the manifest.
  */
 export class CoolifyTarget implements Target {
   private readonly fetchImpl: typeof fetch | undefined;
@@ -49,41 +52,38 @@ export class CoolifyTarget implements Target {
 
   async deploy(input: TargetDeployInput): Promise<TargetDeployResult> {
     const plan = await this.prepare(input);
-    const encoded = Buffer.from(plan.composeYaml, "utf8").toString("base64");
-    if (plan.serviceUuid === null) {
-      const created = await plan.client.createService(createBody(input.manifest, plan, encoded));
+    const existing =
+      plan.applicationUuid === null
+        ? null
+        : await plan.client.findApplication(plan.applicationUuid);
+    if (existing === null) {
+      const created = await plan.client.createApplication(
+        applicationBody(input.manifest, plan, true, true),
+      );
       try {
         await pushEnv(plan.client, created.uuid, plan.envs);
       } catch (error) {
-        throw rememberService(error, created.uuid);
+        throw rememberApplication(error, created.uuid);
       }
       return {
         serviceUuid: created.uuid,
         created: true,
         url: plan.publicUrl,
-        domains: created.domains,
+        domains: [plan.publicUrl],
       };
     }
 
-    const updated = await plan.client.updateService(plan.serviceUuid, {
-      name: input.manifest.project.name,
-      docker_compose_raw: encoded,
-      instant_deploy: true,
-    });
-    let domains = updated.domains;
-    if (!domainAlreadyAttached(domains, plan.publicUrl)) {
-      const attached = await plan.client.updateService(plan.serviceUuid, {
-        urls: [{ name: plan.serviceName, url: plan.publicUrl }],
-        instant_deploy: true,
-      });
-      domains = attached.domains;
-    }
-    await pushEnv(plan.client, plan.serviceUuid, plan.envs);
+    const attachDomain = !domainAlreadyAttached(existing.domains, plan.publicUrl);
+    await plan.client.updateApplication(
+      existing.uuid,
+      applicationBody(input.manifest, plan, false, attachDomain),
+    );
+    await pushEnv(plan.client, existing.uuid, plan.envs);
     return {
-      serviceUuid: plan.serviceUuid,
+      serviceUuid: existing.uuid,
       created: false,
       url: plan.publicUrl,
-      domains,
+      domains: attachDomain ? [plan.publicUrl] : existing.domains,
     };
   }
 
@@ -91,11 +91,21 @@ export class CoolifyTarget implements Target {
     const uuid = input.manifest.target.coolify.applicationUuid;
     if (uuid === null) {
       throw new DeployPrerequisiteError(
-        "target.coolify.applicationUuid is not set. Deploy once, then save the printed service uuid.",
+        "target.coolify.applicationUuid is not set. Deploy once so epsylon can save the application uuid.",
       );
     }
-    const service = await this.clientFor(input).getService(uuid);
-    return { serviceUuid: service.uuid, created: false, url: null, domains: [] };
+    const application = await this.clientFor(input).findApplication(uuid);
+    if (application === null) {
+      throw new DeployFailedError(
+        `Coolify application ${uuid} was not found. Deploy again to create one from the git repository.`,
+      );
+    }
+    return {
+      serviceUuid: application.uuid,
+      created: false,
+      url: null,
+      domains: application.domains,
+    };
   }
 
   private async prepare(input: TargetDeployInput): Promise<DeployPlan> {
@@ -104,14 +114,16 @@ export class CoolifyTarget implements Target {
     const files = readDeployFiles(input.cwd);
     const publicUrl = requirePublicUrl(input.env);
     const envs = collectServiceEnv(input.manifest, input.env);
+    const git = requireGitSource(input.env);
     const client = this.clientFor(input);
     const projects = await client.listProjects();
     const servers = await client.listServers();
     return {
       client,
-      composeYaml: files.composeYaml,
       serviceName: files.serviceName,
       publicUrl,
+      repository: git.repository,
+      branch: git.branch,
       projectUuid: selectUuid(
         projects,
         input.env.COOLIFY_PROJECT_UUID,
@@ -126,7 +138,7 @@ export class CoolifyTarget implements Target {
       ),
       environmentName: blankToUndefined(input.env.COOLIFY_ENVIRONMENT_NAME) ?? "production",
       environmentUuid: blankToUndefined(input.env.COOLIFY_ENVIRONMENT_UUID),
-      serviceUuid: input.manifest.target.coolify.applicationUuid,
+      applicationUuid: input.manifest.target.coolify.applicationUuid,
       envs,
     };
   }
@@ -141,19 +153,35 @@ export class CoolifyTarget implements Target {
   }
 }
 
-function createBody(manifest: ManifestV1, plan: DeployPlan, encoded: string): CoolifyCreateBody {
-  const shared = {
+function applicationBody(
+  manifest: ManifestV1,
+  plan: DeployPlan,
+  create: boolean,
+  attachDomain: boolean,
+): CoolifyApplicationBody {
+  const body: CoolifyApplicationBody = {
     name: manifest.project.name,
-    project_uuid: plan.projectUuid,
-    server_uuid: plan.serverUuid,
-    docker_compose_raw: encoded,
-    instant_deploy: true as const,
-    urls: [{ name: plan.serviceName, url: plan.publicUrl }],
+    git_repository: plan.repository,
+    git_branch: plan.branch,
+    build_pack: "dockercompose",
+    base_directory: "/",
+    docker_compose_location: COOLIFY_COMPOSE_LOCATION,
+    instant_deploy: true,
   };
-  if (plan.environmentUuid !== undefined) {
-    return { ...shared, environment_uuid: plan.environmentUuid };
+  if (create) {
+    body.project_uuid = plan.projectUuid;
+    body.server_uuid = plan.serverUuid;
+    body.autogenerate_domain = false;
+    if (plan.environmentUuid !== undefined) {
+      body.environment_uuid = plan.environmentUuid;
+    } else {
+      body.environment_name = plan.environmentName;
+    }
   }
-  return { ...shared, environment_name: plan.environmentName };
+  if (attachDomain) {
+    body.docker_compose_domains = [{ name: plan.serviceName, domain: plan.publicUrl }];
+  }
+  return body;
 }
 
 async function pushEnv(
@@ -167,10 +195,10 @@ async function pushEnv(
   await client.upsertEnvs(uuid, envs);
 }
 
-/** The service exists even when a later call fails. The command saves this uuid. */
-function rememberService(error: unknown, uuid: string): Error {
+/** The application exists even when a later call fails. The command saves this uuid. */
+function rememberApplication(error: unknown, uuid: string): Error {
   const message = error instanceof Error ? error.message : "deploy failed";
-  const withUuid = `${message} Coolify service ${uuid} was created.`;
+  const withUuid = `${message} Coolify application ${uuid} was created.`;
   if (error instanceof DeployPrerequisiteError) {
     return new DeployPrerequisiteError(withUuid, uuid);
   }
