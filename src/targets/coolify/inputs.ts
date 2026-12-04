@@ -126,7 +126,7 @@ export function requireGitSource(env: NodeJS.ProcessEnv): { repository: string; 
       `Set ${missing.join(" and ")}. Coolify clones this public repository to build the application.`,
     );
   }
-  return { repository: normalizeGitRepository(repository), branch };
+  return { repository: gitRepositoryForCoolify(repository), branch };
 }
 
 /** Strip a duplicated `https://github.com/` prefix sometimes pasted twice into env vars. */
@@ -137,6 +137,26 @@ export function normalizeGitRepository(repository: string): string {
     return duplicated[1];
   }
   return trimmed;
+}
+
+/**
+ * Public GitHub apps on Coolify store `owner/repo` and prepend `https://github.com/` when cloning.
+ * A full HTTPS URL in `git_repository` is cloned as `https://github.com/https://github.com/...`.
+ */
+export function gitRepositoryForCoolify(repository: string): string {
+  const normalized = normalizeGitRepository(repository);
+  try {
+    const url = new URL(normalized);
+    if (url.hostname.toLowerCase() === "github.com") {
+      const slug = url.pathname.replace(/^\/+/, "").replace(/\.git$/i, "");
+      if (slug.includes("/")) {
+        return slug;
+      }
+    }
+  } catch {
+    // owner/repo without a scheme
+  }
+  return normalized.replace(/\.git$/i, "");
 }
 
 export function requirePublicUrl(env: NodeJS.ProcessEnv): string {

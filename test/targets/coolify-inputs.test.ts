@@ -4,6 +4,7 @@ import { coolifyApiRoot, publicHttpsUrl } from "../../src/targets/coolify/index.
 import {
   collectServiceEnv,
   GIT_REPOSITORY_ENV,
+  gitRepositoryForCoolify,
   normalizeGitRepository,
   requireGitSource,
   selectUuid,
@@ -45,13 +46,19 @@ describe("git repository URL", () => {
     ).toBe("https://github.com/Pretorya/epsylon-dogfood-app.git");
   });
 
-  it("passes requireGitSource through normalization", () => {
+  it("slugifies github.com HTTPS URLs for Coolify", () => {
+    expect(
+      gitRepositoryForCoolify("https://github.com/Pretorya/epsylon-dogfood-app.git"),
+    ).toBe("Pretorya/epsylon-dogfood-app");
+  });
+
+  it("passes requireGitSource through normalization and slugification", () => {
     const source = requireGitSource({
       [GIT_REPOSITORY_ENV]:
         "https://github.com/https://github.com/Pretorya/epsylon-dogfood-app.git",
       EPSYLON_GIT_BRANCH: "main",
     });
-    expect(source.repository).toBe("https://github.com/Pretorya/epsylon-dogfood-app.git");
+    expect(source.repository).toBe("Pretorya/epsylon-dogfood-app");
     expect(source.branch).toBe("main");
   });
 });
