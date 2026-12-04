@@ -47,9 +47,9 @@ describe("git repository URL", () => {
   });
 
   it("slugifies github.com HTTPS URLs for Coolify", () => {
-    expect(
-      gitRepositoryForCoolify("https://github.com/Pretorya/epsylon-dogfood-app.git"),
-    ).toBe("Pretorya/epsylon-dogfood-app");
+    expect(gitRepositoryForCoolify("https://github.com/Pretorya/epsylon-dogfood-app.git")).toBe(
+      "Pretorya/epsylon-dogfood-app",
+    );
   });
 
   it("passes requireGitSource through normalization and slugification", () => {
