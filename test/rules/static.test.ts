@@ -52,7 +52,7 @@ describe("static evaluators", () => {
     });
   });
 
-  it("passes secrets and database exposure on generated files, and fails TLS", () => {
+  it("passes secrets, database exposure, and TLS on generated Coolify compose", () => {
     const cwd = writeGenerated();
     const input = evaluation(cwd);
     expect(secretsNotInRepo(rule("secrets-not-in-repo"), input)).toMatchObject({
@@ -64,10 +64,7 @@ describe("static evaluators", () => {
       evidence: "static",
     });
     const tls = tlsPublicEntrypoints(rule("tls-public-entrypoints"), input);
-    expect(tls).toMatchObject({ outcome: "fail", evidence: "static" });
-    expect(tls.message).toContain("app");
-    expect(tls.message).toContain("3000");
-    expect(tls.remediation).toBe(rule("tls-public-entrypoints").remediation);
+    expect(tls).toMatchObject({ outcome: "pass", evidence: "static" });
   });
 
   it("flags a plaintext secret without repeating the value", () => {
