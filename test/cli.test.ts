@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { EXIT_NOT_IMPLEMENTED } from "../src/output.js";
-import { buildProgram, steps } from "../src/program.js";
+import { buildProgram } from "../src/program.js";
 
 async function run(...args: string[]) {
   let stdout = "";
@@ -31,15 +30,15 @@ describe("epsylon", () => {
     await expect(run("--version")).rejects.toMatchObject({ code: "commander.version" });
   });
 
-  it.each(steps.map((step) => step.name))("%s reports it is not implemented", async (name) => {
-    const { stderr, exitCode } = await run(name);
-    expect(stderr).toBe(`epsylon ${name}: not implemented yet\n`);
-    expect(exitCode).toBe(EXIT_NOT_IMPLEMENTED);
-  });
+  it("keeps the stub flags", () => {
+    const flags = (name: string) => {
+      const command = buildProgram().commands.find((candidate) => candidate.name() === name);
+      return command?.options.map((option) => option.long);
+    };
 
-  it.each(steps.map((step) => step.name))("%s --json prints valid JSON", async (name) => {
-    const { stdout, exitCode } = await run(name, "--json");
-    expect(JSON.parse(stdout)).toEqual({ command: name, status: "not_implemented" });
-    expect(exitCode).toBe(EXIT_NOT_IMPLEMENTED);
+    expect(flags("init")).toEqual(["--json", "--force", "--cwd"]);
+    expect(flags("plan")).toEqual(["--json", "--cwd"]);
+    expect(flags("check")).toEqual(["--json", "--strict", "--cwd"]);
+    expect(flags("deploy")).toEqual(["--json", "--cwd"]);
   });
 });

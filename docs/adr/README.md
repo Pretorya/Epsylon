@@ -1,0 +1,61 @@
+# Architecture Decision Records
+
+This directory is the **canonical** technical documentation for Epsylon. All new
+architecture and stack decisions are recorded here in English.
+
+Older French design notes in [`docs/cadrage-mvp.md`](../cadrage-mvp.md) and
+[`docs/cheminement-et-choix.md`](../cheminement-et-choix.md) remain useful context
+but must not contradict ADRs. When they conflict, the ADR wins; migrate or update
+the French docs when behaviour is implemented.
+
+## Index
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0001](./0001-canonical-architecture-and-stack.md) | Canonical architecture and stack | Accepted |
+| [0002](./0002-manifest-and-epsylon-yaml.md) | Manifest (`epsylon.yaml`) and validation | Accepted |
+| [0003](./0003-json-output-contract.md) | Machine-readable CLI output (`--json`) | Accepted |
+| [0004](./0004-manifest-v1-and-init.md) | Manifest schema v1 and `init` behaviour | Accepted |
+| [0005](./0005-compliance-check-contract.md) | Compliance `check` contract | Accepted |
+| [0006](./0006-deploy-packaging-and-governance.md) | Deploy auth, npm `rules/`, rule catalogue, `--strict` | Accepted |
+
+## Implementation tracking
+
+The four MVP commands are implemented on `dev`. Backlog:
+[mvp-github-issues.md](../implementation/mvp-github-issues.md) (issues
+[#4–#18](https://github.com/Pretorya/Epsylon/issues/4)).
+
+The usable release is
+[v0.1-github-issues.md](../implementation/v0.1-github-issues.md) (issues
+[#38–#43](https://github.com/Pretorya/Epsylon/issues/38)). `deploy` clones a public
+git repository as a Docker Compose application
+([coolify-build-context.md](../spikes/coolify-build-context.md)). The operator
+guide is [deploy.md](../deploy.md).
+
+Run
+[create-mvp-github-metadata.sh](../../.github/scripts/create-mvp-github-metadata.sh)
+once to add milestone `MVP implementation` and `area:*` labels if missing.
+
+## Implementation readiness
+
+| Milestone | ADRs | Notes |
+| --- | --- | --- |
+| `init` + Zod | 0002, 0004, 0006 | On `dev`. Refuse/`--force`, `UNSUPPORTED_STACK`, `impact` on vendor services |
+| `plan` | 0001, 0004 | On `dev`. Output under `.epsylon/` |
+| `check` | 0005, 0006 | On `dev`. `evidence`, bundled `rules/`, `--strict`, rule IDs |
+| `deploy` | 0001, 0006 | On `dev`. Git clone, saved `applicationUuid`. Guide: [deploy.md](../deploy.md) |
+| 0.1 | 0001, 0006 | Saved uuid, build context, deploy guide; see [release 0.1.0](../release/0.1.0.md) |
+| Release | 0006 | `files` includes `dist` + `rules` |
+
+## Format
+
+Each ADR uses:
+
+- **Status** — Proposed, Accepted, Deprecated, Superseded
+- **Context** — Forces and constraints
+- **Decision** — What we chose
+- **Consequences** — Trade-offs and follow-ups
+
+```bash
+# Next number: 0007
+```

@@ -1,0 +1,94 @@
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { Command } from "commander";
+import { generatePlanFiles } from "../generators/migration.js";
+import type { ProgramIO } from "../io.js";
+import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
+import { ManifestValidationError } from "../manifest/errors.js";
+import type { JsonObject } from "../output/json.js";
+import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
+import { stepByName } from "./steps.js";
+
+/** JSON envelope code when `epsylon.yaml` is missing. */
+export const MANIFEST_MISSING = "MANIFEST_MISSING";
+
+interface PlanOptions {
+  json?: boolean;
+  cwd?: string;
+}
+
+export function registerPlan(program: Command, io: ProgramIO): void {
+  program
+    .command(stepByName("plan").name)
+    .description(stepByName("plan").description)
+    .option("--json", "print machine-readable JSON output")
+    .option("--cwd <path>", "read the manifest in another directory", process.cwd())
+    .action((options: PlanOptions) => {
+      process.exitCode = runPlan(options, io);
+    });
+}
+
+/** Read `epsylon.yaml` and write the Docker files plus `MIGRATION.md` under `.epsylon/`. */
+export function runPlan(options: PlanOptions, io: ProgramIO): number {
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const manifestPath = join(cwd, MANIFEST_FILENAME);
+  const json = options.json === true;
+
+  if (!existsSync(manifestPath)) {
+    const message = `${displayPath(manifestPath)} was not found. Run epsylon init first.`;
+    return fail(io, json, MANIFEST_MISSING, message);
+  }
+
+  try {
+    const manifest = readManifestFile(manifestPath);
+    const files = generatePlanFiles(manifest);
+    const outputs: string[] = [];
+    for (const file of files) {
+      const filePath = join(cwd, file.relativePath);
+      mkdirSync(dirname(filePath), { recursive: true });
+      writeFileSync(filePath, file.contents, "utf8");
+      outputs.push(displayPath(filePath));
+    }
+    if (json) {
+      const data: JsonObject = { outputs };
+      writeJsonEnvelope(io, { command: "plan", status: "success", data });
+    } else {
+      for (const output of outputs) {
+        io.writeOut(`Wrote ${output}\n`);
+      }
+    }
+    return EXIT_SUCCESS;
+  } catch (error) {
+    if (error instanceof ManifestValidationError) {
+      if (json) {
+        writeJsonEnvelope(io, { command: "plan", status: "error", errors: error.errors });
+      } else {
+        io.writeErr(`${error.errors.map((item) => item.message).join("\n")}\n`);
+      }
+      return EXIT_ERROR;
+    }
+    const message = error instanceof Error ? error.message : "plan failed";
+    return fail(io, json, "PLAN_FAILED", message);
+  }
+}
+
+function fail(io: ProgramIO, json: boolean, code: string, message: string): number {
+  if (json) {
+    writeJsonEnvelope(io, {
+      command: "plan",
+      status: "error",
+      errors: [{ code, message }],
+    });
+  } else {
+    io.writeErr(`${message}\n`);
+  }
+  return EXIT_ERROR;
+}
+
+function displayPath(filePath: string): string {
+  const fromCwd = relative(process.cwd(), filePath);
+  if (fromCwd.startsWith("..") || isAbsolute(fromCwd)) {
+    return filePath;
+  }
+  return fromCwd.split(sep).join("/");
+}

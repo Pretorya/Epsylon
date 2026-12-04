@@ -2,6 +2,8 @@
 
 > Décisions prises le 10 novembre 2026. Complète `cheminement-et-choix.md` et clôt sa section 7
 > (questions ouvertes).
+>
+> **Doc technique canonique (anglais) :** [`docs/adr/`](adr/) — en cas de divergence, les ADR prévalent.
 
 ## 1. Décisions
 
@@ -21,7 +23,7 @@
 - **Licence :** Apache 2.0 (comme Coolify).
 - **Langue :** code, commits et README en anglais ; documentation utilisateur en français et en anglais ;
   documents de conception internes (`docs/`) en français.
-- **Outillage :** Node LTS, pnpm, Vitest, `clack` pour les invites, un seul paquet (pas de monorepo).
+- **Outillage :** Node ≥ 24, pnpm, Vitest, Commander (+ `clack` si invites), un seul paquet (pas de monorepo).
 - **Sortie du CLI :** lisible par défaut, `--json` sur chaque commande pour la CI.
 
 ## 3. Les quatre commandes
@@ -29,8 +31,8 @@
 | Commande | Entrée | Sortie | Critère de réussite |
 | --- | --- | --- | --- |
 | `epsylon init` | Le dépôt courant | `epsylon.yaml` (manifeste) | Détecte Next.js, sa version, le gestionnaire de paquets, les variables d'environnement attendues, l'usage de Postgres et les spécificités Vercel |
-| `epsylon plan` | `epsylon.yaml` | `Dockerfile`, `docker-compose.yml`, `MIGRATION.md` (runbook) | `docker compose up` démarre l'application et sa base en local |
-| `epsylon check` | `epsylon.yaml` + fichiers générés | Rapport (terminal, Markdown, JSON) | Chaque règle renvoie réussite / échec / non vérifiable, avec la correction à apporter |
+| `epsylon plan` | `epsylon.yaml` | `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, `.epsylon/MIGRATION.md` | `docker compose up` démarre l'application et sa base en local |
+| `epsylon check` | `epsylon.yaml` + `.epsylon/` | Rapport terminal ; sortie structurée `--json` (pas de fichier Markdown au MVP) | Chaque règle : pass / fail / unverifiable / N/A + preuve `static` ou `declared` ; option `--strict` pour la CI |
 | `epsylon deploy` | Fichiers générés + URL et jeton Coolify | Application déployée | Application en ligne en HTTPS sur une instance Coolify |
 
 `epsylon.yaml` est le pivot : `init` l'écrit, l'utilisateur peut le corriger à la main, les trois autres
@@ -41,7 +43,7 @@ commandes ne lisent que lui. Il est versionné dans le dépôt de l'utilisateur.
 ```
 dépôt utilisateur
       │
-  détecteurs ──► manifeste (epsylon.yaml) ──► générateurs ──► Dockerfile, compose, runbook
+  détecteurs ──► manifeste (epsylon.yaml) ──► générateurs ──► .epsylon/ (Dockerfile, compose, runbook)
                         │                                          │
                         └──────────► règles de conformité ◄────────┘
                                              │
@@ -67,7 +69,7 @@ Ce sont elles qui font échouer une migration. `init` les repère, `MIGRATION.md
 | Runtime edge / middleware | `export const runtime = 'edge'`, `middleware.ts` | Signalé ; fonctionne en mode Node, différences listées |
 | Optimisation d'images | `next/image` | Signalé (dépendance `sharp`, cache disque) |
 | ISR et cache | `revalidate`, `unstable_cache` | Signalé (cache local, volume persistant) |
-| Services Vercel | `@vercel/blob`, `@vercel/kv`, `@vercel/postgres`, `@vercel/analytics` | Signalés comme bloquants ou à remplacer |
+| Services Vercel | `@vercel/blob`, `@vercel/kv`, `@vercel/postgres`, `@vercel/analytics` | `impact: blocking` ou `advisory` dans le manifeste |
 | Redirections et en-têtes | `vercel.json` | Signalés, à reporter dans `next.config` |
 
 ## 6. Règles de conformité du MVP
@@ -83,7 +85,8 @@ Ce sont elles qui font échouer une migration. `init` les repère, `MIGRATION.md
    authentification) listées dans le rapport.
 
 Les règles 4 à 6 reposent en partie sur ce que l'utilisateur déclare : le rapport distingue
-« vérifié » et « déclaré ».
+**vérifié** (`evidence: static` ou `mixed`) et **déclaré** (`evidence: declared`) — voir ADR-0005/0006.
+La règle 8 s'appuie sur un scan des dépendances (`third-party-data-eu`), pas seulement les paquets `@vercel/*`.
 
 ## 7. Hors périmètre du MVP
 

@@ -1,0 +1,322 @@
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { ManifestV1 } from "../src/manifest/index.js";
+import {
+  MANIFEST_FILENAME,
+  MANIFEST_INVALID,
+  MANIFEST_SCHEMA_VERSION,
+  ManifestValidationError,
+  parseManifestYaml,
+  readManifestFile,
+  serializeManifestJsonSchema,
+  serializeManifestYaml,
+  toJsonPointer,
+  writeApplicationUuid,
+  writeManifestFile,
+} from "../src/manifest/index.js";
+
+const schemaPath = join(
+  import.meta.dirname,
+  "..",
+  "docs",
+  "schemas",
+  "epsylon.manifest.schema.json",
+);
+
+function fullManifest(): ManifestV1 {
+  return {
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    project: { name: "demo", root: "." },
+    stack: { framework: "nextjs", nextVersion: "15.0.1", packageManager: "pnpm" },
+    database: { postgres: { detected: true, hints: { envVarNames: ["DATABASE_URL"] } } },
+    environment: {
+      variables: [
+        { name: "DATABASE_URL", required: true, secret: true },
+        { name: "NEXT_PUBLIC_SITE", required: false, secret: false },
+      ],
+    },
+    compliance: {
+      hosting: { region: null },
+      backup: { destinationRegion: "DE" },
+      logging: { retentionDays: 30 },
+    },
+    vercel: {
+      projectDetected: true,
+      crons: [{ path: "/api/cron", schedule: "0 0 * * *" }],
+      edge: { edgeRoutes: ["app/og/route.ts"], middleware: true },
+      images: { usesNextImage: true },
+      cache: { isrSignals: ["app/page.tsx"], unstableCache: false },
+      vendorServices: [
+        { package: "@vercel/kv", impact: "blocking" },
+        { package: "@vercel/analytics", impact: "advisory" },
+      ],
+      routing: {
+        redirects: [{ source: "/old", destination: "/new", permanent: false }],
+        headers: [{ source: "/(.*)", headers: [{ key: "X-Frame-Options", value: "DENY" }] }],
+      },
+    },
+    target: {
+      coolify: {
+        apiUrl: "https://coolify.example.com",
+        teamSlug: "platform",
+        applicationUuid: "550e8400-e29b-41d4-a716-446655440000",
+      },
+    },
+  };
+}
+
+function emptyManifest(): ManifestV1 {
+  return {
+    schemaVersion: 1,
+    project: { name: "app", root: "." },
+    stack: { framework: "nextjs", nextVersion: null, packageManager: "unknown" },
+    database: { postgres: { detected: false, hints: { envVarNames: [] } } },
+    environment: { variables: [] },
+    compliance: { hosting: { region: "US" } },
+    vercel: {
+      projectDetected: false,
+      crons: [],
+      edge: { edgeRoutes: [], middleware: false },
+      images: { usesNextImage: false },
+      cache: { isrSignals: [], unstableCache: false },
+      vendorServices: [],
+      routing: { redirects: [], headers: [] },
+    },
+    target: { coolify: { apiUrl: null, teamSlug: null, applicationUuid: null } },
+  };
+}
+
+const handwritten = `schemaVersion: 1
+project:
+  name: demo
+  root: .
+stack:
+  framework: nextjs
+  nextVersion: 15.0.1
+  packageManager: pnpm
+database:
+  postgres:
+    detected: true
+    hints:
+      envVarNames:
+        - DATABASE_URL
+environment:
+  variables:
+    - name: DATABASE_URL
+      required: true
+      secret: true
+    - name: NEXT_PUBLIC_SITE
+      required: false
+      secret: false
+compliance:
+  hosting:
+    region: null
+  backup:
+    destinationRegion: DE
+  logging:
+    retentionDays: 30
+vercel:
+  projectDetected: true
+  crons:
+    - path: /api/cron
+      schedule: "0 0 * * *"
+  edge:
+    edgeRoutes:
+      - app/og/route.ts
+    middleware: true
+  images:
+    usesNextImage: true
+  cache:
+    isrSignals:
+      - app/page.tsx
+    unstableCache: false
+  vendorServices:
+    - package: "@vercel/kv"
+      impact: blocking
+    - package: "@vercel/analytics"
+      impact: advisory
+  routing:
+    redirects:
+      - source: /old
+        destination: /new
+        permanent: false
+    headers:
+      - source: /(.*)
+        headers:
+          - key: X-Frame-Options
+            value: DENY
+target:
+  coolify:
+    apiUrl: https://coolify.example.com
+    teamSlug: platform
+    applicationUuid: 550e8400-e29b-41d4-a716-446655440000
+`;
+
+describe("JSON pointer", () => {
+  it("escapes ~ and /", () => {
+    expect(toJsonPointer(["a/b", "c~d", 0])).toBe("/a~1b/c~0d/0");
+    expect(toJsonPointer([])).toBe("");
+  });
+});
+
+describe("manifest v1", () => {
+  it("parses the ADR document, including impact and a null region", () => {
+    expect(parseManifestYaml(handwritten)).toEqual(fullManifest());
+  });
+
+  it("round-trips a full manifest and an empty one through YAML", () => {
+    for (const manifest of [fullManifest(), emptyManifest()]) {
+      const yaml = serializeManifestYaml(manifest);
+      expect(parseManifestYaml(yaml)).toEqual(manifest);
+      expect(serializeManifestYaml(parseManifestYaml(yaml))).toBe(yaml);
+    }
+  });
+
+  it("reads and writes epsylon.yaml", () => {
+    const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
+    const filePath = join(directory, MANIFEST_FILENAME);
+
+    writeManifestFile(filePath, fullManifest());
+    expect(readManifestFile(filePath)).toEqual(fullManifest());
+    expect(readFileSync(filePath, "utf8").startsWith("schemaVersion: 1\n")).toBe(true);
+  });
+
+  it("replaces only the applicationUuid line", () => {
+    const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
+    const filePath = join(directory, MANIFEST_FILENAME);
+    const source = `# project note\n${handwritten.replace(
+      "applicationUuid: 550e8400-e29b-41d4-a716-446655440000",
+      "applicationUuid: null # filled by deploy",
+    )}`;
+    writeFileSync(filePath, source);
+    const uuid = "123e4567-e89b-12d3-a456-426614174000";
+
+    writeApplicationUuid(filePath, uuid);
+
+    const next = readFileSync(filePath, "utf8");
+    expect(next).toBe(source.replace("applicationUuid: null", `applicationUuid: ${uuid}`));
+    expect(next.startsWith("# project note\n")).toBe(true);
+    expect(next).toContain(`applicationUuid: ${uuid} # filled by deploy`);
+    expect(readManifestFile(filePath).target.coolify.applicationUuid).toBe(uuid);
+  });
+
+  it("writes a Coolify alphanumeric application id", () => {
+    const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
+    const filePath = join(directory, MANIFEST_FILENAME);
+    writeFileSync(filePath, handwritten);
+
+    writeApplicationUuid(filePath, "ndrsba3nwxlorqdryd1vqu10");
+    expect(readFileSync(filePath, "utf8")).toContain("applicationUuid: ndrsba3nwxlorqdryd1vqu10");
+  });
+
+  it("does not write an invalid applicationUuid", () => {
+    const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
+    const filePath = join(directory, MANIFEST_FILENAME);
+    writeFileSync(filePath, handwritten);
+
+    expect(() => writeApplicationUuid(filePath, "short")).toThrow(ManifestValidationError);
+    expect(readFileSync(filePath, "utf8")).toBe(handwritten);
+  });
+
+  it("does not write a file when validation fails", () => {
+    const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
+    const filePath = join(directory, MANIFEST_FILENAME);
+    const invalid = { ...fullManifest(), schemaVersion: 2 } as unknown as ManifestV1;
+
+    expect(() => writeManifestFile(filePath, invalid)).toThrow(ManifestValidationError);
+    expect(existsSync(filePath)).toBe(false);
+  });
+
+  it("reports MANIFEST_INVALID with a JSON pointer", () => {
+    const invalid = parseFailure(handwritten.replace("impact: blocking", "impact: hard"));
+    expect(invalid.errors).toContainEqual({
+      code: MANIFEST_INVALID,
+      message: "impact must be blocking or advisory",
+      path: "/vercel/vendorServices/0/impact",
+    });
+  });
+
+  it("rejects a secret value stored on a variable", () => {
+    const invalid = parseFailure(
+      handwritten.replace(
+        "    - name: DATABASE_URL\n      required: true\n      secret: true",
+        "    - name: DATABASE_URL\n      required: true\n      secret: true\n      value: super-secret",
+      ),
+    );
+    expect(invalid.errors).toContainEqual({
+      code: MANIFEST_INVALID,
+      message: 'Unrecognized key: "value"',
+      path: "/environment/variables/0/value",
+    });
+  });
+
+  it("rejects an unknown top-level key and a bad schemaVersion", () => {
+    const extra = parseFailure(`extra: true\n${handwritten}`);
+    expect(extra.errors).toContainEqual({
+      code: MANIFEST_INVALID,
+      message: 'Unrecognized key: "extra"',
+      path: "/extra",
+    });
+
+    const version = parseFailure(handwritten.replace("schemaVersion: 1", "schemaVersion: 2"));
+    expect(version.errors).toContainEqual({
+      code: MANIFEST_INVALID,
+      message: "schemaVersion must be 1",
+      path: "/schemaVersion",
+    });
+  });
+
+  it("rejects a lowercase region and credentials in the Coolify URL", () => {
+    const region = parseFailure(handwritten.replace("region: null", "region: fr"));
+    expect(region.errors).toContainEqual({
+      code: MANIFEST_INVALID,
+      message: "region must be an ISO 3166-1 alpha-2 code",
+      path: "/compliance/hosting/region",
+    });
+
+    const url = parseFailure(
+      handwritten.replace(
+        "apiUrl: https://coolify.example.com",
+        "apiUrl: https://user:token@coolify.example.com",
+      ),
+    );
+    expect(url.errors).toContainEqual({
+      code: MANIFEST_INVALID,
+      message: "apiUrl must not include credentials",
+      path: "/target/coolify/apiUrl",
+    });
+  });
+
+  it("accepts a local Coolify URL and a non-EU region code", () => {
+    const manifest = emptyManifest();
+    manifest.target.coolify.apiUrl = "http://localhost:8000";
+    manifest.compliance.hosting.region = "US";
+    expect(parseManifestYaml(serializeManifestYaml(manifest))).toEqual(manifest);
+  });
+
+  it("rejects YAML that is not a mapping", () => {
+    expect(parseFailure("[]").errors).toEqual([
+      { code: MANIFEST_INVALID, message: "manifest must be a YAML mapping", path: "" },
+    ]);
+    expect(parseFailure("schemaVersion: [\n").errors[0]?.code).toBe(MANIFEST_INVALID);
+  });
+
+  it("matches the committed JSON Schema export", () => {
+    const exported = readFileSync(schemaPath, "utf8");
+    expect(exported).toBe(serializeManifestJsonSchema());
+    expect(exported).toContain('"blocking"');
+    expect(exported).toContain('"advisory"');
+  });
+});
+
+function parseFailure(source: string): ManifestValidationError {
+  try {
+    parseManifestYaml(source);
+  } catch (error) {
+    expect(error).toBeInstanceOf(ManifestValidationError);
+    return error as ManifestValidationError;
+  }
+  throw new Error("expected manifest validation to fail");
+}
