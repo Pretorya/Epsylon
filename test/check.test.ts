@@ -34,15 +34,15 @@ describe("epsylon check", () => {
     expect((await run("plan", "--cwd", cwd)).exitCode).toBe(0);
 
     const human = await run("check", "--cwd", cwd);
-    expect(human.exitCode).toBe(1);
+    expect(human.exitCode).toBe(0);
     expect(human.stderr).toBe("");
     expect(human.stdout).toContain("tls-public-entrypoints");
-    expect(human.stdout).toContain("fail");
+    expect(human.stdout).toContain("pass");
     expect(existsSync(join(cwd, "COMPLIANCE.md"))).toBe(false);
     expect(existsSync(join(cwd, ".epsylon/COMPLIANCE.md"))).toBe(false);
 
     const json = await run("check", "--cwd", cwd, "--json");
-    expect(json.exitCode).toBe(1);
+    expect(json.exitCode).toBe(0);
     expect(json.stderr).toBe("");
     const envelope = JSON.parse(json.stdout) as {
       schemaVersion: number;
@@ -54,12 +54,12 @@ describe("epsylon check", () => {
         strict?: boolean;
       };
     };
-    expect(envelope).toMatchObject({ schemaVersion: 1, command: "check", status: "error" });
+    expect(envelope).toMatchObject({ schemaVersion: 1, command: "check", status: "success" });
     expect(envelope.data.strict).toBeUndefined();
     expect(envelope.data.rules).toHaveLength(9);
-    expect(envelope.data.summary.fail).toBeGreaterThan(0);
+    expect(envelope.data.summary.fail).toBe(0);
     expect(envelope.data.rules.find((rule) => rule.id === "tls-public-entrypoints")?.outcome).toBe(
-      "fail",
+      "pass",
     );
     expect(existsSync(join(cwd, "COMPLIANCE.md"))).toBe(false);
   });

@@ -90,8 +90,10 @@ export function generateCompose(manifest: ManifestV1): string {
     // Coolify's project directory is the repository root, so `..` is outside the clone.
     "      context: .",
     "      dockerfile: .epsylon/Dockerfile",
-    "    ports:",
-    `      - "${APP_PORT}:${APP_PORT}"`,
+    // Coolify's proxy reaches the container on the internal network; host-published
+    // ports make tls-public-entrypoints fail until Traefik labels exist in git.
+    "    expose:",
+    `      - "${APP_PORT}"`,
     environment,
     postgres
       ? ["    depends_on:", "      postgres:", "        condition: service_healthy"].join("\n")

@@ -4,6 +4,6 @@ services:
     build:
       context: .
       dockerfile: .epsylon/Dockerfile
-    ports:
-      - "3000:3000"
+    expose:
+      - "3000"
     restart: unless-stopped

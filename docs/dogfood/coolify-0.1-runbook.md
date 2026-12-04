@@ -25,7 +25,7 @@ git commit -m "chore(epsylon): init and plan artifacts for Coolify dogfood"
 git push origin main
 ```
 
-`check` may exit `1` while `tls-public-entrypoints` reports `fail` on published port `3000`; deploy still proceeds when env vars are set. Re-run `check` after TLS is attached via Coolify if you need a green static TLS rule.
+Generated Compose uses `expose` for the app port so `check` passes before Coolify attaches the public hostname.
 
 ## Deploy environment
 
