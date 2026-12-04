@@ -218,7 +218,9 @@ describe("epsylon deploy", () => {
       (call) => call.method === "POST" && call.url.endsWith("/applications/public"),
     );
     expect(posts).toHaveLength(2);
-    expect((posts[1]?.body as { force_domain_override?: boolean }).force_domain_override).toBe(true);
+    const retryBody = posts[1]?.body;
+    expect(retryBody).toBeDefined();
+    expect((retryBody as { force_domain_override?: boolean }).force_domain_override).toBe(true);
   });
 
   it("lets the manifest API URL win over COOLIFY_URL", async () => {
