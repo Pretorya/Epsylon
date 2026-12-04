@@ -149,7 +149,8 @@ function packageManagerRecipe(
       return {
         copy: "package.json pnpm-lock.yaml",
         install: "corepack enable && pnpm install --frozen-lockfile",
-        build: "pnpm run build",
+        // corepack runs in deps only; enable again before build in the builder stage.
+        build: "corepack enable && pnpm run build",
         toolLines: [],
       };
     case "npm":

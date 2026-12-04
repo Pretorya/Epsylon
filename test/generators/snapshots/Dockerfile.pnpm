@@ -15,7 +15,7 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN mkdir -p public
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN pnpm run build
+RUN corepack enable && pnpm run build
 
 FROM base AS runner
 ENV NODE_ENV=production
