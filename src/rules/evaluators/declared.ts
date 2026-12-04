@@ -1,0 +1,228 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse, YAMLParseError } from "yaml";
+import { type RuleResult, ruleResult } from "../result.js";
+import type { RuleDefinition } from "../schema.js";
+import type { EvaluationInput } from "./static.js";
+
+const PLAN_REMEDIATION = "Run epsylon plan.";
+const COMPOSE_FILE = ".epsylon/docker-compose.yml";
+
+/** ISO 3166-1 alpha-2 codes of EU member states. EEA and Switzerland are not included. */
+const EU_MEMBERS = new Set([
+  "AT",
+  "BE",
+  "BG",
+  "HR",
+  "CY",
+  "CZ",
+  "DK",
+  "EE",
+  "FI",
+  "FR",
+  "DE",
+  "GR",
+  "HU",
+  "IE",
+  "IT",
+  "LV",
+  "LT",
+  "LU",
+  "MT",
+  "NL",
+  "PL",
+  "PT",
+  "RO",
+  "SK",
+  "SI",
+  "ES",
+  "SE",
+]);
+
+type DeclaredEvaluator = (rule: RuleDefinition, input: EvaluationInput) => RuleResult;
+
+const evaluators: Record<string, DeclaredEvaluator> = {
+  dataVolumesIdentified,
+  encryptionAtRest,
+  backupsEu,
+  hostingRegionEu,
+  logRetentionBounded,
+};
+
+/** Runs rules whose evidence is `declared` or `mixed`. */
+export function evaluateDeclaredRules(
+  rules: readonly RuleDefinition[],
+  input: EvaluationInput,
+): readonly RuleResult[] {
+  return rules
+    .filter((rule) => rule.evidence === "declared" || rule.evidence === "mixed")
+    .map((rule) => evaluateDeclaredRule(rule, input));
+}
+
+export function evaluateDeclaredRule(rule: RuleDefinition, input: EvaluationInput): RuleResult {
+  const evaluator = evaluators[rule.evaluator];
+  if (evaluator === undefined) {
+    throw new Error(`unknown declared evaluator: ${rule.evaluator}`);
+  }
+  return evaluator(rule, input);
+}
+
+export function hostingRegionEu(rule: RuleDefinition, input: EvaluationInput): RuleResult {
+  const region = input.manifest.compliance.hosting.region;
+  if (region === null || region === "") {
+    return ruleResult(rule, "unverifiable", "compliance.hosting.region is null.");
+  }
+  if (!EU_MEMBERS.has(region.toUpperCase())) {
+    return ruleResult(rule, "fail", `Hosting region ${region} is not an EU member state.`);
+  }
+  return ruleResult(rule, "pass", `Hosting region ${region} is an EU member state.`);
+}
+
+export function backupsEu(rule: RuleDefinition, input: EvaluationInput): RuleResult {
+  const destination = input.manifest.compliance.backup?.destinationRegion;
+  if (destination === undefined || destination === null) {
+    return ruleResult(rule, "unverifiable", "compliance.backup.destinationRegion is not set.");
+  }
+  if (!isEuDestination(destination)) {
+    return ruleResult(rule, "fail", `Backup destination ${destination} is not in the EU.`);
+  }
+  return ruleResult(rule, "pass", `Backup destination ${destination} is in the EU.`);
+}
+
+export function logRetentionBounded(rule: RuleDefinition, input: EvaluationInput): RuleResult {
+  const days = input.manifest.compliance.logging?.retentionDays;
+  if (days === undefined || days === null) {
+    return ruleResult(rule, "unverifiable", "compliance.logging.retentionDays is not set.");
+  }
+  return ruleResult(rule, "pass", `Log retention is ${days} days.`);
+}
+
+/**
+ * Manifest v1 has no encryption field. The declaration cannot be verified,
+ * so the rule stays unverifiable instead of failing a missing key.
+ */
+export function encryptionAtRest(rule: RuleDefinition, input: EvaluationInput): RuleResult {
+  void input;
+  return ruleResult(rule, "unverifiable", "Manifest v1 does not declare encryption at rest.");
+}
+
+/**
+ * Mixed: a named Compose volume identifies the data (static) and the rule's
+ * evidence stays `mixed`. No extra compliance key exists in manifest v1.
+ */
+export function dataVolumesIdentified(rule: RuleDefinition, input: EvaluationInput): RuleResult {
+  const compose = readCompose(input.cwd);
+  if (compose.status !== "ok") {
+    return ruleResult(rule, "unverifiable", compose.message, PLAN_REMEDIATION);
+  }
+  if (compose.databases.length === 0 && compose.namedVolumes.length === 0) {
+    return ruleResult(rule, "not_applicable", "No data service or named volume to identify.");
+  }
+  const unnamed = compose.databases.filter((service) => !service.hasNamedVolume);
+  if (unnamed.length > 0) {
+    const names = unnamed.map((service) => service.name).join(", ");
+    return ruleResult(rule, "fail", `Database service without a named volume: ${names}.`);
+  }
+  const listed = compose.namedVolumes.join(", ");
+  return ruleResult(rule, "pass", `Named data volume: ${listed}.`);
+}
+
+function isEuDestination(value: string): boolean {
+  if (EU_MEMBERS.has(value.toUpperCase())) {
+    return true;
+  }
+  return /^(eu-|europe)/i.test(value);
+}
+
+interface DatabaseService {
+  name: string;
+  hasNamedVolume: boolean;
+}
+
+function readCompose(
+  cwd: string,
+):
+  | { status: "ok"; databases: DatabaseService[]; namedVolumes: string[] }
+  | { status: "missing"; message: string } {
+  const generated = join(cwd, ".epsylon");
+  if (!existsSync(generated)) {
+    return { status: "missing", message: ".epsylon/ was not found." };
+  }
+  const filePath = join(cwd, COMPOSE_FILE);
+  if (!existsSync(filePath)) {
+    return { status: "missing", message: `${COMPOSE_FILE} was not found.` };
+  }
+  let value: unknown;
+  try {
+    value = parse(readFileSync(filePath, "utf8"), { uniqueKeys: true });
+  } catch (error) {
+    if (error instanceof YAMLParseError) {
+      return { status: "missing", message: `${COMPOSE_FILE} is not valid YAML.` };
+    }
+    throw error;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { status: "missing", message: `${COMPOSE_FILE} has no services.` };
+  }
+  const record = value as { services?: unknown; volumes?: unknown };
+  const namedVolumes = volumeNames(record.volumes);
+  const services = record.services;
+  if (typeof services !== "object" || services === null || Array.isArray(services)) {
+    return { status: "ok", databases: [], namedVolumes };
+  }
+  const databases: DatabaseService[] = [];
+  for (const [name, service] of Object.entries(services)) {
+    if (!isDatabaseService(name, service)) {
+      continue;
+    }
+    databases.push({ name, hasNamedVolume: serviceHasNamedVolume(service, namedVolumes) });
+  }
+  return { status: "ok", databases, namedVolumes };
+}
+
+function volumeNames(volumes: unknown): string[] {
+  if (typeof volumes !== "object" || volumes === null || Array.isArray(volumes)) {
+    return [];
+  }
+  return Object.keys(volumes);
+}
+
+function isDatabaseService(name: string, service: unknown): boolean {
+  if (/^(postgres|postgresql|db)$/i.test(name)) {
+    return true;
+  }
+  if (typeof service !== "object" || service === null) {
+    return false;
+  }
+  const image = (service as { image?: unknown }).image;
+  return typeof image === "string" && /(^|\/)(postgres|pgvector)(:|@|$)/.test(image);
+}
+
+function serviceHasNamedVolume(service: unknown, namedVolumes: readonly string[]): boolean {
+  if (typeof service !== "object" || service === null) {
+    return false;
+  }
+  const mounts = (service as { volumes?: unknown }).volumes;
+  if (!Array.isArray(mounts)) {
+    return false;
+  }
+  return mounts.some((mount) => isNamedMount(mount, namedVolumes));
+}
+
+function isNamedMount(mount: unknown, namedVolumes: readonly string[]): boolean {
+  if (typeof mount === "string") {
+    const source = mount.split(":")[0] ?? "";
+    if (source.startsWith(".") || source.startsWith("/")) {
+      return false;
+    }
+    return source.length > 0;
+  }
+  if (typeof mount !== "object" || mount === null) {
+    return false;
+  }
+  const record = mount as { type?: unknown; source?: unknown };
+  if (record.type === "bind") {
+    return false;
+  }
+  return typeof record.source === "string" && namedVolumes.includes(record.source);
+}

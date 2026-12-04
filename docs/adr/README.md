@@ -21,8 +21,18 @@ the French docs when behaviour is implemented.
 
 ## Implementation tracking
 
-GitHub backlog: [mvp-github-issues.md](../implementation/mvp-github-issues.md) (issues
-[#4–#18](https://github.com/Pretorya/Epsylon/issues/4)). Run
+The four MVP commands are implemented on `dev`. Backlog:
+[mvp-github-issues.md](../implementation/mvp-github-issues.md) (issues
+[#4–#18](https://github.com/Pretorya/Epsylon/issues/4)).
+
+The usable release is
+[v0.1-github-issues.md](../implementation/v0.1-github-issues.md) (issues
+[#38–#43](https://github.com/Pretorya/Epsylon/issues/38)). `deploy` clones a public
+git repository as a Docker Compose application
+([coolify-build-context.md](../spikes/coolify-build-context.md)). The operator
+guide is [deploy.md](../deploy.md).
+
+Run
 [create-mvp-github-metadata.sh](../../.github/scripts/create-mvp-github-metadata.sh)
 once to add milestone `MVP implementation` and `area:*` labels if missing.
 
@@ -30,10 +40,11 @@ once to add milestone `MVP implementation` and `area:*` labels if missing.
 
 | Milestone | ADRs | Notes |
 | --- | --- | --- |
-| `init` + Zod | 0002, 0004, 0006 | Refuse/`--force`, `UNSUPPORTED_STACK`, `impact` on vendor services |
-| `plan` | 0001, 0004 | Output under `.epsylon/` |
-| `check` | 0005, 0006 | `evidence`, bundled `rules/`, `--strict`, rule IDs |
-| `deploy` | 0001, 0006 | `COOLIFY_TOKEN`, Compose update by UUID |
+| `init` + Zod | 0002, 0004, 0006 | On `dev`. Refuse/`--force`, `UNSUPPORTED_STACK`, `impact` on vendor services |
+| `plan` | 0001, 0004 | On `dev`. Output under `.epsylon/` |
+| `check` | 0005, 0006 | On `dev`. `evidence`, bundled `rules/`, `--strict`, rule IDs |
+| `deploy` | 0001, 0006 | On `dev`. Git clone, saved `applicationUuid`. Guide: [deploy.md](../deploy.md) |
+| 0.1 | 0001, 0006 | Saved uuid, build context, deploy guide; see [release 0.1.0](../release/0.1.0.md) |
 | Release | 0006 | `files` includes `dist` + `rules` |
 
 ## Format

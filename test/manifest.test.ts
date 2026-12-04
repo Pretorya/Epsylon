@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -13,6 +13,7 @@ import {
   serializeManifestJsonSchema,
   serializeManifestYaml,
   toJsonPointer,
+  writeApplicationUuid,
   writeManifestFile,
 } from "../src/manifest/index.js";
 
@@ -180,6 +181,43 @@ describe("manifest v1", () => {
     writeManifestFile(filePath, fullManifest());
     expect(readManifestFile(filePath)).toEqual(fullManifest());
     expect(readFileSync(filePath, "utf8").startsWith("schemaVersion: 1\n")).toBe(true);
+  });
+
+  it("replaces only the applicationUuid line", () => {
+    const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
+    const filePath = join(directory, MANIFEST_FILENAME);
+    const source = `# project note\n${handwritten.replace(
+      "applicationUuid: 550e8400-e29b-41d4-a716-446655440000",
+      "applicationUuid: null # filled by deploy",
+    )}`;
+    writeFileSync(filePath, source);
+    const uuid = "123e4567-e89b-12d3-a456-426614174000";
+
+    writeApplicationUuid(filePath, uuid);
+
+    const next = readFileSync(filePath, "utf8");
+    expect(next).toBe(source.replace("applicationUuid: null", `applicationUuid: ${uuid}`));
+    expect(next.startsWith("# project note\n")).toBe(true);
+    expect(next).toContain(`applicationUuid: ${uuid} # filled by deploy`);
+    expect(readManifestFile(filePath).target.coolify.applicationUuid).toBe(uuid);
+  });
+
+  it("writes a Coolify alphanumeric application id", () => {
+    const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
+    const filePath = join(directory, MANIFEST_FILENAME);
+    writeFileSync(filePath, handwritten);
+
+    writeApplicationUuid(filePath, "ndrsba3nwxlorqdryd1vqu10");
+    expect(readFileSync(filePath, "utf8")).toContain("applicationUuid: ndrsba3nwxlorqdryd1vqu10");
+  });
+
+  it("does not write an invalid applicationUuid", () => {
+    const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
+    const filePath = join(directory, MANIFEST_FILENAME);
+    writeFileSync(filePath, handwritten);
+
+    expect(() => writeApplicationUuid(filePath, "short")).toThrow(ManifestValidationError);
+    expect(readFileSync(filePath, "utf8")).toBe(handwritten);
   });
 
   it("does not write a file when validation fails", () => {

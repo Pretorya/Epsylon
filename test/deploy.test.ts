@@ -1,0 +1,648 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { runDeploy } from "../src/commands/deploy.js";
+import { MANIFEST_MISSING } from "../src/commands/plan.js";
+import { writeManifestFile } from "../src/manifest/document.js";
+import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
+import { buildProgram } from "../src/program.js";
+import { CoolifyTarget } from "../src/targets/coolify/index.js";
+import { DEPLOY_FAILED, DEPLOY_PREREQUISITE } from "../src/targets/errors.js";
+
+const SERVICE = "123e4567-e89b-12d3-a456-426614174000";
+const TOKEN = "super-secret-token";
+const SECRET = "hunter2";
+const REPOSITORY = "example/demo";
+const REPOSITORY_ENV = "https://github.com/example/demo.git";
+const BRANCH = "main";
+
+const COMPOSE = `services:
+  app:
+    build:
+      context: .
+      dockerfile: .epsylon/Dockerfile
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+`;
+
+interface Recorded {
+  url: string;
+  method: string;
+  authorization: string | null;
+  body: unknown;
+}
+
+afterEach(() => {
+  process.exitCode = undefined;
+});
+
+describe("epsylon deploy", () => {
+  it("reports a missing manifest from the CLI", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "epsylon-deploy-"));
+    const { stdout, stderr, exitCode } = await runCli("deploy", "--cwd", cwd);
+    expect(stdout).toBe("");
+    expect(stderr).toContain("epsylon init");
+    expect(exitCode).toBe(1);
+
+    const json = await runCli("deploy", "--cwd", cwd, "--json");
+    expect(json.stderr).toBe("");
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      schemaVersion: 1,
+      command: "deploy",
+      status: "error",
+      errors: [{ code: MANIFEST_MISSING }],
+    });
+  });
+
+  it("returns DEPLOY_PREREQUISITE when the token or the compose file is missing", async () => {
+    const cwd = writeProject(sampleManifest());
+    const missingToken = await deploy(
+      cwd,
+      { COOLIFY_DOMAIN: "app.example.com" },
+      failingFetch(),
+      true,
+    );
+    expect(missingToken.code).toBe(1);
+    expect(missingToken.stderr).toBe("");
+    expect(JSON.parse(missingToken.stdout).errors[0].code).toBe(DEPLOY_PREREQUISITE);
+    expect(missingToken.stdout).toContain("COOLIFY_TOKEN");
+
+    const bare = mkdtempSync(join(tmpdir(), "epsylon-deploy-"));
+    writeManifestFile(join(bare, "epsylon.yaml"), sampleManifest());
+    const missingCompose = await deploy(bare, baseEnv(), failingFetch());
+    expect(missingCompose.code).toBe(1);
+    expect(missingCompose.stderr).toContain("docker-compose.yml");
+    expect(missingCompose.stderr).toContain("epsylon plan");
+
+    mkdirSync(join(bare, ".epsylon"));
+    writeFileSync(join(bare, ".epsylon/docker-compose.yml"), COMPOSE);
+    const missingDockerfile = await deploy(bare, baseEnv(), failingFetch());
+    expect(missingDockerfile.code).toBe(1);
+    expect(missingDockerfile.stderr).toContain("Dockerfile");
+  });
+
+  it("creates a service, locks secrets, and writes only applicationUuid", async () => {
+    const cwd = writeProject(sampleManifest());
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    const { fetch, calls } = recordedFetch(happyPath());
+    const result = await deploy(cwd, baseEnv(), fetch);
+
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain(`Created Coolify application ${SERVICE}.`);
+    expect(result.stdout).toContain("Public URL: https://app.example.com");
+    expect(result.stdout).toContain("Saved target.coolify.applicationUuid in epsylon.yaml.");
+    expect(result.stdout).not.toContain(TOKEN);
+    expect(result.stdout).not.toContain(SECRET);
+    const after = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    expect(after).toBe(before.replace("applicationUuid: null", `applicationUuid: ${SERVICE}`));
+    expect(after).not.toContain(TOKEN);
+    expect(after).not.toContain(SECRET);
+
+    const post = calls.find((call) => call.method === "POST");
+    expect(post?.url).toBe("https://manifest.example.com/api/v1/applications/public");
+    expect(post?.authorization).toBe(`Bearer ${TOKEN}`);
+    const body = post?.body as {
+      project_uuid: string;
+      server_uuid: string;
+      environment_name: string;
+      git_repository: string;
+      git_branch: string;
+      build_pack: string;
+      base_directory: string;
+      docker_compose_location: string;
+      instant_deploy: boolean;
+      autogenerate_domain: boolean;
+      docker_compose_domains: { name: string; domain: string }[];
+    };
+    expect(body.project_uuid).toBe("proj-1");
+    expect(body.server_uuid).toBe("srv-1");
+    expect(body.environment_name).toBe("production");
+    expect(body.git_repository).toBe(REPOSITORY);
+    expect(body.git_branch).toBe(BRANCH);
+    expect(body.build_pack).toBe("dockercompose");
+    expect(body.base_directory).toBe("/");
+    expect(body.docker_compose_location).toBe("/.epsylon/docker-compose.yml");
+    expect(body.instant_deploy).toBe(true);
+    expect(body.autogenerate_domain).toBe(false);
+    expect(body.docker_compose_domains).toEqual([
+      { name: "app", domain: "https://app.example.com" },
+    ]);
+    expect(JSON.stringify(body)).not.toContain("docker_compose_raw");
+    expect(JSON.stringify(body)).not.toContain("ignored-team");
+    expect(JSON.stringify(body)).not.toContain(SECRET);
+    expect(calls.some((call) => call.url.includes("/services"))).toBe(false);
+
+    const bulk = calls.find((call) => call.url.endsWith("/envs/bulk"));
+    expect(bulk?.url).toBe(`https://manifest.example.com/api/v1/applications/${SERVICE}/envs/bulk`);
+    expect(bulk?.body).toEqual({
+      data: [{ key: "API_TOKEN", value: SECRET, is_shown_once: true }],
+    });
+    expect(calls.some((call) => call.method === "PATCH" && !call.url.endsWith("/envs/bulk"))).toBe(
+      false,
+    );
+  });
+
+  it("saves the new service uuid when env upload fails after create", async () => {
+    const cwd = writeProject(sampleManifest());
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    const { fetch } = recordedFetch((call) => {
+      if (call.url.endsWith("/envs/bulk")) {
+        return { status: 422, json: { message: "env rejected" } };
+      }
+      return happyPath()(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch, true);
+    expect(result.code).toBe(1);
+    const envelope = JSON.parse(result.stdout) as { errors: { code: string; message: string }[] };
+    expect(envelope.errors[0]?.code).toBe(DEPLOY_FAILED);
+    expect(envelope.errors[0]?.message).toContain(SERVICE);
+    expect(envelope.errors[0]?.message).toContain("Saved target.coolify.applicationUuid");
+    expect(result.stdout).not.toContain(SECRET);
+    const after = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    expect(after).toBe(before.replace("applicationUuid: null", `applicationUuid: ${SERVICE}`));
+    expect(after).not.toContain(SECRET);
+  });
+
+  it("saves a Coolify alphanumeric application id", async () => {
+    const coolifyId = "ndrsba3nwxlorqdryd1vqu10";
+    const cwd = writeProject(sampleManifest());
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    const { fetch } = recordedFetch((call) => {
+      if (call.method === "POST" && call.url.endsWith("/applications/public")) {
+        return { status: 201, json: { uuid: coolifyId } };
+      }
+      return happyPath()(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain(`Created Coolify application ${coolifyId}.`);
+    const after = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    expect(after).toBe(before.replace("applicationUuid: null", `applicationUuid: ${coolifyId}`));
+  });
+
+  it("leaves the manifest untouched when Coolify returns a too-short id", async () => {
+    const cwd = writeProject(sampleManifest());
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    const { fetch } = recordedFetch((call) => {
+      if (call.method === "POST" && call.url.endsWith("/applications/public")) {
+        return { status: 201, json: { uuid: "og888os" } };
+      }
+      return happyPath()(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("og888os");
+    expect(result.stderr).toContain("was not saved");
+    expect(result.stderr).not.toContain(SECRET);
+    expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(before);
+  });
+
+  it("retries create with force_domain_override after a 409 domain conflict", async () => {
+    const cwd = writeProject(sampleManifest());
+    let createAttempts = 0;
+    const { fetch, calls } = recordedFetch((call) => {
+      if (call.method === "POST" && call.url.endsWith("/applications/public")) {
+        createAttempts++;
+        if (createAttempts === 1) {
+          return { status: 409, json: { message: "Domain conflicts detected." } };
+        }
+        return { status: 201, json: { uuid: SERVICE } };
+      }
+      return happyPath()(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch);
+    expect(result.code).toBe(0);
+    const posts = calls.filter(
+      (call) => call.method === "POST" && call.url.endsWith("/applications/public"),
+    );
+    expect(posts).toHaveLength(2);
+    const retryBody = posts[1]?.body;
+    expect(retryBody).toBeDefined();
+    expect((retryBody as { force_domain_override?: boolean }).force_domain_override).toBe(true);
+  });
+
+  it("lets the manifest API URL win over COOLIFY_URL", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch, calls } = recordedFetch(happyPath());
+    const result = await deploy(
+      cwd,
+      baseEnv({ COOLIFY_URL: "https://env.example.com/api/v1" }),
+      fetch,
+    );
+    expect(result.code).toBe(0);
+    expect(calls[0]?.url).toBe("https://manifest.example.com/api/v1/projects");
+  });
+
+  it("uses COOLIFY_URL when the manifest URL is null and does not double /api/v1", async () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.apiUrl = null;
+    const cwd = writeProject(manifest);
+    const { fetch, calls } = recordedFetch(happyPath());
+    const result = await deploy(
+      cwd,
+      baseEnv({ COOLIFY_URL: "https://env.example.com/api/v1/" }),
+      fetch,
+    );
+    expect(result.code).toBe(0);
+    expect(calls[0]?.url).toBe("https://env.example.com/api/v1/projects");
+  });
+
+  it("stops when several projects are visible and no override is set", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch, calls } = recordedFetch(
+      happyPath({
+        projects: [
+          { uuid: "proj-1", name: "one" },
+          { uuid: "proj-2", name: "two" },
+        ],
+      }),
+    );
+    const result = await deploy(cwd, baseEnv(), fetch);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("COOLIFY_PROJECT_UUID");
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it("uses COOLIFY_PROJECT_UUID when several projects are visible", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch, calls } = recordedFetch(
+      happyPath({
+        projects: [
+          { uuid: "proj-1", name: "one" },
+          { uuid: "proj-2", name: "two" },
+        ],
+      }),
+    );
+    const result = await deploy(cwd, baseEnv({ COOLIFY_PROJECT_UUID: "proj-2" }), fetch);
+    expect(result.code).toBe(0);
+    const post = calls.find((call) => call.method === "POST");
+    expect(post).toBeDefined();
+    expect((post?.body as { project_uuid: string } | undefined)?.project_uuid).toBe("proj-2");
+  });
+
+  it("updates an existing service and skips the URL when Coolify already has it", async () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.applicationUuid = SERVICE;
+    const cwd = writeProject(manifest);
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    const { fetch, calls } = recordedFetch(happyPath({ domains: ["https://app.example.com"] }));
+    const result = await deploy(cwd, baseEnv(), fetch);
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain(`Updated Coolify application ${SERVICE}.`);
+    expect(result.stdout).not.toContain("Saved target.coolify.applicationUuid");
+    expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(before);
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+    const patches = calls.filter(
+      (call) => call.method === "PATCH" && !call.url.endsWith("/envs/bulk"),
+    );
+    expect(patches).toHaveLength(1);
+    expect(patches[0]?.url).toBe(`https://manifest.example.com/api/v1/applications/${SERVICE}`);
+    expect(patches[0]?.body).not.toHaveProperty("docker_compose_domains");
+    expect(patches[0]?.body).not.toHaveProperty("docker_compose_raw");
+    expect(patches[0]?.body).toMatchObject({
+      git_repository: REPOSITORY,
+      git_branch: BRANCH,
+      build_pack: "dockercompose",
+      base_directory: "/",
+      docker_compose_location: "/.epsylon/docker-compose.yml",
+      instant_deploy: true,
+    });
+    expect(calls.some((call) => call.url.endsWith("/envs/bulk"))).toBe(true);
+  });
+
+  it("attaches the URL on update when the hostname is not already present", async () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.applicationUuid = SERVICE;
+    const cwd = writeProject(manifest);
+    const { fetch, calls } = recordedFetch(happyPath({ domains: [] }));
+    const result = await deploy(cwd, baseEnv({ COOLIFY_DOMAIN: "http://app.example.com" }), fetch);
+    expect(result.code).toBe(0);
+    const patches = calls.filter(
+      (call) => call.method === "PATCH" && !call.url.endsWith("/envs/bulk"),
+    );
+    expect(patches).toHaveLength(1);
+    expect(patches[0]?.body).toMatchObject({
+      docker_compose_domains: [{ name: "app", domain: "https://app.example.com" }],
+      instant_deploy: true,
+    });
+  });
+
+  it("treats a hostname without a scheme as already attached", async () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.applicationUuid = SERVICE;
+    const cwd = writeProject(manifest);
+    const { fetch, calls } = recordedFetch(happyPath({ domains: ["app.example.com"] }));
+    await deploy(cwd, baseEnv(), fetch);
+    const patches = calls.filter(
+      (call) => call.method === "PATCH" && !call.url.endsWith("/envs/bulk"),
+    );
+    expect(patches).toHaveLength(1);
+  });
+
+  it("returns DEPLOY_PREREQUISITE when the git repository or branch is missing", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch, calls } = recordedFetch(happyPath());
+    const env = baseEnv();
+    delete env.EPSYLON_GIT_REPOSITORY;
+    delete env.EPSYLON_GIT_BRANCH;
+    const result = await deploy(cwd, env, fetch);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("EPSYLON_GIT_REPOSITORY");
+    expect(result.stderr).toContain("EPSYLON_GIT_BRANCH");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("returns DEPLOY_PREREQUISITE when the build context leaves the repository", async () => {
+    const cwd = writeProject(sampleManifest());
+    writeFileSync(
+      join(cwd, ".epsylon/docker-compose.yml"),
+      COMPOSE.replace("context: .", "context: .."),
+    );
+    const { fetch, calls } = recordedFetch(happyPath());
+    const result = await deploy(cwd, baseEnv(), fetch);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('must be "."');
+    expect(calls).toHaveLength(0);
+  });
+
+  it("creates an application when the saved uuid is not an application", async () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.applicationUuid = SERVICE;
+    const cwd = writeProject(manifest);
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    const created = "123e4567-e89b-12d3-a456-426614174001";
+    const { fetch, calls } = recordedFetch((call) => {
+      if (call.method === "GET" && call.url.endsWith(`/applications/${SERVICE}`)) {
+        return { status: 404, json: { message: "not found" } };
+      }
+      if (call.method === "POST" && call.url.endsWith("/applications/public")) {
+        return { status: 201, json: { uuid: created } };
+      }
+      return happyPath()(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain(`Created Coolify application ${created}.`);
+    expect(calls.some((call) => call.url.includes("/services"))).toBe(false);
+    expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(
+      before.replace(`applicationUuid: ${SERVICE}`, `applicationUuid: ${created}`),
+    );
+  });
+
+  it("returns DEPLOY_PREREQUISITE when a required value is missing and does not create", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch, calls } = recordedFetch(happyPath());
+    const env = baseEnv();
+    delete env.API_TOKEN;
+    const result = await deploy(cwd, env, fetch);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("API_TOKEN");
+    expect(result.stderr).not.toContain(SECRET);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("redacts the token from an API error", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch } = recordedFetch(() => ({
+      status: 401,
+      json: { message: `rejected ${TOKEN}` },
+    }));
+    const result = await deploy(cwd, baseEnv(), fetch, true);
+    expect(result.code).toBe(1);
+    const envelope = JSON.parse(result.stdout) as {
+      errors: { code: string; message: string }[];
+    };
+    expect(envelope.errors[0]?.code).toBe(DEPLOY_FAILED);
+    expect(envelope.errors[0]?.message).toContain("Coolify API 401");
+    expect(envelope.errors[0]?.message).toContain("[redacted]");
+    expect(result.stdout).not.toContain(TOKEN);
+    expect(result.stderr).toBe("");
+  });
+
+  it("prints the JSON envelope without the secret", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch } = recordedFetch(happyPath());
+    const result = await deploy(cwd, baseEnv(), fetch, true);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).not.toContain(SECRET);
+    expect(result.stdout).not.toContain(TOKEN);
+    expect(JSON.parse(result.stdout)).toEqual({
+      schemaVersion: 1,
+      command: "deploy",
+      status: "success",
+      data: {
+        serviceUuid: SERVICE,
+        created: true,
+        url: "https://app.example.com",
+        domains: ["https://app.example.com"],
+      },
+    });
+  });
+
+  it("validates without creating, and status reads the saved service", async () => {
+    const cwd = writeProject(sampleManifest());
+    const created = recordedFetch(happyPath());
+    const target = new CoolifyTarget({ fetch: created.fetch });
+    const manifest = sampleManifest();
+    await target.validate({ cwd, manifest, env: baseEnv() });
+    expect(created.calls.some((call) => call.method === "POST")).toBe(false);
+    expect(created.calls.map((call) => call.method)).toEqual(["GET", "GET"]);
+
+    manifest.target.coolify.applicationUuid = SERVICE;
+    const statusFetch = recordedFetch(happyPath());
+    const status = await new CoolifyTarget({ fetch: statusFetch.fetch }).status({
+      cwd,
+      manifest,
+      env: baseEnv(),
+    });
+    expect(status).toEqual({
+      serviceUuid: SERVICE,
+      created: false,
+      url: null,
+      domains: ["https://app.example.com"],
+    });
+    expect(statusFetch.calls.some((call) => call.url.endsWith(`/applications/${SERVICE}`))).toBe(
+      true,
+    );
+  });
+});
+
+function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return {
+    COOLIFY_TOKEN: TOKEN,
+    COOLIFY_DOMAIN: "app.example.com",
+    EPSYLON_GIT_REPOSITORY: REPOSITORY_ENV,
+    EPSYLON_GIT_BRANCH: BRANCH,
+    API_TOKEN: SECRET,
+    ...extra,
+  };
+}
+
+function happyPath(options?: {
+  projects?: { uuid: string; name: string }[];
+  domains?: string[];
+}): (call: Recorded) => { status?: number; json: unknown } {
+  const projects = options?.projects ?? [{ uuid: "proj-1", name: "Demo" }];
+  const domains = options?.domains ?? ["https://app.example.com"];
+  return (call) => {
+    if (call.url.endsWith("/projects")) {
+      return { json: projects };
+    }
+    if (call.url.endsWith("/servers")) {
+      return { json: [{ uuid: "srv-1", name: "eu" }] };
+    }
+    if (call.url.endsWith("/envs/bulk")) {
+      return { status: 201, json: [] };
+    }
+    if (call.method === "POST" && call.url.endsWith("/applications/public")) {
+      return { status: 201, json: { uuid: SERVICE } };
+    }
+    if (call.method === "PATCH" && call.url.includes("/applications/")) {
+      return { json: { uuid: SERVICE } };
+    }
+    if (call.method === "GET" && call.url.includes("/applications/")) {
+      return { json: { uuid: SERVICE, fqdn: domains.join(",") } };
+    }
+    return { status: 404, json: { message: "not found" } };
+  };
+}
+
+function recordedFetch(handler: (call: Recorded) => { status?: number; json: unknown }): {
+  fetch: typeof globalThis.fetch;
+  calls: Recorded[];
+} {
+  const calls: Recorded[] = [];
+  const fetchImpl: typeof globalThis.fetch = async (input, init) => {
+    const url = requestUrl(input);
+    const method = init?.method ?? "GET";
+    const authorization = authorizationHeader(init?.headers);
+    const rawBody = init?.body;
+    const body = typeof rawBody === "string" ? (JSON.parse(rawBody) as unknown) : undefined;
+    const call: Recorded = { url, method, authorization, body };
+    calls.push(call);
+    const result = handler(call);
+    return new Response(JSON.stringify(result.json), {
+      status: result.status ?? 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  return { fetch: fetchImpl, calls };
+}
+
+function failingFetch(): typeof globalThis.fetch {
+  const fetchImpl: typeof globalThis.fetch = () => {
+    throw new Error("fetch should not be called");
+  };
+  return fetchImpl;
+}
+
+function requestUrl(input: Parameters<typeof globalThis.fetch>[0]): string {
+  if (typeof input === "string") {
+    return input;
+  }
+  if (input instanceof URL) {
+    return input.toString();
+  }
+  return input.url;
+}
+
+function authorizationHeader(
+  headers: NonNullable<Parameters<typeof globalThis.fetch>[1]>["headers"],
+): string | null {
+  if (headers === undefined) {
+    return null;
+  }
+  if (headers instanceof Headers) {
+    return headers.get("Authorization");
+  }
+  if (Array.isArray(headers)) {
+    const found = headers.find(([key]) => key.toLowerCase() === "authorization");
+    return found?.[1] ?? null;
+  }
+  const record = headers as { Authorization?: string; authorization?: string };
+  return record.Authorization ?? record.authorization ?? null;
+}
+
+async function deploy(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  fetchImpl: typeof globalThis.fetch,
+  json = false,
+): Promise<{ stdout: string; stderr: string; code: number }> {
+  let stdout = "";
+  let stderr = "";
+  const code = await runDeploy(
+    { cwd, ...(json ? { json: true } : {}) },
+    {
+      writeOut: (text) => {
+        stdout += text;
+      },
+      writeErr: (text) => {
+        stderr += text;
+      },
+    },
+    { fetch: fetchImpl, env },
+  );
+  return { stdout, stderr, code };
+}
+
+async function runCli(...args: string[]) {
+  let stdout = "";
+  let stderr = "";
+  const program = buildProgram({
+    writeOut: (text) => {
+      stdout += text;
+    },
+    writeErr: (text) => {
+      stderr += text;
+    },
+  }).exitOverride();
+  await program.parseAsync(args, { from: "user" });
+  return { stdout, stderr, exitCode: process.exitCode };
+}
+
+function writeProject(manifest: ManifestV1): string {
+  const cwd = mkdtempSync(join(tmpdir(), "epsylon-deploy-"));
+  writeManifestFile(join(cwd, "epsylon.yaml"), manifest);
+  mkdirSync(join(cwd, ".epsylon"));
+  writeFileSync(join(cwd, ".epsylon/docker-compose.yml"), COMPOSE);
+  writeFileSync(join(cwd, ".epsylon/Dockerfile"), "FROM node:22-alpine\n");
+  return cwd;
+}
+
+function sampleManifest(): ManifestV1 {
+  return manifestV1Schema.parse({
+    schemaVersion: 1,
+    project: { name: "demo", root: "." },
+    stack: { framework: "nextjs", nextVersion: "15.1.0", packageManager: "pnpm" },
+    database: { postgres: { detected: false, hints: { envVarNames: [] } } },
+    environment: {
+      variables: [
+        { name: "COOLIFY_TOKEN", required: true, secret: true },
+        { name: "API_TOKEN", required: true, secret: true },
+        { name: "NEXT_PUBLIC_SITE", required: false, secret: false },
+      ],
+    },
+    compliance: { hosting: { region: "FR" } },
+    vercel: {
+      projectDetected: false,
+      crons: [],
+      edge: { edgeRoutes: [], middleware: false },
+      images: { usesNextImage: false },
+      cache: { isrSignals: [], unstableCache: false },
+      vendorServices: [],
+      routing: { redirects: [], headers: [] },
+    },
+    target: {
+      coolify: {
+        apiUrl: "https://manifest.example.com",
+        teamSlug: "ignored-team",
+        applicationUuid: null,
+      },
+    },
+  });
+}

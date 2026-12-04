@@ -1,0 +1,206 @@
+import type { ManifestV1 } from "../../manifest/schema.js";
+import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
+import type { Target, TargetDeployInput, TargetDeployResult } from "../target.js";
+import { type CoolifyApplicationBody, CoolifyClient } from "./client.js";
+import {
+  blankToUndefined,
+  COOLIFY_COMPOSE_LOCATION,
+  collectServiceEnv,
+  domainAlreadyAttached,
+  readDeployFiles,
+  requireGitSource,
+  requirePublicUrl,
+  requireToken,
+  resolveApiUrl,
+  type ServiceEnv,
+  selectUuid,
+} from "./inputs.js";
+
+export interface CoolifyTargetOptions {
+  fetch?: typeof fetch;
+}
+
+interface DeployPlan {
+  client: CoolifyClient;
+  serviceName: string;
+  publicUrl: string;
+  projectUuid: string;
+  serverUuid: string;
+  environmentName: string;
+  environmentUuid: string | undefined;
+  applicationUuid: string | null;
+  repository: string;
+  branch: string;
+  envs: readonly ServiceEnv[];
+}
+
+/**
+ * Creates or updates a Coolify Docker Compose application from a public git repository.
+ * Coolify clones that repository and builds `.epsylon/docker-compose.yml` inside the clone.
+ * `target.coolify.applicationUuid` stores the application uuid. This class does not write the manifest.
+ */
+export class CoolifyTarget implements Target {
+  private readonly fetchImpl: typeof fetch | undefined;
+
+  constructor(options: CoolifyTargetOptions = {}) {
+    this.fetchImpl = options.fetch;
+  }
+
+  async validate(input: TargetDeployInput): Promise<void> {
+    await this.prepare(input);
+  }
+
+  async deploy(input: TargetDeployInput): Promise<TargetDeployResult> {
+    const plan = await this.prepare(input);
+    const existing =
+      plan.applicationUuid === null
+        ? null
+        : await plan.client.findApplication(plan.applicationUuid);
+    if (existing === null) {
+      const created = await plan.client.createApplication(
+        applicationBody(input.manifest, plan, true, true),
+      );
+      try {
+        await pushEnv(plan.client, created.uuid, plan.envs);
+      } catch (error) {
+        throw rememberApplication(error, created.uuid);
+      }
+      return {
+        serviceUuid: created.uuid,
+        created: true,
+        url: plan.publicUrl,
+        domains: [plan.publicUrl],
+      };
+    }
+
+    const attachDomain = !domainAlreadyAttached(existing.domains, plan.publicUrl);
+    await plan.client.updateApplication(
+      existing.uuid,
+      applicationBody(input.manifest, plan, false, attachDomain),
+    );
+    await pushEnv(plan.client, existing.uuid, plan.envs);
+    return {
+      serviceUuid: existing.uuid,
+      created: false,
+      url: plan.publicUrl,
+      domains: attachDomain ? [plan.publicUrl] : existing.domains,
+    };
+  }
+
+  async status(input: TargetDeployInput): Promise<TargetDeployResult> {
+    const uuid = input.manifest.target.coolify.applicationUuid;
+    if (uuid === null) {
+      throw new DeployPrerequisiteError(
+        "target.coolify.applicationUuid is not set. Deploy once so epsylon can save the application uuid.",
+      );
+    }
+    const application = await this.clientFor(input).findApplication(uuid);
+    if (application === null) {
+      throw new DeployFailedError(
+        `Coolify application ${uuid} was not found. Deploy again to create one from the git repository.`,
+      );
+    }
+    return {
+      serviceUuid: application.uuid,
+      created: false,
+      url: null,
+      domains: application.domains,
+    };
+  }
+
+  private async prepare(input: TargetDeployInput): Promise<DeployPlan> {
+    requireToken(input.env);
+    resolveApiUrl(input.manifest.target.coolify.apiUrl, input.env.COOLIFY_URL);
+    const files = readDeployFiles(input.cwd);
+    const publicUrl = requirePublicUrl(input.env);
+    const envs = collectServiceEnv(input.manifest, input.env);
+    const git = requireGitSource(input.env);
+    const client = this.clientFor(input);
+    const projects = await client.listProjects();
+    const servers = await client.listServers();
+    return {
+      client,
+      serviceName: files.serviceName,
+      publicUrl,
+      repository: git.repository,
+      branch: git.branch,
+      projectUuid: selectUuid(
+        projects,
+        input.env.COOLIFY_PROJECT_UUID,
+        "project",
+        "COOLIFY_PROJECT_UUID",
+      ),
+      serverUuid: selectUuid(
+        servers,
+        input.env.COOLIFY_SERVER_UUID,
+        "server",
+        "COOLIFY_SERVER_UUID",
+      ),
+      environmentName: blankToUndefined(input.env.COOLIFY_ENVIRONMENT_NAME) ?? "production",
+      environmentUuid: blankToUndefined(input.env.COOLIFY_ENVIRONMENT_UUID),
+      applicationUuid: input.manifest.target.coolify.applicationUuid,
+      envs,
+    };
+  }
+
+  private clientFor(input: TargetDeployInput): CoolifyClient {
+    const token = requireToken(input.env);
+    const apiUrl = resolveApiUrl(input.manifest.target.coolify.apiUrl, input.env.COOLIFY_URL);
+    if (this.fetchImpl === undefined) {
+      return new CoolifyClient({ apiUrl, token });
+    }
+    return new CoolifyClient({ apiUrl, token, fetch: this.fetchImpl });
+  }
+}
+
+function applicationBody(
+  manifest: ManifestV1,
+  plan: DeployPlan,
+  create: boolean,
+  attachDomain: boolean,
+): CoolifyApplicationBody {
+  const body: CoolifyApplicationBody = {
+    name: manifest.project.name,
+    git_repository: plan.repository,
+    git_branch: plan.branch,
+    build_pack: "dockercompose",
+    base_directory: "/",
+    docker_compose_location: COOLIFY_COMPOSE_LOCATION,
+    instant_deploy: true,
+  };
+  if (create) {
+    body.project_uuid = plan.projectUuid;
+    body.server_uuid = plan.serverUuid;
+    body.autogenerate_domain = false;
+    if (plan.environmentUuid !== undefined) {
+      body.environment_uuid = plan.environmentUuid;
+    } else {
+      body.environment_name = plan.environmentName;
+    }
+  }
+  if (attachDomain) {
+    body.docker_compose_domains = [{ name: plan.serviceName, domain: plan.publicUrl }];
+  }
+  return body;
+}
+
+async function pushEnv(
+  client: CoolifyClient,
+  uuid: string,
+  envs: readonly ServiceEnv[],
+): Promise<void> {
+  if (envs.length === 0) {
+    return;
+  }
+  await client.upsertEnvs(uuid, envs);
+}
+
+/** The application exists even when a later call fails. The command saves this uuid. */
+function rememberApplication(error: unknown, uuid: string): Error {
+  const message = error instanceof Error ? error.message : "deploy failed";
+  const withUuid = `${message} Coolify application ${uuid} was created.`;
+  if (error instanceof DeployPrerequisiteError) {
+    return new DeployPrerequisiteError(withUuid, uuid);
+  }
+  return new DeployFailedError(withUuid, uuid);
+}
