@@ -100,7 +100,8 @@ An older value that is a Coolify **service** uuid is not an application.
 `deploy` creates the application and replaces the field. It does not delete the
 old service.
 
-A non-UUID id from Coolify is reported and is not written.
+Coolify v4 may return a lowercase alphanumeric application id or an RFC UUID.
+Both forms are saved in `target.coolify.applicationUuid`.
 
 ## `check --strict` in CI
 

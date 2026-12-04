@@ -1,8 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { parse, stringify, YAMLParseError } from "yaml";
-import * as z from "zod";
 import { MANIFEST_INVALID, ManifestValidationError, manifestIssuesToErrors } from "./errors.js";
-import { type ManifestV1, manifestV1Schema } from "./schema.js";
+import { coolifyApplicationUuidSchema, type ManifestV1, manifestV1Schema } from "./schema.js";
 
 export const MANIFEST_FILENAME = "epsylon.yaml";
 
@@ -37,14 +36,15 @@ export function writeManifestFile(filePath: string, manifest: ManifestV1): void 
 
 /**
  * Replaces only the `applicationUuid` line. Every other line stays as it was,
- * including comments. The value must be a UUID the manifest schema accepts.
+ * including comments. The value must match {@link coolifyApplicationUuidSchema}.
  */
 export function writeApplicationUuid(filePath: string, uuid: string): void {
-  if (!z.uuid().safeParse(uuid).success) {
+  const parsed = coolifyApplicationUuidSchema.safeParse(uuid);
+  if (!parsed.success) {
     throw new ManifestValidationError([
       {
         code: MANIFEST_INVALID,
-        message: "applicationUuid must be a UUID",
+        message: parsed.error.issues[0]?.message ?? "applicationUuid is not valid",
         path: "/target/coolify/applicationUuid",
       },
     ]);

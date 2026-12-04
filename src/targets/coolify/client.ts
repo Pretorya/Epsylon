@@ -35,6 +35,7 @@ export interface CoolifyApplicationBody {
   instant_deploy: true;
   autogenerate_domain?: false;
   docker_compose_domains?: readonly CoolifyComposeDomain[];
+  force_domain_override?: boolean;
 }
 
 export interface CoolifyApplication {
@@ -76,11 +77,11 @@ export class CoolifyClient {
   }
 
   createApplication(body: CoolifyApplicationBody): Promise<{ uuid: string }> {
-    return this.send("POST", "/applications/public", body).then(parseApplicationUuid);
+    return this.sendApplication("POST", "/applications/public", body);
   }
 
   updateApplication(uuid: string, body: CoolifyApplicationBody): Promise<{ uuid: string }> {
-    return this.send("PATCH", applicationPath(uuid), body).then(parseApplicationUuid);
+    return this.sendApplication("PATCH", applicationPath(uuid), body);
   }
 
   upsertEnvs(uuid: string, data: readonly CoolifyEnvBinding[]): Promise<void> {
@@ -113,6 +114,23 @@ export class CoolifyClient {
       items.push({ uuid: entry.uuid, name });
     }
     return items;
+  }
+
+  private async sendApplication(
+    method: string,
+    path: string,
+    body: CoolifyApplicationBody,
+  ): Promise<{ uuid: string }> {
+    try {
+      return await this.send(method, path, body).then(parseApplicationUuid);
+    } catch (error) {
+      if (isDomainConflict(error) && body.force_domain_override !== true) {
+        return await this.send(method, path, { ...body, force_domain_override: true }).then(
+          parseApplicationUuid,
+        );
+      }
+      throw error;
+    }
   }
 
   private async send(method: string, path: string, body?: unknown): Promise<unknown> {
@@ -250,4 +268,8 @@ function redact(detail: string, token: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isDomainConflict(error: unknown): boolean {
+  return error instanceof DeployFailedError && error.message.includes("Coolify API 409");
 }

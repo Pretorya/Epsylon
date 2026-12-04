@@ -120,13 +120,20 @@ const vercelSchema = z.strictObject({
   }),
 });
 
+/** Coolify v4 often returns a lowercase alphanumeric id; some instances use an RFC UUID. */
+export const coolifyApplicationUuidSchema = z
+  .string()
+  .min(8)
+  .max(64)
+  .regex(/^[a-z0-9-]+$/i, "applicationUuid must be a Coolify application id");
+
 const targetSchema = z.strictObject({
   coolify: z.strictObject({
     apiUrl: coolifyApiUrl.nullable().meta({
       description: "Coolify API base URL. No token and no userinfo.",
     }),
     teamSlug: z.string().min(1).nullable(),
-    applicationUuid: z.uuid().nullable(),
+    applicationUuid: coolifyApplicationUuidSchema.nullable(),
   }),
 });
 

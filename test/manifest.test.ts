@@ -202,12 +202,21 @@ describe("manifest v1", () => {
     expect(readManifestFile(filePath).target.coolify.applicationUuid).toBe(uuid);
   });
 
-  it("does not write an applicationUuid that is not a UUID", () => {
+  it("writes a Coolify alphanumeric application id", () => {
     const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
     const filePath = join(directory, MANIFEST_FILENAME);
     writeFileSync(filePath, handwritten);
 
-    expect(() => writeApplicationUuid(filePath, "og888os")).toThrow(ManifestValidationError);
+    writeApplicationUuid(filePath, "ndrsba3nwxlorqdryd1vqu10");
+    expect(readFileSync(filePath, "utf8")).toContain("applicationUuid: ndrsba3nwxlorqdryd1vqu10");
+  });
+
+  it("does not write an invalid applicationUuid", () => {
+    const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
+    const filePath = join(directory, MANIFEST_FILENAME);
+    writeFileSync(filePath, handwritten);
+
+    expect(() => writeApplicationUuid(filePath, "short")).toThrow(ManifestValidationError);
     expect(readFileSync(filePath, "utf8")).toBe(handwritten);
   });
 

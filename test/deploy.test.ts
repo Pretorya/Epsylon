@@ -165,7 +165,24 @@ describe("epsylon deploy", () => {
     expect(after).not.toContain(SECRET);
   });
 
-  it("leaves the manifest untouched when Coolify returns a non-uuid", async () => {
+  it("saves a Coolify alphanumeric application id", async () => {
+    const coolifyId = "ndrsba3nwxlorqdryd1vqu10";
+    const cwd = writeProject(sampleManifest());
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    const { fetch } = recordedFetch((call) => {
+      if (call.method === "POST" && call.url.endsWith("/applications/public")) {
+        return { status: 201, json: { uuid: coolifyId } };
+      }
+      return happyPath()(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain(`Created Coolify application ${coolifyId}.`);
+    const after = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    expect(after).toBe(before.replace("applicationUuid: null", `applicationUuid: ${coolifyId}`));
+  });
+
+  it("leaves the manifest untouched when Coolify returns a too-short id", async () => {
     const cwd = writeProject(sampleManifest());
     const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
     const { fetch } = recordedFetch((call) => {
@@ -180,6 +197,30 @@ describe("epsylon deploy", () => {
     expect(result.stderr).toContain("was not saved");
     expect(result.stderr).not.toContain(SECRET);
     expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(before);
+  });
+
+  it("retries create with force_domain_override after a 409 domain conflict", async () => {
+    const cwd = writeProject(sampleManifest());
+    let createAttempts = 0;
+    const { fetch, calls } = recordedFetch((call) => {
+      if (call.method === "POST" && call.url.endsWith("/applications/public")) {
+        createAttempts++;
+        if (createAttempts === 1) {
+          return { status: 409, json: { message: "Domain conflicts detected." } };
+        }
+        return { status: 201, json: { uuid: SERVICE } };
+      }
+      return happyPath()(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch);
+    expect(result.code).toBe(0);
+    const posts = calls.filter(
+      (call) => call.method === "POST" && call.url.endsWith("/applications/public"),
+    );
+    expect(posts).toHaveLength(2);
+    const retryBody = posts[1]?.body;
+    expect(retryBody).toBeDefined();
+    expect((retryBody as { force_domain_override?: boolean }).force_domain_override).toBe(true);
   });
 
   it("lets the manifest API URL win over COOLIFY_URL", async () => {
