@@ -1,8 +1,14 @@
 {
   "name": "epsylon",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Migrate a Vercel-hosted Next.js app to sovereign European infrastructure with Coolify, compliant by default.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Pretorya/Epsylon.git"
+  },
+  "bugs": "https://github.com/Pretorya/Epsylon/issues",
+  "homepage": "https://github.com/Pretorya/Epsylon#readme",
   "type": "module",
   "bin": {
     "epsylon": "dist/cli.js"
@@ -23,6 +29,7 @@
   "scripts": {
     "prepare": "git config core.hooksPath .githooks || true",
     "build": "tsc -p tsconfig.build.json",
+    "prepack": "pnpm build",
     "dev": "tsx src/cli.ts",
     "schema:export": "tsx scripts/export-manifest-schema.ts",
     "typecheck": "tsc --noEmit",

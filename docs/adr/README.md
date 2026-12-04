@@ -44,7 +44,7 @@ once to add milestone `MVP implementation` and `area:*` labels if missing.
 | `plan` | 0001, 0004 | On `dev`. Output under `.epsylon/` |
 | `check` | 0005, 0006 | On `dev`. `evidence`, bundled `rules/`, `--strict`, rule IDs |
 | `deploy` | 0001, 0006 | On `dev`. Git clone, saved `applicationUuid`. Guide: [deploy.md](../deploy.md) |
-| 0.1 | 0001, 0006 | Saved uuid, build context, deploy guide, npm publish |
+| 0.1 | 0001, 0006 | Saved uuid, build context, deploy guide; see [release 0.1.0](../release/0.1.0.md) |
 | Release | 0006 | `files` includes `dist` + `rules` |
 
 ## Format
