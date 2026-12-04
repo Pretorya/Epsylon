@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { type ManifestV1, manifestV1Schema } from "../../src/manifest/schema.js";
 import { coolifyApiRoot, publicHttpsUrl } from "../../src/targets/coolify/index.js";
-import { collectServiceEnv, selectUuid } from "../../src/targets/coolify/inputs.js";
+import {
+  collectServiceEnv,
+  GIT_REPOSITORY_ENV,
+  normalizeGitRepository,
+  requireGitSource,
+  selectUuid,
+} from "../../src/targets/coolify/inputs.js";
 import { DeployPrerequisiteError } from "../../src/targets/errors.js";
 
 describe("Coolify API root", () => {
@@ -27,6 +33,26 @@ describe("Coolify API root", () => {
     expect(() => coolifyApiRoot("https://user:pass@coolify.example.com")).toThrow(
       DeployPrerequisiteError,
     );
+  });
+});
+
+describe("git repository URL", () => {
+  it("removes a duplicated github.com https prefix", () => {
+    expect(
+      normalizeGitRepository(
+        "https://github.com/https://github.com/Pretorya/epsylon-dogfood-app.git",
+      ),
+    ).toBe("https://github.com/Pretorya/epsylon-dogfood-app.git");
+  });
+
+  it("passes requireGitSource through normalization", () => {
+    const source = requireGitSource({
+      [GIT_REPOSITORY_ENV]:
+        "https://github.com/https://github.com/Pretorya/epsylon-dogfood-app.git",
+      EPSYLON_GIT_BRANCH: "main",
+    });
+    expect(source.repository).toBe("https://github.com/Pretorya/epsylon-dogfood-app.git");
+    expect(source.branch).toBe("main");
   });
 });
 
