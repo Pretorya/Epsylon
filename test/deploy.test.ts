@@ -13,7 +13,8 @@ import { DEPLOY_FAILED, DEPLOY_PREREQUISITE } from "../src/targets/errors.js";
 const SERVICE = "123e4567-e89b-12d3-a456-426614174000";
 const TOKEN = "super-secret-token";
 const SECRET = "hunter2";
-const REPOSITORY = "https://github.com/example/demo";
+const REPOSITORY = "example/demo";
+const REPOSITORY_ENV = "https://github.com/example/demo.git";
 const BRANCH = "main";
 
 const COMPOSE = `services:
@@ -474,7 +475,7 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return {
     COOLIFY_TOKEN: TOKEN,
     COOLIFY_DOMAIN: "app.example.com",
-    EPSYLON_GIT_REPOSITORY: REPOSITORY,
+    EPSYLON_GIT_REPOSITORY: REPOSITORY_ENV,
     EPSYLON_GIT_BRANCH: BRANCH,
     API_TOKEN: SECRET,
     ...extra,
