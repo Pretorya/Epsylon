@@ -126,7 +126,17 @@ export function requireGitSource(env: NodeJS.ProcessEnv): { repository: string; 
       `Set ${missing.join(" and ")}. Coolify clones this public repository to build the application.`,
     );
   }
-  return { repository, branch };
+  return { repository: normalizeGitRepository(repository), branch };
+}
+
+/** Strip a duplicated `https://github.com/` prefix sometimes pasted twice into env vars. */
+export function normalizeGitRepository(repository: string): string {
+  const trimmed = repository.trim();
+  const duplicated = /^https:\/\/github\.com\/(https:\/\/github\.com\/.+)$/i.exec(trimmed);
+  if (duplicated?.[1] !== undefined) {
+    return duplicated[1];
+  }
+  return trimmed;
 }
 
 export function requirePublicUrl(env: NodeJS.ProcessEnv): string {
