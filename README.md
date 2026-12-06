@@ -11,6 +11,9 @@ environment variables and `target.coolify.applicationUuid`, is
 
 ## Commands
 
+To run `check` on every pull request, copy the workflow in
+[docs/ci/github-actions.md](docs/ci/github-actions.md).
+
 | Command          | What it does                                                              |
 | ---------------- | ------------------------------------------------------------------------- |
 | `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                        |

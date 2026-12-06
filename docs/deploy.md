@@ -119,7 +119,8 @@ pnpm dev check --strict --json
 ```
 
 Use that in a release pipeline so a missing EU hosting region, or another
-error-severity gap, does not pass as a green build.
+error-severity gap, does not pass as a green build. A GitHub Actions workflow
+to copy is in [ci/github-actions.md](ci/github-actions.md).
 
 ## What this guide does not do
 
