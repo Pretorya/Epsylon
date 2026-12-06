@@ -18,6 +18,7 @@ the French docs when behaviour is implemented.
 | [0004](./0004-manifest-v1-and-init.md) | Manifest schema v1 and `init` behaviour | Accepted |
 | [0005](./0005-compliance-check-contract.md) | Compliance `check` contract | Accepted |
 | [0006](./0006-deploy-packaging-and-governance.md) | Deploy auth, npm `rules/`, rule catalogue, `--strict` | Accepted |
+| [0008](./0008-encryption-at-rest-manifest-field.md) | Encryption-at-rest field in the manifest | Accepted |
 
 ## Implementation tracking
 
@@ -57,5 +58,5 @@ Each ADR uses:
 - **Consequences** — Trade-offs and follow-ups
 
 ```bash
-# Next number: 0007
+# Next number: 0009 (0007 is reserved for the private git source, issue #63)
 ```
