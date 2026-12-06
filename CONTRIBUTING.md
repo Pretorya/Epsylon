@@ -52,5 +52,6 @@ with `git push --no-verify`.
 pnpm lint
 pnpm typecheck
 pnpm test
+pnpm test:coverage   # same tests, fails under the coverage floor
 pnpm build
 ```
