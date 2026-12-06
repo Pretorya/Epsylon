@@ -105,7 +105,6 @@ describe("CoolifyClient errors", () => {
         build_pack: "dockercompose",
         base_directory: "/",
         docker_compose_location: "/.epsylon/docker-compose.yml",
-        instant_deploy: true,
       }),
     );
     expect(error.message).toBe("Coolify did not return an application uuid.");

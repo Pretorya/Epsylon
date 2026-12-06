@@ -18,6 +18,11 @@ export interface TargetDeployResult {
   /** HTTPS URL requested for this deploy. `status` has no domain field and returns null. */
   url: string | null;
   domains: readonly string[];
+  /**
+   * Coolify deployment started after the environment variables were sent.
+   * `null` from `status`, which does not deploy.
+   */
+  deploymentUuid: string | null;
 }
 
 export interface Target {

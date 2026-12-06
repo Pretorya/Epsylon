@@ -96,6 +96,11 @@ branch, compose location, and environment variables. The manifest file is left
 unchanged. The public hostname is sent again only when Coolify does not already
 report it.
 
+Every `deploy` sends the environment variables first and then starts one
+Coolify deployment (`POST /api/v1/deploy`), so each build sees the current
+values. The command prints the deployment id (`deploymentUuid` in JSON). It
+does not wait for the build to finish.
+
 An older value that is a Coolify **service** uuid is not an application.
 `deploy` creates the application and replaces the field. It does not delete the
 old service.

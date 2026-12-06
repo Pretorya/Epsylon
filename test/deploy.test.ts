@@ -16,6 +16,7 @@ const SECRET = "hunter2";
 const REPOSITORY = "example/demo";
 const REPOSITORY_ENV = "https://github.com/example/demo.git";
 const BRANCH = "main";
+const DEPLOYMENT = "dep7k2m9q4x8w1z5";
 
 const COMPOSE = `services:
   app:
@@ -113,7 +114,6 @@ describe("epsylon deploy", () => {
       build_pack: string;
       base_directory: string;
       docker_compose_location: string;
-      instant_deploy: boolean;
       autogenerate_domain: boolean;
       docker_compose_domains: { name: string; domain: string }[];
     };
@@ -125,7 +125,7 @@ describe("epsylon deploy", () => {
     expect(body.build_pack).toBe("dockercompose");
     expect(body.base_directory).toBe("/");
     expect(body.docker_compose_location).toBe("/.epsylon/docker-compose.yml");
-    expect(body.instant_deploy).toBe(true);
+    expect(body).not.toHaveProperty("instant_deploy");
     expect(body.autogenerate_domain).toBe(false);
     expect(body.docker_compose_domains).toEqual([
       { name: "app", domain: "https://app.example.com" },
@@ -295,7 +295,7 @@ describe("epsylon deploy", () => {
     expect(result.stdout).toContain(`Updated Coolify application ${SERVICE}.`);
     expect(result.stdout).not.toContain("Saved target.coolify.applicationUuid");
     expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(before);
-    expect(calls.some((call) => call.method === "POST")).toBe(false);
+    expect(calls.some((call) => call.url.endsWith("/applications/public"))).toBe(false);
     const patches = calls.filter(
       (call) => call.method === "PATCH" && !call.url.endsWith("/envs/bulk"),
     );
@@ -309,9 +309,10 @@ describe("epsylon deploy", () => {
       build_pack: "dockercompose",
       base_directory: "/",
       docker_compose_location: "/.epsylon/docker-compose.yml",
-      instant_deploy: true,
     });
+    expect(patches[0]?.body).not.toHaveProperty("instant_deploy");
     expect(calls.some((call) => call.url.endsWith("/envs/bulk"))).toBe(true);
+    expect(result.stdout).toContain(`Started Coolify deployment ${DEPLOYMENT}.`);
   });
 
   it("attaches the URL on update when the hostname is not already present", async () => {
@@ -327,7 +328,6 @@ describe("epsylon deploy", () => {
     expect(patches).toHaveLength(1);
     expect(patches[0]?.body).toMatchObject({
       docker_compose_domains: [{ name: "app", domain: "https://app.example.com" }],
-      instant_deploy: true,
     });
   });
 
@@ -439,8 +439,89 @@ describe("epsylon deploy", () => {
         created: true,
         url: "https://app.example.com",
         domains: ["https://app.example.com"],
+        deploymentUuid: DEPLOYMENT,
       },
     });
+  });
+
+  it("sends the variables before it starts the first deployment (#59)", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch, calls } = recordedFetch(happyPath());
+    const result = await deploy(cwd, baseEnv(), fetch);
+    expect(result.code).toBe(0);
+    const writes = calls
+      .filter((call) => call.method !== "GET")
+      .map(
+        (call) => `${call.method} ${call.url.replace("https://manifest.example.com/api/v1", "")}`,
+      );
+    expect(writes).toEqual([
+      "POST /applications/public",
+      `PATCH /applications/${SERVICE}/envs/bulk`,
+      `POST /deploy?uuid=${SERVICE}`,
+    ]);
+    expect(result.stdout).toContain(`Started Coolify deployment ${DEPLOYMENT}.`);
+  });
+
+  it("sends the variables before it redeploys an existing application (#59)", async () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.applicationUuid = SERVICE;
+    const cwd = writeProject(manifest);
+    const { fetch, calls } = recordedFetch(happyPath());
+    expect((await deploy(cwd, baseEnv(), fetch)).code).toBe(0);
+    const writes = calls
+      .filter((call) => call.method !== "GET")
+      .map(
+        (call) => `${call.method} ${call.url.replace("https://manifest.example.com/api/v1", "")}`,
+      );
+    expect(writes).toEqual([
+      `PATCH /applications/${SERVICE}`,
+      `PATCH /applications/${SERVICE}/envs/bulk`,
+      `POST /deploy?uuid=${SERVICE}`,
+    ]);
+  });
+
+  it("saves the new uuid when Coolify does not start the deployment", async () => {
+    const cwd = writeProject(sampleManifest());
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    const { fetch } = recordedFetch((call) => {
+      if (call.url.includes("/deploy?uuid=")) {
+        return {
+          json: {
+            deployments: [
+              { message: "Unauthorized to deploy this application.", resource_uuid: SERVICE },
+            ],
+          },
+        };
+      }
+      return happyPath()(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch, true);
+    expect(result.code).toBe(1);
+    const envelope = JSON.parse(result.stdout) as { errors: { code: string; message: string }[] };
+    expect(envelope.errors[0]?.code).toBe(DEPLOY_FAILED);
+    expect(envelope.errors[0]?.message).toContain(
+      `Coolify did not start a deployment for ${SERVICE}: Unauthorized to deploy this application.`,
+    );
+    expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(
+      before.replace("applicationUuid: null", `applicationUuid: ${SERVICE}`),
+    );
+  });
+
+  it("fails an update when the deploy answer has no entry for the application", async () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.applicationUuid = SERVICE;
+    const cwd = writeProject(manifest);
+    const { fetch } = recordedFetch((call) => {
+      if (call.url.includes("/deploy?uuid=")) {
+        return { json: { message: "No resources found." } };
+      }
+      return happyPath()(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(
+      `Coolify did not start a deployment for ${SERVICE}: no message`,
+    );
   });
 
   it("validates without creating, and status reads the saved service", async () => {
@@ -464,6 +545,7 @@ describe("epsylon deploy", () => {
       created: false,
       url: null,
       domains: ["https://app.example.com"],
+      deploymentUuid: null,
     });
     expect(statusFetch.calls.some((call) => call.url.endsWith(`/applications/${SERVICE}`))).toBe(
       true,
@@ -497,6 +579,20 @@ function happyPath(options?: {
     }
     if (call.url.endsWith("/envs/bulk")) {
       return { status: 201, json: [] };
+    }
+    if (call.method === "POST" && call.url.includes("/deploy?uuid=")) {
+      const uuid = decodeURIComponent(call.url.split("/deploy?uuid=")[1] ?? "");
+      return {
+        json: {
+          deployments: [
+            {
+              message: "Application deployment queued.",
+              resource_uuid: uuid,
+              deployment_uuid: DEPLOYMENT,
+            },
+          ],
+        },
+      };
     }
     if (call.method === "POST" && call.url.endsWith("/applications/public")) {
       return { status: 201, json: { uuid: SERVICE } };

@@ -20,6 +20,8 @@ export interface CoolifyEnvBinding {
 /**
  * Body for `POST /api/v1/applications/public` and `PATCH /api/v1/applications/{uuid}`.
  * Coolify reads the compose file from the git clone. Do not send `docker_compose_raw`.
+ * No `instant_deploy`: Coolify would queue a build before the environment variables
+ * are sent. {@link CoolifyClient.startDeployment} runs after them instead.
  */
 export interface CoolifyApplicationBody {
   name: string;
@@ -32,10 +34,14 @@ export interface CoolifyApplicationBody {
   build_pack: "dockercompose";
   base_directory: "/";
   docker_compose_location: string;
-  instant_deploy: true;
   autogenerate_domain?: false;
   docker_compose_domains?: readonly CoolifyComposeDomain[];
   force_domain_override?: boolean;
+}
+
+export interface CoolifyDeployment {
+  deploymentUuid: string;
+  message: string;
 }
 
 export interface CoolifyApplication {
@@ -86,6 +92,28 @@ export class CoolifyClient {
 
   upsertEnvs(uuid: string, data: readonly CoolifyEnvBinding[]): Promise<void> {
     return this.send("PATCH", `${applicationPath(uuid)}/envs/bulk`, { data }).then(() => undefined);
+  }
+
+  /**
+   * `POST /api/v1/deploy?uuid=…`. Coolify returns the queued deployment, or the one
+   * already waiting for this application.
+   */
+  async startDeployment(uuid: string): Promise<CoolifyDeployment> {
+    const body = await this.send("POST", `/deploy?uuid=${encodeURIComponent(uuid)}`);
+    const entries = isRecord(body) && Array.isArray(body.deployments) ? body.deployments : [];
+    const entry = entries.find(
+      (item): item is Record<string, unknown> => isRecord(item) && item.resource_uuid === uuid,
+    );
+    const message =
+      entry !== undefined && typeof entry.message === "string" ? entry.message : "no message";
+    if (
+      entry === undefined ||
+      typeof entry.deployment_uuid !== "string" ||
+      entry.deployment_uuid === ""
+    ) {
+      throw new DeployFailedError(`Coolify did not start a deployment for ${uuid}: ${message}`);
+    }
+    return { deploymentUuid: entry.deployment_uuid, message };
   }
 
   /** `null` when this uuid is not an application. A service uuid from an older deploy is that case. */

@@ -65,6 +65,7 @@ export async function runDeploy(
         created: result.created,
         url: result.url,
         domains: [...result.domains],
+        deploymentUuid: result.deploymentUuid,
       };
       writeJsonEnvelope(io, { command: "deploy", status: "success", data });
     } else {
@@ -91,6 +92,9 @@ export async function runDeploy(
 function writeHuman(io: ProgramIO, result: TargetDeployResult): void {
   const verb = result.created ? "Created" : "Updated";
   io.writeOut(`${verb} Coolify application ${result.serviceUuid}.\n`);
+  if (result.deploymentUuid !== null) {
+    io.writeOut(`Started Coolify deployment ${result.deploymentUuid}.\n`);
+  }
   if (result.url !== null) {
     io.writeOut(`Public URL: ${result.url}\n`);
   }
