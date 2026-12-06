@@ -1,5 +1,3 @@
-# Placeholder — evaluator hooks up in src/rules (ADR-0006 catalogue).
-
 id: third-party-data-eu
 severity: warning
 description: Dependencies that send data to non-EU services must be listed.
