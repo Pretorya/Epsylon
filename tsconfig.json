@@ -15,5 +15,5 @@
     "noEmit": true
   },
   "include": ["src", "test", "scripts"],
-  "exclude": ["test/fixtures"]
+  "exclude": ["test/fixtures", "test/e2e"]
 }

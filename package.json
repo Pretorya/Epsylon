@@ -38,6 +38,7 @@
     "format": "biome check --write .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:compose": "bash scripts/e2e-compose.sh",
     "test:watch": "vitest"
   },
   "dependencies": {
