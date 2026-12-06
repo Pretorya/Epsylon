@@ -66,6 +66,22 @@ describe("CoolifyClient errors", () => {
     );
     expect(json.message).toBe("Coolify API 422: Validation failed.");
 
+    const fields = await failure(
+      clientWith({
+        status: 422,
+        body: JSON.stringify({
+          message: "Validation failed.",
+          errors: {
+            git_repository: ["The git repository must start with https://."],
+            name: ["Too long.", "Bad characters."],
+          },
+        }),
+      }).listServers(),
+    );
+    expect(fields.message).toBe(
+      "Coolify API 422: Validation failed. git_repository: The git repository must start with https://.; name: Too long. Bad characters.",
+    );
+
     const raw = await failure(
       clientWith({ status: 502, body: "<html>Bad gateway</html>" }).listServers(),
     );

@@ -276,6 +276,10 @@ function formatApiError(status: number, text: string, token: string): string {
     const parsed = JSON.parse(text) as unknown;
     if (isRecord(parsed) && typeof parsed.message === "string" && parsed.message !== "") {
       detail = parsed.message;
+      const fields = validationErrors(parsed.errors);
+      if (fields !== "") {
+        detail = `${detail} ${fields}`;
+      }
     }
   } catch {
     // Keep the raw body when Coolify did not return JSON.
@@ -289,6 +293,21 @@ function formatApiError(status: number, text: string, token: string): string {
     detail = "request failed";
   }
   return `Coolify API ${status}: ${detail}`;
+}
+
+/** Laravel validation errors, `{ field: ["reason", …] }`, as `field: reason; …`. */
+function validationErrors(errors: unknown): string {
+  if (!isRecord(errors)) {
+    return "";
+  }
+  return Object.entries(errors)
+    .map(([field, reasons]) => {
+      const list = Array.isArray(reasons) ? reasons : [reasons];
+      const text = list.filter((reason) => typeof reason === "string").join(" ");
+      return text === "" ? "" : `${field}: ${text}`;
+    })
+    .filter((item) => item !== "")
+    .join("; ");
 }
 
 function redact(detail: string, token: string): string {

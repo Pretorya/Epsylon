@@ -5,6 +5,7 @@ import {
   collectServiceEnv,
   GIT_REPOSITORY_ENV,
   gitRepositoryForCoolify,
+  gitRepositoryUrlForCreate,
   normalizeGitRepository,
   requireGitSource,
   selectUuid,
@@ -52,6 +53,23 @@ describe("git repository URL", () => {
     );
   });
 
+  it("keeps a clone URL for create and reads a bare owner/repo as github.com", () => {
+    expect(gitRepositoryUrlForCreate("https://github.com/Pretorya/epsylon-dogfood-app.git")).toBe(
+      "https://github.com/Pretorya/epsylon-dogfood-app.git",
+    );
+    expect(gitRepositoryUrlForCreate("Pretorya/epsylon-dogfood-app")).toBe(
+      "https://github.com/Pretorya/epsylon-dogfood-app",
+    );
+    expect(gitRepositoryUrlForCreate("https://gitlab.example.com/team/app.git")).toBe(
+      "https://gitlab.example.com/team/app.git",
+    );
+    expect(
+      gitRepositoryUrlForCreate(
+        "https://github.com/https://github.com/Pretorya/epsylon-dogfood-app",
+      ),
+    ).toBe("https://github.com/Pretorya/epsylon-dogfood-app");
+  });
+
   it("passes requireGitSource through normalization and slugification", () => {
     const source = requireGitSource({
       [GIT_REPOSITORY_ENV]:
@@ -59,6 +77,7 @@ describe("git repository URL", () => {
       EPSYLON_GIT_BRANCH: "main",
     });
     expect(source.repository).toBe("Pretorya/epsylon-dogfood-app");
+    expect(source.createRepository).toBe("https://github.com/Pretorya/epsylon-dogfood-app.git");
     expect(source.branch).toBe("main");
   });
 });
