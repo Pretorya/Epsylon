@@ -1,5 +1,3 @@
-# Placeholder — evaluator hooks up in src/rules (ADR-0006 catalogue).
-
 id: data-volumes-identified
 severity: warning
 description: Persistent data volumes must be named in the Compose file.
