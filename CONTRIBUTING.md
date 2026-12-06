@@ -53,4 +53,5 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build
+pnpm test:pack   # pack, install and run the npm tarball
 ```
