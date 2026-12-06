@@ -27,9 +27,11 @@ function check(condition, message) {
 }
 
 try {
-  // `prepack` builds dist/ first, exactly as `npm publish` would.
+  // Build as `prepack` would, then pack without lifecycle scripts: their output
+  // (pnpm's "> epsylon build" banner in CI) would land on stdout before the JSON.
+  run("pnpm", ["build"], { cwd: root, stdio: ["ignore", "inherit", "inherit"] });
   const [packed] = JSON.parse(
-    run("npm", ["pack", "--json", "--pack-destination", work], { cwd: root }),
+    run("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", work], { cwd: root }),
   );
   const files = packed.files.map((file) => file.path);
   check(files.includes("dist/cli.js"), "tarball contains dist/cli.js");
