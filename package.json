@@ -29,6 +29,7 @@
   "scripts": {
     "prepare": "git config core.hooksPath .githooks || true",
     "build": "tsc -p tsconfig.build.json",
+    "test:pack": "node scripts/smoke-pack.mjs",
     "prepack": "pnpm build",
     "dev": "tsx src/cli.ts",
     "schema:export": "tsx scripts/export-manifest-schema.ts",
