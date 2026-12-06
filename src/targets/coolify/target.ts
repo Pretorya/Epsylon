@@ -29,7 +29,10 @@ interface DeployPlan {
   environmentName: string;
   environmentUuid: string | undefined;
   applicationUuid: string | null;
+  /** `owner/repo` for github.com, for `PATCH`. */
   repository: string;
+  /** Full clone URL, for create. */
+  createRepository: string;
   branch: string;
   envs: readonly ServiceEnv[];
 }
@@ -123,6 +126,7 @@ export class CoolifyTarget implements Target {
       serviceName: files.serviceName,
       publicUrl,
       repository: git.repository,
+      createRepository: git.createRepository,
       branch: git.branch,
       projectUuid: selectUuid(
         projects,
@@ -161,7 +165,7 @@ function applicationBody(
 ): CoolifyApplicationBody {
   const body: CoolifyApplicationBody = {
     name: manifest.project.name,
-    git_repository: plan.repository,
+    git_repository: create ? plan.createRepository : plan.repository,
     git_branch: plan.branch,
     build_pack: "dockercompose",
     base_directory: "/",

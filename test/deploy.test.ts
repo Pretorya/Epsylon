@@ -120,7 +120,8 @@ describe("epsylon deploy", () => {
     expect(body.project_uuid).toBe("proj-1");
     expect(body.server_uuid).toBe("srv-1");
     expect(body.environment_name).toBe("production");
-    expect(body.git_repository).toBe(REPOSITORY);
+    // Create accepts only a URL; Coolify turns a github.com URL into owner/repo itself.
+    expect(body.git_repository).toBe(REPOSITORY_ENV);
     expect(body.git_branch).toBe(BRANCH);
     expect(body.build_pack).toBe("dockercompose");
     expect(body.base_directory).toBe("/");
