@@ -6,13 +6,13 @@ export default defineConfig({
       provider: "v8",
       include: ["src/**/*.ts"],
       reporter: ["text-summary", "text"],
-      // Floor near the level measured on 2026-12-06 (84.4 % lines, 73.6 % branches,
-      // 93.5 % functions). Raise it when coverage improves; never lower it to merge.
+      // Floor near the level measured after #76 (89.1 % lines, 79.3 % branches,
+      // 95.8 % functions). Raise it when coverage improves; never lower it to merge.
       thresholds: {
-        lines: 80,
-        statements: 80,
-        branches: 70,
-        functions: 90,
+        lines: 85,
+        statements: 85,
+        branches: 75,
+        functions: 92,
       },
     },
   },

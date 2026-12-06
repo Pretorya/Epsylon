@@ -252,13 +252,15 @@ function formatApiError(status: number, text: string, token: string): string {
   } catch {
     // Keep the raw body when Coolify did not return JSON.
   }
+  // Redact before truncating: a cut through the token would leave a prefix the redaction misses.
+  detail = redact(detail, token);
   if (detail.length > 500) {
     detail = `${detail.slice(0, 500)}…`;
   }
   if (detail === "") {
     detail = "request failed";
   }
-  return `Coolify API ${status}: ${redact(detail, token)}`;
+  return `Coolify API ${status}: ${detail}`;
 }
 
 function redact(detail: string, token: string): string {

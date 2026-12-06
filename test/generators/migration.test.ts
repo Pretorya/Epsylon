@@ -53,6 +53,47 @@ describe("migration runbook", () => {
     expect(runbook).not.toMatch(/postgres:\/\/[^$\s]+:[^$\s]+@/);
     expect(runbook).not.toContain("KV_REST_API_TOKEN=");
   });
+
+  it("gives each Vercel package its own guidance and an unknown one a fallback", () => {
+    const runbook = generateMigration(
+      sampleManifest({
+        vendorServices: [
+          { package: "@vercel/blob", impact: "blocking" },
+          { package: "@vercel/postgres", impact: "blocking" },
+          { package: "@vercel/edge-config", impact: "blocking" },
+          { package: "@vercel/speed-insights", impact: "advisory" },
+        ],
+      }),
+    );
+    expect(runbook).toContain("S3-compatible object storage");
+    expect(runbook).toContain("Point the app at the Compose Postgres service");
+    expect(runbook).toContain("No specific replacement is recorded.");
+    expect(runbook).toContain("Advisory only. Deploy can proceed.");
+  });
+
+  it("describes edge, images, cache, and routing when they are detected", () => {
+    const redirects = [{ source: "/old", destination: "/new", permanent: true }];
+    const runbook = generateMigration(
+      sampleManifest({
+        variables: [],
+        middleware: true,
+        edgeRoutes: ["app/og/route.ts"],
+        usesNextImage: true,
+        unstableCache: true,
+        isrSignals: ["app/page.tsx: revalidate"],
+        redirects,
+      }),
+    );
+    expect(runbook).toContain("No environment variable names were detected.");
+    expect(runbook).toContain("- Middleware: detected. On Coolify this file runs in the Node.js");
+    expect(runbook).toContain("  - `app/og/route.ts`");
+    expect(runbook).toContain("`next/image` was detected. Add `sharp`");
+    expect(runbook).toContain("`unstable_cache` was detected.");
+    expect(runbook).toContain("- `app/page.tsx: revalidate`");
+    expect(runbook).toContain("Copy these `vercel.json` entries into `next.config`.");
+    expect(runbook).toContain(`\`\`\`json\n${JSON.stringify(redirects, null, 2)}\n\`\`\``);
+    expect(runbook).toMatch(/### Headers\n\nNone\./);
+  });
 });
 
 function sampleManifest(options?: {
