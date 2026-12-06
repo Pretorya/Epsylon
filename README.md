@@ -20,7 +20,9 @@ environment variables and `target.coolify.applicationUuid`, is
 
 Every command accepts `--json` for CI or other tools. In a release pipeline,
 run `epsylon check --strict` so an unverifiable error-severity rule fails the
-build. See [docs/deploy.md](docs/deploy.md).
+build. Add `--report` to also write `.epsylon/COMPLIANCE.md`, a Markdown
+summary of every rule you can hand to whoever reviews data protection. See
+[docs/deploy.md](docs/deploy.md).
 
 `epsylon check` helps you spot technical gaps. It does not certify GDPR compliance.
 

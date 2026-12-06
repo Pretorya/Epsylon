@@ -71,6 +71,13 @@ per-rule shape above.
 - Machine-readable **`--json`** remains the sole structured export at MVP.
 - No `--report` flag in MVP; Markdown file export may be added later.
 
+**Amendment (0.2, issue #67).** `check --report [path]` also writes a Markdown
+report, by default `.epsylon/COMPLIANCE.md` (a path is relative to `--cwd`).
+Terminal output and `--json` are unchanged, except `data.reportPath` when a
+report is written. The report is written whatever the outcome, and the exit
+code does not change. It holds rule outcomes, messages and remediations, never
+secret values, and states that it is not a GDPR certification.
+
 ### Strict mode
 
 See [ADR-0006](./0006-deploy-packaging-and-governance.md): **`check --strict`**
