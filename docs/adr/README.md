@@ -21,11 +21,11 @@ the French docs when behaviour is implemented.
 
 ## Implementation tracking
 
-The four MVP commands are implemented on `dev`. Backlog:
+The four MVP commands shipped in [0.1.0](../release/0.1.0.md) (tag `v0.1.0`, npm `epsylon@0.1.0`). MVP backlog (closed):
 [mvp-github-issues.md](../implementation/mvp-github-issues.md) (issues
 [#4–#18](https://github.com/Pretorya/Epsylon/issues/4)).
 
-The usable release is
+The 0.1 release issues (closed) are
 [v0.1-github-issues.md](../implementation/v0.1-github-issues.md) (issues
 [#38–#43](https://github.com/Pretorya/Epsylon/issues/38)). `deploy` clones a public
 git repository as a Docker Compose application
@@ -40,12 +40,12 @@ once to add milestone `MVP implementation` and `area:*` labels if missing.
 
 | Milestone | ADRs | Notes |
 | --- | --- | --- |
-| `init` + Zod | 0002, 0004, 0006 | On `dev`. Refuse/`--force`, `UNSUPPORTED_STACK`, `impact` on vendor services |
-| `plan` | 0001, 0004 | On `dev`. Output under `.epsylon/` |
-| `check` | 0005, 0006 | On `dev`. `evidence`, bundled `rules/`, `--strict`, rule IDs |
-| `deploy` | 0001, 0006 | On `dev`. Git clone, saved `applicationUuid`. Guide: [deploy.md](../deploy.md) |
-| 0.1 | 0001, 0006 | Saved uuid, build context, deploy guide; see [release 0.1.0](../release/0.1.0.md) |
-| Release | 0006 | `files` includes `dist` + `rules` |
+| `init` + Zod | 0002, 0004, 0006 | Released in 0.1.0. Refuse/`--force`, `UNSUPPORTED_STACK`, `impact` on vendor services |
+| `plan` | 0001, 0004 | Released in 0.1.0. Output under `.epsylon/` |
+| `check` | 0005, 0006 | Released in 0.1.0. `evidence`, bundled `rules/`, `--strict`, rule IDs |
+| `deploy` | 0001, 0006 | Released in 0.1.0. Git clone, saved `applicationUuid`. Guide: [deploy.md](../deploy.md) |
+| 0.1 | 0001, 0006 | Released. Saved uuid, build context, deploy guide, dogfood on Coolify v4; see [release 0.1.0](../release/0.1.0.md) |
+| Release | 0006 | Published to npm as `epsylon@0.1.0`; `files` includes `dist` + `rules` |
 
 ## Format
 
