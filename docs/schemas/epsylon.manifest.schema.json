@@ -197,6 +197,32 @@
             "retentionDays"
           ],
           "additionalProperties": false
+        },
+        "encryption": {
+          "type": "object",
+          "properties": {
+            "atRest": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "provider",
+                    "host",
+                    "application",
+                    "none"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How volumes holding application data are encrypted at rest (ADR-0008). provider: the hosting provider encrypts them; host: the server encrypts its disks; application: data is encrypted before it is written; none: not encrypted; null: not declared."
+            }
+          },
+          "required": [
+            "atRest"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

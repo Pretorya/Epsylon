@@ -296,6 +296,30 @@ describe("manifest v1", () => {
     expect(parseManifestYaml(serializeManifestYaml(manifest))).toEqual(manifest);
   });
 
+  it("reads compliance.encryption.atRest and rejects an unknown method (ADR-0008)", () => {
+    const withBlock = handwritten.replace(
+      "  logging:\n    retentionDays: 30\n",
+      "  logging:\n    retentionDays: 30\n  encryption:\n    atRest: provider\n",
+    );
+    expect(withBlock).not.toBe(handwritten);
+    const manifest = parseManifestYaml(withBlock);
+    expect(manifest.schemaVersion).toBe(1);
+    expect(manifest.compliance.encryption).toEqual({ atRest: "provider" });
+    expect(parseManifestYaml(serializeManifestYaml(manifest))).toEqual(manifest);
+
+    expect(
+      parseManifestYaml(withBlock.replace("atRest: provider", "atRest: null")).compliance
+        .encryption,
+    ).toEqual({ atRest: null });
+
+    const invalid = parseFailure(withBlock.replace("atRest: provider", "atRest: yes-please"));
+    expect(invalid.errors).toContainEqual({
+      code: MANIFEST_INVALID,
+      message: "atRest must be provider, host, application, none, or null",
+      path: "/compliance/encryption/atRest",
+    });
+  });
+
   it("rejects YAML that is not a mapping", () => {
     expect(parseFailure("[]").errors).toEqual([
       { code: MANIFEST_INVALID, message: "manifest must be a YAML mapping", path: "" },

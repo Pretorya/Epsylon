@@ -111,17 +111,43 @@ describe("declared evaluators", () => {
     ).toBe("pass");
   });
 
-  it("encryption-at-rest stays unverifiable because manifest v1 has no field", () => {
-    const result = encryptionAtRest(
-      rule("encryption-at-rest"),
-      input(manifestWith({ hosting: { region: "FR" }, backup: { destinationRegion: "FR" } })),
-    );
-    expect(result).toMatchObject({
-      id: "encryption-at-rest",
-      outcome: "unverifiable",
-      evidence: "declared",
-      severity: "warning",
+  it("encryption-at-rest is unverifiable until compliance.encryption.atRest is declared", () => {
+    const definition = rule("encryption-at-rest");
+    for (const compliance of [
+      { hosting: { region: "FR" } },
+      { hosting: { region: "FR" }, encryption: { atRest: null } },
+    ] satisfies ManifestV1["compliance"][]) {
+      const result = encryptionAtRest(definition, input(manifestWith(compliance)));
+      expect(result).toMatchObject({
+        id: "encryption-at-rest",
+        outcome: "unverifiable",
+        evidence: "declared",
+        severity: "warning",
+        message: "compliance.encryption.atRest is not set.",
+      });
+      expect(result.remediation).toContain("compliance.encryption.atRest");
+    }
+  });
+
+  it("encryption-at-rest fails on none and passes on a declared method", () => {
+    const definition = rule("encryption-at-rest");
+    const declared = (atRest: "provider" | "host" | "application" | "none") =>
+      encryptionAtRest(
+        definition,
+        input(manifestWith({ hosting: { region: "FR" }, encryption: { atRest } })),
+      );
+
+    const none = declared("none");
+    expect(none).toMatchObject({ outcome: "fail", evidence: "declared" });
+    expect(none.remediation).toContain("compliance.encryption.atRest");
+
+    expect(declared("provider")).toMatchObject({
+      outcome: "pass",
+      message: "Data volumes are declared as encrypted at rest by the hosting provider.",
     });
+    expect(declared("host").message).toContain("the server's disk encryption");
+    expect(declared("application").message).toContain("the application");
+    expect(declared("application").remediation).toBeUndefined();
   });
 
   it("data-volumes-identified uses mixed evidence", () => {

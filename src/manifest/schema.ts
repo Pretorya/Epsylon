@@ -63,6 +63,9 @@ const environmentSchema = z.strictObject({
   ),
 });
 
+/** Declared encryption-at-rest methods (ADR-0008). */
+export const ENCRYPTION_AT_REST_METHODS = ["provider", "host", "application", "none"] as const;
+
 const complianceSchema = z.strictObject({
   hosting: z.strictObject({
     region: iso3166Alpha2.nullable().meta({
@@ -78,6 +81,19 @@ const complianceSchema = z.strictObject({
   logging: z
     .strictObject({
       retentionDays: z.number().int().nonnegative().nullable(),
+    })
+    .optional(),
+  encryption: z
+    .strictObject({
+      atRest: z
+        .enum(ENCRYPTION_AT_REST_METHODS, {
+          error: `atRest must be ${ENCRYPTION_AT_REST_METHODS.join(", ")}, or null`,
+        })
+        .nullable()
+        .meta({
+          description:
+            "How volumes holding application data are encrypted at rest (ADR-0008). provider: the hosting provider encrypts them; host: the server encrypts its disks; application: data is encrypted before it is written; none: not encrypted; null: not declared.",
+        }),
     })
     .optional(),
 });
