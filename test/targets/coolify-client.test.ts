@@ -208,6 +208,18 @@ describe("CoolifyClient application domains", () => {
     ).toEqual(["https://f.test", "https://g.test", "https://h.test"]);
   });
 
+  it("reads the service map Coolify returns once the compose is loaded", async () => {
+    expect(
+      await domainsOf({
+        fqdn: null,
+        docker_compose_domains: '{"app":{"domain":"https:\\/\\/app.5-222-75-234.sslip.io"}}',
+      }),
+    ).toEqual(["https://app.5-222-75-234.sslip.io"]);
+    expect(
+      await domainsOf({ docker_compose_domains: { app: { domain: "https://a.test" }, db: {} } }),
+    ).toEqual(["https://a.test"]);
+  });
+
   it("ignores missing or non-text domain fields", async () => {
     expect(await domainsOf({ fqdn: null, docker_compose_domains: { app: 1 } })).toEqual([]);
   });

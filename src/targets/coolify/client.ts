@@ -218,21 +218,13 @@ export class CoolifyClient {
     return items;
   }
 
+  /** A `409` domain conflict is a {@link CoolifyDomainConflictError}; the caller decides. */
   private async sendApplication(
     method: string,
     path: string,
     body: CoolifyApplicationBody,
   ): Promise<{ uuid: string }> {
-    try {
-      return await this.send(method, path, body).then(parseApplicationUuid);
-    } catch (error) {
-      if (isDomainConflict(error) && body.force_domain_override !== true) {
-        return await this.send(method, path, { ...body, force_domain_override: true }).then(
-          parseApplicationUuid,
-        );
-      }
-      throw error;
-    }
+    return await this.send(method, path, body).then(parseApplicationUuid);
   }
 
   private async send(method: string, path: string, body?: unknown): Promise<unknown> {
@@ -258,7 +250,11 @@ export class CoolifyClient {
     }
     const text = await response.text();
     if (response.status < 200 || response.status >= 300) {
-      throw new DeployFailedError(formatApiError(response.status, text, this.token));
+      const message = formatApiError(response.status, text, this.token);
+      if (response.status === 409) {
+        throw new CoolifyDomainConflictError(message, domainConflictMessages(text, this.token));
+      }
+      throw new DeployFailedError(message);
     }
     if (text.trim() === "") {
       return null;
@@ -314,13 +310,14 @@ function pushDomainValue(domains: string[], value: unknown): void {
     pushDomainText(domains, value);
     return;
   }
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      if (typeof entry === "string") {
-        pushDomainText(domains, entry);
-      } else if (isRecord(entry)) {
-        pushDomainText(domains, entry.domain ?? entry.url ?? entry.fqdn);
-      }
+  // A list (`[{ name, domain }]`) or, as Coolify stores it once the compose is loaded,
+  // a map from service name to its domain (`{ "app": { "domain": "https://…" } }`).
+  const entries = Array.isArray(value) ? value : isRecord(value) ? Object.values(value) : [];
+  for (const entry of entries) {
+    if (typeof entry === "string") {
+      pushDomainText(domains, entry);
+    } else if (isRecord(entry)) {
+      pushDomainText(domains, entry.domain ?? entry.url ?? entry.fqdn);
     }
   }
 }
@@ -394,6 +391,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isDomainConflict(error: unknown): boolean {
-  return error instanceof DeployFailedError && error.message.includes("Coolify API 409");
+/**
+ * Coolify's `409`: the hostname is already attached to another resource. Coolify only proceeds
+ * with `force_domain_override`, and then routes the hostname to both resources.
+ */
+export class CoolifyDomainConflictError extends DeployFailedError {
+  /** One line per conflicting resource, as Coolify words it. */
+  readonly conflicts: readonly string[];
+
+  constructor(message: string, conflicts: readonly string[]) {
+    super(message);
+    this.name = "CoolifyDomainConflictError";
+    this.conflicts = conflicts;
+  }
+}
+
+function domainConflictMessages(text: string, token: string): string[] {
+  const parsed = parseJson(text);
+  if (!isRecord(parsed) || !Array.isArray(parsed.conflicts)) {
+    return [];
+  }
+  return parsed.conflicts.flatMap((conflict) => {
+    if (!isRecord(conflict)) {
+      return [];
+    }
+    if (typeof conflict.message === "string" && conflict.message !== "") {
+      return [redact(conflict.message, token)];
+    }
+    const name = typeof conflict.resource_name === "string" ? conflict.resource_name : "a resource";
+    const domain = typeof conflict.domain === "string" ? conflict.domain : "the domain";
+    return [`${domain} is already in use by ${name}`];
+  });
 }

@@ -39,7 +39,13 @@ describe("epsylon", () => {
     expect(flags("init")).toEqual(["--json", "--force", "--cwd"]);
     expect(flags("plan")).toEqual(["--json", "--cwd"]);
     expect(flags("check")).toEqual(["--json", "--strict", "--cwd", "--report"]);
-    expect(flags("deploy")).toEqual(["--json", "--cwd", "--wait", "--timeout"]);
+    expect(flags("deploy")).toEqual([
+      "--json",
+      "--cwd",
+      "--wait",
+      "--take-over-domain",
+      "--timeout",
+    ]);
     expect(flags("status")).toEqual(["--json", "--cwd"]);
   });
 });

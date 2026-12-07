@@ -162,6 +162,16 @@ Coolify. Avec `--json`, `data.wait` contient `deploymentStatus` et `probe`
 epsylon deploy --wait --timeout 600
 ```
 
+### Nom d'hôte déjà utilisé
+
+Quand `COOLIFY_DOMAIN` est déjà rattaché à une autre ressource Coolify, Coolify
+répond `409` et `deploy` s'arrête avec `DEPLOY_PREREQUISITE`, en nommant cette
+ressource. Utilisez un autre nom d'hôte, retirez-le de l'autre ressource, ou
+relancez avec `--take-over-domain`. Cette option rattache quand même le nom
+d'hôte et affiche un avertissement (`domainConflicts` en JSON) : Coolify ne le
+retire pas de l'autre ressource, qui continue à recevoir une partie du trafic
+tant que vous ne l'avez pas retiré ou supprimée.
+
 Une ancienne valeur qui désigne un **service** Coolify n'est pas une
 application. `deploy` crée alors l'application et remplace le champ. Il ne
 supprime pas l'ancien service.
