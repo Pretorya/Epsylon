@@ -133,6 +133,42 @@ describe("CoolifyClient errors", () => {
   });
 });
 
+describe("CoolifyClient envs and delete", () => {
+  it("lists env keys and keeps a hidden value as null", async () => {
+    const envs = await clientWith({
+      status: 200,
+      body: JSON.stringify([
+        { key: "A", value: "1" },
+        { key: "SECRET", value: null },
+        { value: "no key" },
+      ]),
+    }).listEnvs("app1");
+    expect(envs).toEqual([
+      { key: "A", value: "1" },
+      { key: "SECRET", value: null },
+    ]);
+    const error = await failure(clientWith({ status: 200, body: "{}" }).listEnvs("app1"));
+    expect(error.message).toBe("Coolify returned no env list for app1.");
+  });
+
+  it("deletes the application with its volumes and configuration", async () => {
+    const seen: { url: string; method: string }[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(input), method: init?.method ?? "GET" });
+      return new Response(JSON.stringify({ message: "queued" }), { status: 200 });
+    }) as typeof fetch;
+    await new CoolifyClient({ apiUrl: API, token: TOKEN, fetch: fetchImpl }).deleteApplication(
+      "app1",
+    );
+    expect(seen).toEqual([
+      {
+        method: "DELETE",
+        url: `${API}/api/v1/applications/app1?delete_configurations=true&delete_volumes=true&delete_connected_networks=true&docker_cleanup=true`,
+      },
+    ]);
+  });
+});
+
 describe("CoolifyClient application domains", () => {
   async function domainsOf(body: Record<string, unknown>): Promise<readonly string[]> {
     const app = await clientWith({
