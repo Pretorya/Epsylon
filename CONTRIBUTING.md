@@ -57,3 +57,27 @@ pnpm build
 pnpm test:pack   # pack, install and run the npm tarball
 pnpm test:compose   # needs Docker: build and start the generated Compose stack
 ```
+
+## Coolify integration test
+
+`pnpm test:coolify` runs `test/deploy.integration.test.ts` against a real Coolify. It
+creates an application from a branch that already holds `.epsylon/`, checks that the
+environment variables reached Coolify and that a deployment started, updates it, then
+deletes it (also when an assertion fails). It is skipped unless these are set:
+
+| Variable                                       | Role                                                                                                                             |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `COOLIFY_URL`, `COOLIFY_TOKEN`                 | API access (read-only project listing needs only these)                                                                          |
+| `EPSYLON_INTEGRATION_DOMAIN`                   | Hostname **used only by this test**. A create takes the hostname over, so never reuse the `COOLIFY_DOMAIN` of a real application |
+| `EPSYLON_GIT_REPOSITORY`, `EPSYLON_GIT_BRANCH` | Public repository and branch with `.epsylon/` and a Compose service named `app` (the dogfood app works)                          |
+| `COOLIFY_PROJECT_UUID`, `COOLIFY_SERVER_UUID`  | When the token sees more than one                                                                                                |
+
+```bash
+set -a; source ~/.epsylon-coolify.env; set +a
+EPSYLON_INTEGRATION_DOMAIN=itest.<your-ip-with-dashes>.sslip.io pnpm test:coolify
+```
+
+The `Coolify integration` workflow runs the same test on demand (Actions → Run workflow)
+with repository secrets `COOLIFY_URL` and `COOLIFY_TOKEN` and repository variables for the
+rest. A `COOLIFY_URL` on plain `http://` sends the token unencrypted from GitHub's runners;
+prefer an HTTPS URL for the API.

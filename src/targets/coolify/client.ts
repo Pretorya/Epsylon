@@ -154,6 +154,33 @@ export class CoolifyClient {
     });
   }
 
+  /** `GET /api/v1/applications/{uuid}/envs`: names and, when Coolify returns them, values. */
+  async listEnvs(applicationUuid: string): Promise<{ key: string; value: string | null }[]> {
+    const body = await this.send("GET", `${applicationPath(applicationUuid)}/envs`);
+    if (!Array.isArray(body)) {
+      throw new DeployFailedError(`Coolify returned no env list for ${applicationUuid}.`);
+    }
+    return body.flatMap((entry) =>
+      isRecord(entry) && typeof entry.key === "string"
+        ? [{ key: entry.key, value: typeof entry.value === "string" ? entry.value : null }]
+        : [],
+    );
+  }
+
+  /**
+   * `DELETE /api/v1/applications/{uuid}` with its volumes, configuration, and networks.
+   * Used by the opt-in integration test to clean up; `deploy` never deletes.
+   */
+  async deleteApplication(applicationUuid: string): Promise<void> {
+    const query = [
+      "delete_configurations=true",
+      "delete_volumes=true",
+      "delete_connected_networks=true",
+      "docker_cleanup=true",
+    ].join("&");
+    await this.send("DELETE", `${applicationPath(applicationUuid)}?${query}`);
+  }
+
   /** `GET /api/v1/deployments/{uuid}`: the deployment's `status`. */
   async deploymentStatus(deploymentUuid: string): Promise<string> {
     const body = await this.send("GET", `/deployments/${encodeURIComponent(deploymentUuid)}`);
