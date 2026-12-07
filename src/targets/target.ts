@@ -25,10 +25,21 @@ export interface TargetDeployResult {
   deploymentUuid: string | null;
 }
 
+/** Coolify deployment states (`ApplicationDeploymentStatus`). */
+export type DeploymentStatus =
+  | "queued"
+  | "in_progress"
+  | "finished"
+  | "failed"
+  | "cancelled-by-user"
+  | "skipped";
+
 export interface Target {
   /** Check local inputs and that the token can see a project and a server. Does not deploy. */
   validate(input: TargetDeployInput): Promise<void>;
   deploy(input: TargetDeployInput): Promise<TargetDeployResult>;
   /** Read the application named by `target.coolify.applicationUuid`. */
   status(input: TargetDeployInput): Promise<TargetDeployResult>;
+  /** Read the state of one deployment started by `deploy`. */
+  deploymentStatus(input: TargetDeployInput, deploymentUuid: string): Promise<DeploymentStatus>;
 }

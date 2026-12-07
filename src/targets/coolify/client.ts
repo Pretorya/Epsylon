@@ -116,6 +116,15 @@ export class CoolifyClient {
     return { deploymentUuid: entry.deployment_uuid, message };
   }
 
+  /** `GET /api/v1/deployments/{uuid}`: the deployment's `status`. */
+  async deploymentStatus(deploymentUuid: string): Promise<string> {
+    const body = await this.send("GET", `/deployments/${encodeURIComponent(deploymentUuid)}`);
+    if (!isRecord(body) || typeof body.status !== "string" || body.status === "") {
+      throw new DeployFailedError(`Coolify returned no status for deployment ${deploymentUuid}.`);
+    }
+    return body.status;
+  }
+
   /** `null` when this uuid is not an application. A service uuid from an older deploy is that case. */
   async findApplication(uuid: string): Promise<CoolifyApplication | null> {
     try {
