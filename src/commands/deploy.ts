@@ -9,17 +9,29 @@ import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { CoolifyTarget } from "../targets/coolify/index.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
 import type { TargetDeployResult } from "../targets/target.js";
+import {
+  DEFAULT_WAIT_TIMEOUT_SECONDS,
+  realClock,
+  type WaitClock,
+  type WaitResult,
+  waitForDeployment,
+} from "./deploy-wait.js";
 import { MANIFEST_MISSING } from "./plan.js";
 import { stepByName } from "./steps.js";
 
 interface DeployOptions {
   json?: boolean;
   cwd?: string;
+  wait?: boolean;
+  /** Seconds, as typed on the command line. */
+  timeout?: string;
 }
 
 export interface DeployDependencies {
   fetch?: typeof fetch;
   env?: NodeJS.ProcessEnv;
+  /** Time source and sleep for `--wait`; tests pass a fake one. */
+  clock?: WaitClock;
 }
 
 export function registerDeploy(program: Command, io: ProgramIO): void {
@@ -28,6 +40,11 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
     .description(stepByName("deploy").description)
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "read the manifest in another directory", process.cwd())
+    .option("--wait", "wait for the Coolify deployment to finish and the public URL to answer")
+    .option(
+      "--timeout <seconds>",
+      `how long --wait waits in total (default ${DEFAULT_WAIT_TIMEOUT_SECONDS})`,
+    )
     .action(async (options: DeployOptions) => {
       process.exitCode = await runDeploy(options, io);
     });
@@ -51,13 +68,46 @@ export async function runDeploy(
     const message = `${displayPath(manifestPath)} was not found. Run epsylon init first.`;
     return fail(io, json, MANIFEST_MISSING, message);
   }
+  const timeoutSeconds = parseTimeout(options.timeout);
+  if (timeoutSeconds === undefined) {
+    return fail(
+      io,
+      json,
+      "DEPLOY_PREREQUISITE",
+      "--timeout must be a whole number of seconds above 0.",
+    );
+  }
 
   try {
     const manifest = readManifestFile(manifestPath);
     const target = new CoolifyTarget(deps.fetch === undefined ? {} : { fetch: deps.fetch });
-    const result = await target.deploy({ cwd, manifest, env });
+    const input = { cwd, manifest, env };
+    const result = await target.deploy(input);
     if (result.created) {
       saveCreatedUuid(manifestPath, result.serviceUuid);
+    }
+    if (!json) {
+      writeHuman(io, result);
+    }
+    let waited: WaitResult | undefined;
+    if (options.wait === true && result.deploymentUuid !== null && result.url !== null) {
+      if (!json) {
+        io.writeOut(
+          `Waiting for deployment ${result.deploymentUuid} (up to ${timeoutSeconds} s)...\n`,
+        );
+      }
+      waited = await waitForDeployment({
+        deploymentUuid: result.deploymentUuid,
+        url: result.url,
+        timeoutSeconds,
+        readStatus: (uuid) => target.deploymentStatus(input, uuid),
+        fetch: deps.fetch ?? globalThis.fetch,
+        clock: deps.clock ?? realClock,
+      });
+      if (!json) {
+        io.writeOut(`Deployment ${result.deploymentUuid} ${waited.deploymentStatus}.\n`);
+        io.writeOut(`${waited.probe.url} answered HTTP ${waited.probe.status}.\n`);
+      }
     }
     if (json) {
       const data: JsonObject = {
@@ -67,9 +117,13 @@ export async function runDeploy(
         domains: [...result.domains],
         deploymentUuid: result.deploymentUuid,
       };
+      if (waited !== undefined) {
+        data.wait = {
+          deploymentStatus: waited.deploymentStatus,
+          probe: { url: waited.probe.url, status: waited.probe.status },
+        };
+      }
       writeJsonEnvelope(io, { command: "deploy", status: "success", data });
-    } else {
-      writeHuman(io, result);
     }
     return EXIT_SUCCESS;
   } catch (error) {
@@ -87,6 +141,14 @@ export async function runDeploy(
     const message = error instanceof Error ? error.message : "deploy failed";
     return fail(io, json, "DEPLOY_FAILED", message);
   }
+}
+
+function parseTimeout(value: string | undefined): number | undefined {
+  if (value === undefined) {
+    return DEFAULT_WAIT_TIMEOUT_SECONDS;
+  }
+  const seconds = Number(value);
+  return Number.isInteger(seconds) && seconds > 0 ? seconds : undefined;
 }
 
 function writeHuman(io: ProgramIO, result: TargetDeployResult): void {

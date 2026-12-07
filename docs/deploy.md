@@ -98,8 +98,19 @@ report it.
 
 Every `deploy` sends the environment variables first and then starts one
 Coolify deployment (`POST /api/v1/deploy`), so each build sees the current
-values. The command prints the deployment id (`deploymentUuid` in JSON). It
-does not wait for the build to finish.
+values. The command prints the deployment id (`deploymentUuid` in JSON).
+
+By default `deploy` returns once the deployment is started. With `--wait`, it
+follows that deployment until it ends, then requests the public URL until it
+answers with a 2xx or 3xx status. Both steps share one deadline, `--timeout`
+in seconds (default 900). The command exits 1 with `DEPLOY_FAILED` when the
+deployment fails or is cancelled, or when the deadline passes; the message
+names the deployment so you can read its logs in Coolify. With `--json`,
+`data.wait` holds `deploymentStatus` and `probe` (`url`, `status`).
+
+```bash
+epsylon deploy --wait --timeout 600
+```
 
 An older value that is a Coolify **service** uuid is not an application.
 `deploy` creates the application and replaces the field. It does not delete the

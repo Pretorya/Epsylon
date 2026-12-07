@@ -525,6 +525,68 @@ describe("epsylon deploy", () => {
     );
   });
 
+  it("--wait follows the deployment and probes the public URL", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch, calls } = recordedFetch(happyPath());
+    const human = await deploy(cwd, baseEnv(), fetch, false, { wait: true });
+    expect(human.code).toBe(0);
+    expect(human.stdout).toContain(`Deployment ${DEPLOYMENT} finished.`);
+    expect(human.stdout).toContain("https://app.example.com answered HTTP 200.");
+    const deployIndex = calls.findIndex((call) => call.url.includes("/deploy?uuid="));
+    const statusIndex = calls.findIndex((call) => call.url.endsWith(`/deployments/${DEPLOYMENT}`));
+    const probeIndex = calls.findIndex((call) => call.url === "https://app.example.com");
+    expect(deployIndex).toBeGreaterThan(-1);
+    expect(statusIndex).toBeGreaterThan(deployIndex);
+    expect(probeIndex).toBeGreaterThan(statusIndex);
+    expect(calls[probeIndex]?.authorization).toBeNull();
+
+    const manifest = sampleManifest();
+    manifest.target.coolify.applicationUuid = SERVICE;
+    const json = await deploy(writeProject(manifest), baseEnv(), fetch, true, { wait: true });
+    expect(JSON.parse(json.stdout).data.wait).toEqual({
+      deploymentStatus: "finished",
+      probe: { url: "https://app.example.com", status: 200 },
+    });
+  });
+
+  it("--wait fails with the deployment id when the build fails", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch } = recordedFetch((call) => {
+      if (call.url.endsWith(`/deployments/${DEPLOYMENT}`)) {
+        return { json: { deployment_uuid: DEPLOYMENT, status: "failed" } };
+      }
+      return happyPath()(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch, true, { wait: true });
+    expect(result.code).toBe(1);
+    const envelope = JSON.parse(result.stdout) as { errors: { code: string; message: string }[] };
+    expect(envelope.errors[0]?.code).toBe(DEPLOY_FAILED);
+    expect(envelope.errors[0]?.message).toContain(
+      `Coolify deployment ${DEPLOYMENT} ended as failed.`,
+    );
+    expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toContain(
+      `applicationUuid: ${SERVICE}`,
+    );
+  });
+
+  it("rejects a --timeout that is not a positive whole number before any call", async () => {
+    const cwd = writeProject(sampleManifest());
+    for (const timeout of ["0", "-5", "1.5", "soon"]) {
+      const result = await deploy(cwd, baseEnv(), failingFetch(), true, { wait: true, timeout });
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).errors[0].code).toBe(DEPLOY_PREREQUISITE);
+    }
+  });
+
+  it("does not wait without --wait", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch, calls } = recordedFetch(happyPath());
+    const result = await deploy(cwd, baseEnv(), fetch, true);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).data.wait).toBeUndefined();
+    expect(calls.some((call) => call.url.includes("/deployments/"))).toBe(false);
+  });
+
   it("validates without creating, and status reads the saved service", async () => {
     const cwd = writeProject(sampleManifest());
     const created = recordedFetch(happyPath());
@@ -580,6 +642,12 @@ function happyPath(options?: {
     }
     if (call.url.endsWith("/envs/bulk")) {
       return { status: 201, json: [] };
+    }
+    if (call.method === "GET" && call.url.includes("/deployments/")) {
+      return { json: { deployment_uuid: DEPLOYMENT, status: "finished" } };
+    }
+    if (call.url === "https://app.example.com") {
+      return { json: {} };
     }
     if (call.method === "POST" && call.url.includes("/deploy?uuid=")) {
       const uuid = decodeURIComponent(call.url.split("/deploy?uuid=")[1] ?? "");
@@ -669,11 +737,12 @@ async function deploy(
   env: NodeJS.ProcessEnv,
   fetchImpl: typeof globalThis.fetch,
   json = false,
+  extra: { wait?: boolean; timeout?: string } = {},
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   let stdout = "";
   let stderr = "";
   const code = await runDeploy(
-    { cwd, ...(json ? { json: true } : {}) },
+    { cwd, ...(json ? { json: true } : {}), ...extra },
     {
       writeOut: (text) => {
         stdout += text;
@@ -682,7 +751,7 @@ async function deploy(
         stderr += text;
       },
     },
-    { fetch: fetchImpl, env },
+    { fetch: fetchImpl, env, clock: { now: () => 0, sleep: async () => {} } },
   );
   return { stdout, stderr, code };
 }

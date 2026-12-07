@@ -14,12 +14,12 @@ environment variables and `target.coolify.applicationUuid`, is
 To run `check` on every pull request, copy the workflow in
 [docs/ci/github-actions.md](docs/ci/github-actions.md).
 
-| Command          | What it does                                                              |
-| ---------------- | ------------------------------------------------------------------------- |
-| `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                        |
-| `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook  |
-| `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…) |
-| `epsylon deploy` | Creates or updates the Coolify application from a public git repository   |
+| Command          | What it does                                                                |
+| ---------------- | --------------------------------------------------------------------------- |
+| `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                          |
+| `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook    |
+| `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…)   |
+| `epsylon deploy` | Creates or updates the Coolify application; `--wait` waits until it is live |
 
 Every command accepts `--json` for CI or other tools. In a release pipeline,
 run `epsylon check --strict` so an unverifiable error-severity rule fails the

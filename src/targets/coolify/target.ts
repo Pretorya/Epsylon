@@ -1,6 +1,6 @@
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
-import type { Target, TargetDeployInput, TargetDeployResult } from "../target.js";
+import type { DeploymentStatus, Target, TargetDeployInput, TargetDeployResult } from "../target.js";
 import { type CoolifyApplicationBody, CoolifyClient, type CoolifyDeployment } from "./client.js";
 import {
   blankToUndefined,
@@ -15,6 +15,15 @@ import {
   type ServiceEnv,
   selectUuid,
 } from "./inputs.js";
+
+const DEPLOYMENT_STATUSES: readonly DeploymentStatus[] = [
+  "queued",
+  "in_progress",
+  "finished",
+  "failed",
+  "cancelled-by-user",
+  "skipped",
+];
 
 export interface CoolifyTargetOptions {
   fetch?: typeof fetch;
@@ -93,6 +102,19 @@ export class CoolifyTarget implements Target {
       domains: attachDomain ? [plan.publicUrl] : existing.domains,
       deploymentUuid: deployment.deploymentUuid,
     };
+  }
+
+  async deploymentStatus(
+    input: TargetDeployInput,
+    deploymentUuid: string,
+  ): Promise<DeploymentStatus> {
+    const status = await this.clientFor(input).deploymentStatus(deploymentUuid);
+    if (!DEPLOYMENT_STATUSES.includes(status as DeploymentStatus)) {
+      throw new DeployFailedError(
+        `Coolify deployment ${deploymentUuid} has an unknown status: ${status}.`,
+      );
+    }
+    return status as DeploymentStatus;
   }
 
   async status(input: TargetDeployInput): Promise<TargetDeployResult> {
