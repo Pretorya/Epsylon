@@ -125,6 +125,35 @@ export class CoolifyClient {
     return { deploymentUuid: entry.deployment_uuid, message };
   }
 
+  /**
+   * `GET /api/v1/deployments/applications/{uuid}?take=…`, newest first. Coolify answers
+   * `{ count, deployments }`; a bare array is accepted too.
+   */
+  async listDeployments(
+    applicationUuid: string,
+    take = 1,
+  ): Promise<{ deploymentUuid: string; status: string; createdAt: string | null }[]> {
+    const body = await this.send(
+      "GET",
+      `/deployments/applications/${encodeURIComponent(applicationUuid)}?take=${take}`,
+    );
+    const list = Array.isArray(body) ? body : isRecord(body) ? body.deployments : undefined;
+    if (!Array.isArray(list)) {
+      throw new DeployFailedError(`Coolify returned no deployment list for ${applicationUuid}.`);
+    }
+    return list.flatMap((entry) => {
+      if (
+        !isRecord(entry) ||
+        typeof entry.deployment_uuid !== "string" ||
+        typeof entry.status !== "string"
+      ) {
+        return [];
+      }
+      const createdAt = typeof entry.created_at === "string" ? entry.created_at : null;
+      return [{ deploymentUuid: entry.deployment_uuid, status: entry.status, createdAt }];
+    });
+  }
+
   /** `GET /api/v1/deployments/{uuid}`: the deployment's `status`. */
   async deploymentStatus(deploymentUuid: string): Promise<string> {
     const body = await this.send("GET", `/deployments/${encodeURIComponent(deploymentUuid)}`);
