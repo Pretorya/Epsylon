@@ -1,6 +1,12 @@
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
-import type { DeploymentStatus, Target, TargetDeployInput, TargetDeployResult } from "../target.js";
+import type {
+  DeploymentStatus,
+  DeploymentSummary,
+  Target,
+  TargetDeployInput,
+  TargetDeployResult,
+} from "../target.js";
 import { type CoolifyApplicationBody, CoolifyClient, type CoolifyDeployment } from "./client.js";
 import {
   blankToUndefined,
@@ -25,6 +31,15 @@ const DEPLOYMENT_STATUSES: readonly DeploymentStatus[] = [
   "cancelled-by-user",
   "skipped",
 ];
+
+function knownStatus(deploymentUuid: string, status: string): DeploymentStatus {
+  if (!DEPLOYMENT_STATUSES.includes(status as DeploymentStatus)) {
+    throw new DeployFailedError(
+      `Coolify deployment ${deploymentUuid} has an unknown status: ${status}.`,
+    );
+  }
+  return status as DeploymentStatus;
+}
 
 export interface CoolifyTargetOptions {
   fetch?: typeof fetch;
@@ -109,17 +124,29 @@ export class CoolifyTarget implements Target {
     };
   }
 
+  async lastDeployment(
+    input: TargetDeployInput,
+    applicationUuid: string,
+  ): Promise<DeploymentSummary | null> {
+    const [latest] = await this.clientFor(input).listDeployments(applicationUuid, 1);
+    if (latest === undefined) {
+      return null;
+    }
+    return {
+      deploymentUuid: latest.deploymentUuid,
+      status: knownStatus(latest.deploymentUuid, latest.status),
+      createdAt: latest.createdAt,
+    };
+  }
+
   async deploymentStatus(
     input: TargetDeployInput,
     deploymentUuid: string,
   ): Promise<DeploymentStatus> {
-    const status = await this.clientFor(input).deploymentStatus(deploymentUuid);
-    if (!DEPLOYMENT_STATUSES.includes(status as DeploymentStatus)) {
-      throw new DeployFailedError(
-        `Coolify deployment ${deploymentUuid} has an unknown status: ${status}.`,
-      );
-    }
-    return status as DeploymentStatus;
+    return knownStatus(
+      deploymentUuid,
+      await this.clientFor(input).deploymentStatus(deploymentUuid),
+    );
   }
 
   async status(input: TargetDeployInput): Promise<TargetDeployResult> {

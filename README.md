@@ -20,6 +20,7 @@ To run `check` on every pull request, copy the workflow in
 | `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook    |
 | `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…)   |
 | `epsylon deploy` | Creates or updates the Coolify application; `--wait` waits until it is live |
+| `epsylon status` | Shows the Coolify application, its domains and its last deployment          |
 
 Every command accepts `--json` for CI or other tools. In a release pipeline,
 run `epsylon check --strict` so an unverifiable error-severity rule fails the

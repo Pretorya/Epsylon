@@ -34,12 +34,24 @@ export type DeploymentStatus =
   | "cancelled-by-user"
   | "skipped";
 
+export interface DeploymentSummary {
+  deploymentUuid: string;
+  status: DeploymentStatus;
+  /** As Coolify reports it (ISO 8601), or `null` when absent. */
+  createdAt: string | null;
+}
+
 export interface Target {
   /** Check local inputs and that the token can see a project and a server. Does not deploy. */
   validate(input: TargetDeployInput): Promise<void>;
   deploy(input: TargetDeployInput): Promise<TargetDeployResult>;
   /** Read the application named by `target.coolify.applicationUuid`. */
   status(input: TargetDeployInput): Promise<TargetDeployResult>;
+  /** Most recent deployment of the application, or `null` when it has none. */
+  lastDeployment(
+    input: TargetDeployInput,
+    applicationUuid: string,
+  ): Promise<DeploymentSummary | null>;
   /** Read the state of one deployment started by `deploy`. */
   deploymentStatus(input: TargetDeployInput, deploymentUuid: string): Promise<DeploymentStatus>;
 }

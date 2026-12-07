@@ -21,9 +21,9 @@ afterEach(() => {
 });
 
 describe("epsylon", () => {
-  it("exposes the four MVP commands in order", () => {
+  it("exposes the commands in migration order", () => {
     const names = buildProgram().commands.map((command) => command.name());
-    expect(names).toEqual(["init", "plan", "check", "deploy"]);
+    expect(names).toEqual(["init", "plan", "check", "deploy", "status"]);
   });
 
   it("prints its version", async () => {
@@ -40,5 +40,6 @@ describe("epsylon", () => {
     expect(flags("plan")).toEqual(["--json", "--cwd"]);
     expect(flags("check")).toEqual(["--json", "--strict", "--cwd", "--report"]);
     expect(flags("deploy")).toEqual(["--json", "--cwd", "--wait", "--timeout"]);
+    expect(flags("status")).toEqual(["--json", "--cwd"]);
   });
 });

@@ -30,6 +30,7 @@ pnpm dev deploy
 | `plan` | Writes `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, and `.epsylon/MIGRATION.md`. Secret values are not written. |
 | `check` | Evaluates the bundled rules and prints a report. `--report` also writes `.epsylon/COMPLIANCE.md`. |
 | `deploy` | Creates or updates one Coolify application and saves its uuid. |
+| `status` | Reads the saved application and its last deployment. Changes nothing. |
 
 Every command accepts `--json` (one JSON object on stdout, no human prose) and
 `--cwd <path>`.
@@ -153,6 +154,24 @@ old service.
 
 Coolify v4 may return a lowercase alphanumeric application id or an RFC UUID.
 Both forms are saved in `target.coolify.applicationUuid`.
+
+## `status`
+
+`epsylon status` reads the application saved in
+`target.coolify.applicationUuid` and its most recent deployment. It needs
+`COOLIFY_TOKEN` and the Coolify URL (`COOLIFY_URL` or
+`target.coolify.apiUrl`), nothing else, and changes nothing.
+
+```text
+Coolify application svg06wty5jjopcsdtjactbcn.
+Domains: https://app.example.com
+Last deployment: gbobed72wcfngzg2l8lptaik (finished, 2026-12-07T14:20:00Z)
+```
+
+With `--json`, `data` holds `applicationUuid`, `domains`, and `lastDeployment`
+(`deploymentUuid`, `status`, `createdAt`, or `null` before the first deployment).
+Without a saved uuid the command stops with `DEPLOY_PREREQUISITE`; an
+application Coolify no longer has is `DEPLOY_FAILED`.
 
 ## `check --strict` in CI
 
