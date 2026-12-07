@@ -34,6 +34,8 @@ export interface CoolifyApplicationBody {
   build_pack: "dockercompose";
   base_directory: "/";
   docker_compose_location: string;
+  /** Deploy-key route only, on create (ADR-0007). `PATCH` does not accept it. */
+  private_key_uuid?: string;
   autogenerate_domain?: false;
   docker_compose_domains?: readonly CoolifyComposeDomain[];
   force_domain_override?: boolean;
@@ -47,6 +49,8 @@ export interface CoolifyDeployment {
 export interface CoolifyApplication {
   uuid: string;
   domains: readonly string[];
+  /** Coolify's numeric id of the private key the application clones with; `null` for public. */
+  privateKeyId: number | null;
 }
 
 export interface CoolifyClientOptions {
@@ -82,8 +86,13 @@ export class CoolifyClient {
     return this.list("/servers", "server");
   }
 
+  /** `POST /applications/private-deploy-key` when the body has a key, `/applications/public` otherwise. */
   createApplication(body: CoolifyApplicationBody): Promise<{ uuid: string }> {
-    return this.sendApplication("POST", "/applications/public", body);
+    const route =
+      body.private_key_uuid === undefined
+        ? "/applications/public"
+        : "/applications/private-deploy-key";
+    return this.sendApplication("POST", route, body);
   }
 
   updateApplication(uuid: string, body: CoolifyApplicationBody): Promise<{ uuid: string }> {
@@ -213,7 +222,8 @@ function parseApplication(body: unknown): CoolifyApplication {
   if (!isRecord(body)) {
     throw new DeployFailedError("Coolify did not return an application uuid.");
   }
-  return { uuid, domains: applicationDomains(body) };
+  const privateKeyId = typeof body.private_key_id === "number" ? body.private_key_id : null;
+  return { uuid, domains: applicationDomains(body), privateKeyId };
 }
 
 /** `fqdn` and `docker_compose_domains` are the domain fields on an application. There is no `domains` array. */

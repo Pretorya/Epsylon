@@ -5,6 +5,7 @@ import {
   collectServiceEnv,
   GIT_REPOSITORY_ENV,
   gitRepositoryForCoolify,
+  gitRepositoryForDeployKey,
   gitRepositoryUrlForCreate,
   normalizeGitRepository,
   requireGitSource,
@@ -68,6 +69,46 @@ describe("git repository URL", () => {
         "https://github.com/https://github.com/Pretorya/epsylon-dogfood-app",
       ),
     ).toBe("https://github.com/Pretorya/epsylon-dogfood-app");
+  });
+
+  it("builds the SSH clone URL for the deploy-key route", () => {
+    for (const input of [
+      "https://github.com/Pretorya/epsylon-dogfood-app",
+      "https://github.com/Pretorya/epsylon-dogfood-app.git",
+      "https://github.com/https://github.com/Pretorya/epsylon-dogfood-app.git",
+      "Pretorya/epsylon-dogfood-app",
+    ]) {
+      expect(gitRepositoryForDeployKey(input)).toBe(
+        "git@github.com:Pretorya/epsylon-dogfood-app.git",
+      );
+    }
+    expect(gitRepositoryForDeployKey("git@gitlab.example.com:team/app.git")).toBe(
+      "git@gitlab.example.com:team/app.git",
+    );
+    expect(gitRepositoryForDeployKey("ssh://git@gitea.example.com:2222/team/app.git")).toBe(
+      "ssh://git@gitea.example.com:2222/team/app.git",
+    );
+    expect(() => gitRepositoryForDeployKey("https://gitlab.example.com/team/app.git")).toThrow(
+      DeployPrerequisiteError,
+    );
+    expect(() => gitRepositoryForDeployKey("https://github.com/only-owner")).toThrow(
+      DeployPrerequisiteError,
+    );
+  });
+
+  it("uses the SSH form for create and update when a key uuid is set", () => {
+    expect(
+      requireGitSource({
+        [GIT_REPOSITORY_ENV]: "https://github.com/Pretorya/epsylon-dogfood-app.git",
+        EPSYLON_GIT_BRANCH: "main",
+        COOLIFY_PRIVATE_KEY_UUID: " key-1 ",
+      }),
+    ).toEqual({
+      repository: "git@github.com:Pretorya/epsylon-dogfood-app.git",
+      createRepository: "git@github.com:Pretorya/epsylon-dogfood-app.git",
+      branch: "main",
+      privateKeyUuid: "key-1",
+    });
   });
 
   it("passes requireGitSource through normalization and slugification", () => {
