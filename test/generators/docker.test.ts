@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
+  buildTimeVariables,
   COMPOSE_RELATIVE_PATH,
   DOCKERFILE_RELATIVE_PATH,
   generateCompose,
@@ -25,6 +26,48 @@ describe("docker generators", () => {
     expect(files[1]?.contents).toBe(
       readFileSync(join(snapshots, "docker-compose.postgres.yml"), "utf8"),
     );
+  });
+
+  it("passes only non-secret NEXT_PUBLIC_* variables as build arguments", () => {
+    const manifest = sampleManifest({
+      environment: {
+        variables: [
+          { name: "DATABASE_URL", required: true, secret: true },
+          { name: "NEXT_PUBLIC_SITE_URL", required: true, secret: false },
+          { name: "NEXT_PUBLIC_STRIPE_KEY", required: true, secret: true },
+          { name: "PUBLIC_NOT_NEXT", required: false, secret: false },
+        ],
+      },
+    });
+    expect(buildTimeVariables(manifest)).toEqual(["NEXT_PUBLIC_SITE_URL"]);
+
+    const dockerfile = generateDockerfile(manifest);
+    expect(dockerfile).toContain("ARG NEXT_PUBLIC_SITE_URL\n");
+    expect(dockerfile).not.toContain("ARG NEXT_PUBLIC_STRIPE_KEY");
+    expect(dockerfile.indexOf("ARG NEXT_PUBLIC_SITE_URL")).toBeLessThan(
+      dockerfile.indexOf("pnpm run build"),
+    );
+    expect(dockerfile.indexOf("ARG NEXT_PUBLIC_SITE_URL")).toBeGreaterThan(
+      dockerfile.indexOf("FROM base AS builder"),
+    );
+
+    const compose = parse(generateCompose(manifest)) as {
+      services: {
+        app: { build: { args?: Record<string, string> }; environment: Record<string, string> };
+      };
+    };
+    // A Compose interpolation, written literally.
+    const interpolation = ["$", "{NEXT_PUBLIC_SITE_URL}"].join("");
+    expect(compose.services.app.build.args).toEqual({ NEXT_PUBLIC_SITE_URL: interpolation });
+    expect(Object.keys(compose.services.app.environment)).toContain("NEXT_PUBLIC_STRIPE_KEY");
+  });
+
+  it("adds no build arguments without NEXT_PUBLIC_* variables", () => {
+    const manifest = sampleManifest({
+      environment: { variables: [{ name: "DATABASE_URL", required: true, secret: true }] },
+    });
+    expect(generateDockerfile(manifest)).not.toContain("ARG ");
+    expect(generateCompose(manifest)).not.toContain("args:");
   });
 
   it("omits postgres when it was not detected", () => {
