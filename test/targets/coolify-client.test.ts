@@ -1,0 +1,178 @@
+import { describe, expect, it } from "vitest";
+import { CoolifyClient } from "../../src/targets/coolify/index.js";
+import { DeployFailedError, DeployPrerequisiteError } from "../../src/targets/errors.js";
+
+const TOKEN = "1|s3cr3t-coolify-token-value";
+const API = "https://coolify.example.test";
+
+type Reply = { status: number; body: string } | Error;
+
+/** A client whose fetch answers each call with the next reply, in order. */
+function clientWith(...replies: Reply[]): CoolifyClient {
+  const queue = [...replies];
+  const fetchImpl = (async () => {
+    const reply = queue.shift();
+    if (reply === undefined) {
+      throw new Error("unexpected request");
+    }
+    if (reply instanceof Error) {
+      throw reply;
+    }
+    return new Response(reply.body, { status: reply.status });
+  }) as typeof fetch;
+  return new CoolifyClient({ apiUrl: API, token: TOKEN, fetch: fetchImpl });
+}
+
+async function failure(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof Error) {
+      return error;
+    }
+  }
+  throw new Error("expected the call to fail");
+}
+
+describe("CoolifyClient errors", () => {
+  it("refuses a blank token", () => {
+    expect(() => new CoolifyClient({ apiUrl: API, token: "  " })).toThrow(DeployPrerequisiteError);
+  });
+
+  it("never puts the token in an error message", async () => {
+    const echoes: Reply[] = [
+      new Error(`connect failed with Authorization: Bearer ${TOKEN}`),
+      { status: 401, body: JSON.stringify({ message: `invalid token ${TOKEN}` }) },
+      { status: 500, body: `raw failure Bearer ${TOKEN}` },
+      // The token straddles the 500-character cut of long error bodies.
+      { status: 500, body: `${"x".repeat(490)}${TOKEN} trailing` },
+    ];
+    for (const reply of echoes) {
+      const error = await failure(clientWith(reply).listProjects());
+      expect(error).toBeInstanceOf(DeployFailedError);
+      expect(error.message).not.toContain(TOKEN);
+      expect(error.message).not.toContain(TOKEN.slice(0, 8));
+    }
+  });
+
+  it("names the API root when Coolify cannot be reached", async () => {
+    const error = await failure(clientWith(new Error("ECONNREFUSED")).listProjects());
+    expect(error.message).toBe(`Could not reach the Coolify API at ${API}/api/v1: ECONNREFUSED`);
+  });
+
+  it("uses the JSON message, the raw body, or a fallback for API errors", async () => {
+    const json = await failure(
+      clientWith({ status: 422, body: '{"message":"Validation failed."}' }).listServers(),
+    );
+    expect(json.message).toBe("Coolify API 422: Validation failed.");
+
+    const fields = await failure(
+      clientWith({
+        status: 422,
+        body: JSON.stringify({
+          message: "Validation failed.",
+          errors: {
+            git_repository: ["The git repository must start with https://."],
+            name: ["Too long.", "Bad characters."],
+          },
+        }),
+      }).listServers(),
+    );
+    expect(fields.message).toBe(
+      "Coolify API 422: Validation failed. git_repository: The git repository must start with https://.; name: Too long. Bad characters.",
+    );
+
+    const raw = await failure(
+      clientWith({ status: 502, body: "<html>Bad gateway</html>" }).listServers(),
+    );
+    expect(raw.message).toBe("Coolify API 502: <html>Bad gateway</html>");
+
+    const empty = await failure(clientWith({ status: 503, body: "  " }).listServers());
+    expect(empty.message).toBe("Coolify API 503: request failed");
+
+    const long = await failure(clientWith({ status: 500, body: "y".repeat(800) }).listServers());
+    expect(long.message).toBe(`Coolify API 500: ${"y".repeat(500)}…`);
+  });
+
+  it("rejects a 2xx response that is not JSON", async () => {
+    const error = await failure(clientWith({ status: 200, body: "<html></html>" }).listProjects());
+    expect(error.message).toBe("Coolify returned a non-JSON GET /projects response.");
+  });
+
+  it("rejects a list that is not an array or has an entry without uuid", async () => {
+    const notArray = await failure(clientWith({ status: 200, body: "{}" }).listProjects());
+    expect(notArray.message).toBe("Coolify project list was not an array.");
+
+    const noUuid = await failure(clientWith({ status: 200, body: '[{"name":"x"}]' }).listServers());
+    expect(noUuid.message).toBe("Coolify server list entry has no uuid.");
+  });
+
+  it("falls back to the uuid when a list entry has no name", async () => {
+    const projects = await clientWith({ status: 200, body: '[{"uuid":"p1"}]' }).listProjects();
+    expect(projects).toEqual([{ uuid: "p1", name: "p1" }]);
+  });
+
+  it("rejects a create response without an application uuid", async () => {
+    const error = await failure(
+      clientWith({ status: 201, body: "" }).createApplication({
+        name: "app",
+        git_repository: "acme/app",
+        git_branch: "main",
+        build_pack: "dockercompose",
+        base_directory: "/",
+        docker_compose_location: "/.epsylon/docker-compose.yml",
+      }),
+    );
+    expect(error.message).toBe("Coolify did not return an application uuid.");
+  });
+
+  it("returns null for a 404 application and rethrows other errors", async () => {
+    expect(await clientWith({ status: 404, body: "" }).findApplication("abc")).toBeNull();
+    const error = await failure(clientWith({ status: 500, body: "boom" }).findApplication("abc"));
+    expect(error.message).toBe("Coolify API 500: boom");
+  });
+});
+
+describe("CoolifyClient application domains", () => {
+  async function domainsOf(body: Record<string, unknown>): Promise<readonly string[]> {
+    const app = await clientWith({
+      status: 200,
+      body: JSON.stringify({ uuid: "a1", ...body }),
+    }).findApplication("a1");
+    return app?.domains ?? [];
+  }
+
+  it("reads fqdn as a comma-separated list", async () => {
+    expect(await domainsOf({ fqdn: "https://a.test, https://b.test,," })).toEqual([
+      "https://a.test",
+      "https://b.test",
+    ]);
+  });
+
+  it("reads docker_compose_domains as JSON text, plain text, or an array", async () => {
+    expect(
+      await domainsOf({ docker_compose_domains: '[{"name":"app","domain":"https://c.test"}]' }),
+    ).toEqual(["https://c.test"]);
+    expect(await domainsOf({ docker_compose_domains: "https://d.test" })).toEqual([
+      "https://d.test",
+    ]);
+    expect(await domainsOf({ docker_compose_domains: "not json, https://e.test" })).toEqual([
+      "not json",
+      "https://e.test",
+    ]);
+    expect(
+      await domainsOf({
+        docker_compose_domains: [
+          "https://f.test",
+          { url: "https://g.test" },
+          { fqdn: "https://h.test" },
+          7,
+        ],
+      }),
+    ).toEqual(["https://f.test", "https://g.test", "https://h.test"]);
+  });
+
+  it("ignores missing or non-text domain fields", async () => {
+    expect(await domainsOf({ fqdn: null, docker_compose_domains: { app: 1 } })).toEqual([]);
+  });
+});

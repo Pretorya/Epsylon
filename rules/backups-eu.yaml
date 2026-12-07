@@ -1,5 +1,3 @@
-# Placeholder — evaluator hooks up in src/rules (ADR-0006 catalogue).
-
 id: backups-eu
 severity: warning
 description: Backups must be declared and the destination must stay in the EU.

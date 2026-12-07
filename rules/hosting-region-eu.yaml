@@ -1,5 +1,3 @@
-# Placeholder — evaluator hooks up in src/rules (ADR-0006 catalogue).
-
 id: hosting-region-eu
 severity: error
 description: Declared hosting region must be an EU member state ISO code.

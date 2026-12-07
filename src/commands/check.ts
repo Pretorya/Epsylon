@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
 import type { ProgramIO } from "../io.js";
 import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
@@ -9,7 +9,9 @@ import { EXIT_ERROR, exitCodeForStatus, writeJsonEnvelope } from "../output/json
 import { aggregateCheck } from "../rules/aggregate.js";
 import { evaluateRules } from "../rules/evaluate.js";
 import { loadBundledRules } from "../rules/load.js";
+import { COMPLIANCE_REPORT_RELATIVE_PATH, generateComplianceReport } from "../rules/report.js";
 import type { RuleResult } from "../rules/result.js";
+import { EPSYLON_VERSION } from "../version.js";
 import { MANIFEST_MISSING } from "./plan.js";
 import { stepByName } from "./steps.js";
 
@@ -17,6 +19,10 @@ interface CheckOptions {
   json?: boolean;
   strict?: boolean;
   cwd?: string;
+  /** `true` for the default path, a string for a path relative to `cwd`. */
+  report?: boolean | string;
+  /** Report date, `YYYY-MM-DD`. Tests pin it; the CLI uses today. */
+  date?: string;
 }
 
 export function registerCheck(program: Command, io: ProgramIO): void {
@@ -26,6 +32,10 @@ export function registerCheck(program: Command, io: ProgramIO): void {
     .option("--json", "print machine-readable JSON output")
     .option("--strict", "treat unverifiable error-severity rules as failures (for CI)")
     .option("--cwd <path>", "read the manifest in another directory", process.cwd())
+    .option(
+      "--report [path]",
+      `also write a Markdown compliance report (default ${COMPLIANCE_REPORT_RELATIVE_PATH})`,
+    )
     .action((options: CheckOptions) => {
       process.exitCode = runCheck(options, io);
     });
@@ -45,8 +55,28 @@ export function runCheck(options: CheckOptions, io: ProgramIO): number {
 
   try {
     const manifest = readManifestFile(manifestPath);
-    const results = evaluateRules(loadBundledRules(), { cwd, manifest });
+    const rules = loadBundledRules();
+    const results = evaluateRules(rules, { cwd, manifest });
     const { status, summary } = aggregateCheck(results, strict);
+    let reportPath: string | undefined;
+    if (options.report !== undefined && options.report !== false) {
+      reportPath = resolve(
+        cwd,
+        typeof options.report === "string" ? options.report : COMPLIANCE_REPORT_RELATIVE_PATH,
+      );
+      const report = generateComplianceReport({
+        projectName: manifest.project.name,
+        epsylonVersion: EPSYLON_VERSION,
+        date: options.date ?? new Date().toISOString().slice(0, 10),
+        strict,
+        status,
+        summary,
+        rules,
+        results,
+      });
+      mkdirSync(dirname(reportPath), { recursive: true });
+      writeFileSync(reportPath, report, "utf8");
+    }
     if (json) {
       const data: JsonObject = {
         summary: { ...summary },
@@ -55,9 +85,15 @@ export function runCheck(options: CheckOptions, io: ProgramIO): number {
       if (strict) {
         data.strict = true;
       }
+      if (reportPath !== undefined) {
+        data.reportPath = reportPath;
+      }
       writeJsonEnvelope(io, { command: "check", status, data });
     } else {
       io.writeOut(formatReport(results));
+      if (reportPath !== undefined) {
+        io.writeOut(`\nWrote ${displayPath(reportPath)}\n`);
+      }
     }
     return exitCodeForStatus(status);
   } catch (error) {

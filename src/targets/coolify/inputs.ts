@@ -114,7 +114,16 @@ export function publicHttpsUrl(raw: string): string {
   return `https://${trimmed}`;
 }
 
-export function requireGitSource(env: NodeJS.ProcessEnv): { repository: string; branch: string } {
+/**
+ * `createRepository` goes to `POST /applications/public`, which accepts only a URL and turns a
+ * github.com URL into `owner/repo` itself. `repository` goes to `PATCH /applications/{uuid}`,
+ * which stores the value as given, so a github.com URL must already be `owner/repo` there.
+ */
+export function requireGitSource(env: NodeJS.ProcessEnv): {
+  repository: string;
+  createRepository: string;
+  branch: string;
+} {
   const repository = blankToUndefined(env[GIT_REPOSITORY_ENV]);
   const branch = blankToUndefined(env[GIT_BRANCH_ENV]);
   const missing = [
@@ -126,7 +135,20 @@ export function requireGitSource(env: NodeJS.ProcessEnv): { repository: string; 
       `Set ${missing.join(" and ")}. Coolify clones this public repository to build the application.`,
     );
   }
-  return { repository: gitRepositoryForCoolify(repository), branch };
+  return {
+    repository: gitRepositoryForCoolify(repository),
+    createRepository: gitRepositoryUrlForCreate(repository),
+    branch,
+  };
+}
+
+/** A clone URL for create. A bare `owner/repo` is read as a github.com repository. */
+export function gitRepositoryUrlForCreate(repository: string): string {
+  const normalized = normalizeGitRepository(repository);
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(normalized)) {
+    return `https://github.com/${normalized}`;
+  }
+  return normalized;
 }
 
 /** Strip a duplicated `https://github.com/` prefix sometimes pasted twice into env vars. */

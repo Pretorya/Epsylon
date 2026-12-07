@@ -1,5 +1,5 @@
-# Catalogue for rule third-party-data-eu (ADR-0006). SPDX example entries only.
-# Expand during check implementation.
+# Third-party SaaS packages that rule third-party-data-eu reports (ADR-0006).
+# Add an entry to have `epsylon check` flag that package.
 
 packages:
   - name: "@vercel/analytics"

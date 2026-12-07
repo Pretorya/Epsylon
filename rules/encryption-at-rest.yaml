@@ -1,8 +1,6 @@
-# Placeholder — evaluator hooks up in src/rules (ADR-0006 catalogue).
-
 id: encryption-at-rest
 severity: warning
 description: Encryption at rest for stored data must be declared.
-remediation: Declare how the database volume is encrypted at rest.
+remediation: Set compliance.encryption.atRest in epsylon.yaml to provider, host, or application.
 evaluator: encryptionAtRest
 evidence: declared
