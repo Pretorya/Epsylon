@@ -71,6 +71,18 @@ describe("migration runbook", () => {
     expect(runbook).toContain("Advisory only. Deploy can proceed.");
   });
 
+  it("warns about a NEXT_PUBLIC_* variable marked secret", () => {
+    const runbook = generateMigration(
+      sampleManifest({
+        variables: [{ name: "NEXT_PUBLIC_STRIPE_KEY", required: true, secret: true }],
+      }),
+    );
+    expect(runbook).toContain(
+      "Marked secret, so not passed to the build: `NEXT_PUBLIC_STRIPE_KEY`.",
+    );
+    expect(runbook).not.toContain("Read at build time");
+  });
+
   it("describes edge, images, cache, and routing when they are detected", () => {
     const redirects = [{ source: "/old", destination: "/new", permanent: true }];
     const runbook = generateMigration(
