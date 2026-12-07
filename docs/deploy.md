@@ -1,27 +1,29 @@
 # Deploy a Next.js app to Coolify
 
-`init`, `plan`, `check`, and `deploy` are implemented. This guide is the path
-from a Next.js repository to an HTTPS application on Coolify. It does not
-certify GDPR compliance. `check` reports technical gaps only.
+English · [Français](deploy.fr.md)
 
-Run the CLI from this repository until the npm package is published:
+This guide is the path from a Next.js repository to an HTTPS application on
+Coolify. It does not certify GDPR compliance. `check` reports technical gaps
+only.
+
+Install:
 
 ```bash
-pnpm install
-pnpm build
-node dist/cli.js --help
+npm install -g epsylon
+epsylon --help
 ```
 
-`pnpm dev` runs the same commands through `tsx`.
+From this repository, `pnpm install && pnpm build` then `node dist/cli.js`, or
+`pnpm dev`, run the same commands.
 
 ## Order
 
 ```bash
-pnpm dev init
-pnpm dev plan
-pnpm dev check
+epsylon init
+epsylon plan
+epsylon check
 # commit and push .epsylon/ before deploy
-pnpm dev deploy
+epsylon deploy
 ```
 
 | Command | Result |
@@ -52,6 +54,10 @@ repository root. A local build uses the same directory:
 ```bash
 docker compose --project-directory . -f .epsylon/docker-compose.yml build
 ```
+
+Non-secret `NEXT_PUBLIC_*` variables in the manifest are passed as build
+arguments, because Next.js inlines them during `next build`. Changing one
+needs a new deployment, not only a restart.
 
 ## Environment
 
@@ -185,7 +191,7 @@ The rule's own outcome stays `unverifiable`. Summary counts do not change.
 With `--json`, `data.strict` is `true`.
 
 ```bash
-pnpm dev check --strict --json
+epsylon check --strict --json
 ```
 
 Use that in a release pipeline so a missing EU hosting region, or another
