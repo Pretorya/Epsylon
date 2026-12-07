@@ -7,6 +7,7 @@ import {
   COOLIFY_COMPOSE_LOCATION,
   collectServiceEnv,
   domainAlreadyAttached,
+  PRIVATE_KEY_ENV,
   readDeployFiles,
   requireGitSource,
   requirePublicUrl,
@@ -43,6 +44,8 @@ interface DeployPlan {
   /** Full clone URL, for create. */
   createRepository: string;
   branch: string;
+  /** Set when the deploy-key route is used (ADR-0007). */
+  privateKeyUuid: string | undefined;
   envs: readonly ServiceEnv[];
 }
 
@@ -69,7 +72,8 @@ export class CoolifyTarget implements Target {
         ? null
         : await plan.client.findApplication(plan.applicationUuid);
     if (existing === null) {
-      const created = await plan.client.createApplication(
+      const created = await createApplication(
+        plan,
         applicationBody(input.manifest, plan, true, true),
       );
       let deployment: CoolifyDeployment;
@@ -88,6 +92,7 @@ export class CoolifyTarget implements Target {
       };
     }
 
+    checkCloneCredentials(existing.uuid, existing.privateKeyId, plan.privateKeyUuid);
     const attachDomain = !domainAlreadyAttached(existing.domains, plan.publicUrl);
     await plan.client.updateApplication(
       existing.uuid,
@@ -156,6 +161,7 @@ export class CoolifyTarget implements Target {
       repository: git.repository,
       createRepository: git.createRepository,
       branch: git.branch,
+      privateKeyUuid: git.privateKeyUuid,
       projectUuid: selectUuid(
         projects,
         input.env.COOLIFY_PROJECT_UUID,
@@ -200,6 +206,9 @@ function applicationBody(
     docker_compose_location: COOLIFY_COMPOSE_LOCATION,
   };
   if (create) {
+    if (plan.privateKeyUuid !== undefined) {
+      body.private_key_uuid = plan.privateKeyUuid;
+    }
     body.project_uuid = plan.projectUuid;
     body.server_uuid = plan.serverUuid;
     body.autogenerate_domain = false;
@@ -213,6 +222,47 @@ function applicationBody(
     body.docker_compose_domains = [{ name: plan.serviceName, domain: plan.publicUrl }];
   }
   return body;
+}
+
+async function createApplication(
+  plan: DeployPlan,
+  body: CoolifyApplicationBody,
+): Promise<{ uuid: string }> {
+  try {
+    return await plan.client.createApplication(body);
+  } catch (error) {
+    if (
+      plan.privateKeyUuid !== undefined &&
+      error instanceof DeployFailedError &&
+      error.message.startsWith("Coolify API 404")
+    ) {
+      throw new DeployPrerequisiteError(
+        `${PRIVATE_KEY_ENV} ${plan.privateKeyUuid} is not a private key of this Coolify team. Add the key in Coolify (Keys & Tokens) and use its uuid.`,
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * Coolify fixes the clone credentials when it creates an application: `PATCH` cannot add or
+ * remove a deploy key (ADR-0007). Stop before changing anything when the run does not match.
+ */
+function checkCloneCredentials(
+  applicationUuid: string,
+  privateKeyId: number | null,
+  privateKeyUuid: string | undefined,
+): void {
+  if (privateKeyUuid !== undefined && privateKeyId === null) {
+    throw new DeployPrerequisiteError(
+      `Coolify application ${applicationUuid} clones a public repository and cannot switch to a deploy key. Delete it in Coolify, or set target.coolify.applicationUuid to null, then deploy again to create one with ${PRIVATE_KEY_ENV}.`,
+    );
+  }
+  if (privateKeyUuid === undefined && privateKeyId !== null) {
+    throw new DeployPrerequisiteError(
+      `Coolify application ${applicationUuid} clones with a deploy key. Set ${PRIVATE_KEY_ENV} to deploy it.`,
+    );
+  }
 }
 
 async function pushEnv(

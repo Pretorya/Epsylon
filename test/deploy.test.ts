@@ -344,6 +344,99 @@ describe("epsylon deploy", () => {
     expect(patches).toHaveLength(1);
   });
 
+  describe("deploy key (ADR-0007)", () => {
+    const KEY = "key-uuid-1";
+    const SSH = "git@github.com:example/demo.git";
+
+    it("creates on the deploy-key route with the SSH URL and the key uuid", async () => {
+      const cwd = writeProject(sampleManifest());
+      const { fetch, calls } = recordedFetch(happyPath());
+      const result = await deploy(cwd, baseEnv({ COOLIFY_PRIVATE_KEY_UUID: KEY }), fetch);
+      expect(result.code).toBe(0);
+      const post = calls.find(
+        (call) => call.method === "POST" && call.url.includes("/applications/"),
+      );
+      expect(post?.url).toBe("https://manifest.example.com/api/v1/applications/private-deploy-key");
+      expect(post?.body).toMatchObject({ private_key_uuid: KEY, git_repository: SSH });
+      expect(calls.some((call) => call.url.endsWith("/applications/public"))).toBe(false);
+      expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).not.toContain(KEY);
+      expect(result.stdout).not.toContain(KEY);
+    });
+
+    it("updates a key application with the SSH URL and never sends the key on PATCH", async () => {
+      const manifest = sampleManifest();
+      manifest.target.coolify.applicationUuid = SERVICE;
+      const { fetch, calls } = recordedFetch(happyPath({ privateKeyId: 3 }));
+      const result = await deploy(
+        writeProject(manifest),
+        baseEnv({ COOLIFY_PRIVATE_KEY_UUID: KEY }),
+        fetch,
+      );
+      expect(result.code).toBe(0);
+      const patch = calls.find(
+        (call) => call.method === "PATCH" && call.url.endsWith(`/applications/${SERVICE}`),
+      );
+      expect(patch?.body).toMatchObject({ git_repository: SSH });
+      expect(patch?.body).not.toHaveProperty("private_key_uuid");
+    });
+
+    it("maps an unknown key to DEPLOY_PREREQUISITE", async () => {
+      const cwd = writeProject(sampleManifest());
+      const { fetch } = recordedFetch((call) => {
+        if (call.url.endsWith("/applications/private-deploy-key")) {
+          return { status: 404, json: { message: "Private Key not found." } };
+        }
+        return happyPath()(call);
+      });
+      const result = await deploy(cwd, baseEnv({ COOLIFY_PRIVATE_KEY_UUID: KEY }), fetch, true);
+      expect(result.code).toBe(1);
+      const error = JSON.parse(result.stdout).errors[0] as { code: string; message: string };
+      expect(error.code).toBe(DEPLOY_PREREQUISITE);
+      expect(error.message).toContain(`COOLIFY_PRIVATE_KEY_UUID ${KEY} is not a private key`);
+    });
+
+    it("stops before PATCH when the run and the application disagree on the key", async () => {
+      const manifest = sampleManifest();
+      manifest.target.coolify.applicationUuid = SERVICE;
+
+      const toKey = recordedFetch(happyPath({ privateKeyId: null }));
+      const switching = await deploy(
+        writeProject(manifest),
+        baseEnv({ COOLIFY_PRIVATE_KEY_UUID: KEY }),
+        toKey.fetch,
+        true,
+      );
+      expect(switching.code).toBe(1);
+      expect(JSON.parse(switching.stdout).errors[0].message).toContain(
+        "cannot switch to a deploy key",
+      );
+      expect(toKey.calls.some((call) => call.method === "PATCH")).toBe(false);
+
+      const withoutKey = recordedFetch(happyPath({ privateKeyId: 3 }));
+      const missing = await deploy(writeProject(manifest), baseEnv(), withoutKey.fetch, true);
+      expect(missing.code).toBe(1);
+      expect(JSON.parse(missing.stdout).errors[0].message).toContain(
+        "clones with a deploy key. Set COOLIFY_PRIVATE_KEY_UUID",
+      );
+      expect(withoutKey.calls.some((call) => call.method === "PATCH")).toBe(false);
+    });
+
+    it("refuses an HTTPS URL on another host before any call", async () => {
+      const cwd = writeProject(sampleManifest());
+      const result = await deploy(
+        cwd,
+        baseEnv({
+          COOLIFY_PRIVATE_KEY_UUID: KEY,
+          EPSYLON_GIT_REPOSITORY: "https://gitlab.example.com/team/app.git",
+        }),
+        failingFetch(),
+        true,
+      );
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).errors[0]).toMatchObject({ code: DEPLOY_PREREQUISITE });
+    });
+  });
+
   it("returns DEPLOY_PREREQUISITE when the git repository or branch is missing", async () => {
     const cwd = writeProject(sampleManifest());
     const { fetch, calls } = recordedFetch(happyPath());
@@ -630,9 +723,11 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 function happyPath(options?: {
   projects?: { uuid: string; name: string }[];
   domains?: string[];
+  privateKeyId?: number | null;
 }): (call: Recorded) => { status?: number; json: unknown } {
   const projects = options?.projects ?? [{ uuid: "proj-1", name: "Demo" }];
   const domains = options?.domains ?? ["https://app.example.com"];
+  const privateKeyId = options?.privateKeyId ?? null;
   return (call) => {
     if (call.url.endsWith("/projects")) {
       return { json: projects };
@@ -663,14 +758,18 @@ function happyPath(options?: {
         },
       };
     }
-    if (call.method === "POST" && call.url.endsWith("/applications/public")) {
+    if (
+      call.method === "POST" &&
+      (call.url.endsWith("/applications/public") ||
+        call.url.endsWith("/applications/private-deploy-key"))
+    ) {
       return { status: 201, json: { uuid: SERVICE } };
     }
     if (call.method === "PATCH" && call.url.includes("/applications/")) {
       return { json: { uuid: SERVICE } };
     }
     if (call.method === "GET" && call.url.includes("/applications/")) {
-      return { json: { uuid: SERVICE, fqdn: domains.join(",") } };
+      return { json: { uuid: SERVICE, fqdn: domains.join(","), private_key_id: privateKeyId } };
     }
     return { status: 404, json: { message: "not found" } };
   };

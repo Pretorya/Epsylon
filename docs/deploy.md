@@ -37,8 +37,8 @@ Every command accepts `--json` (one JSON object on stdout, no human prose) and
 ## What Coolify builds
 
 `deploy` does not upload the Compose file. It creates a Coolify application
-with build pack `dockercompose`. Coolify clones a **public** git repository and
-reads `/.epsylon/docker-compose.yml` from that clone. Postgres stays in the
+with build pack `dockercompose`. Coolify clones the git repository (public, or
+private with a deploy key: see below) and reads `/.epsylon/docker-compose.yml` from that clone. Postgres stays in the
 same file when `plan` detected it.
 
 Commit and push `.epsylon/` on the branch you name below before the first
@@ -62,12 +62,13 @@ Set these in the process environment. None of them are written to
 | `COOLIFY_TOKEN` | yes | API token (`Authorization: Bearer`). Never copied onto the application. |
 | `COOLIFY_URL` | when `target.coolify.apiUrl` is null | Coolify origin, for example `https://coolify.example.com`. The client appends `/api/v1`. |
 | `COOLIFY_DOMAIN` | yes | Public hostname. A bare hostname becomes `https://`. A path is rejected. |
-| `EPSYLON_GIT_REPOSITORY` | yes | Public git URL Coolify clones. |
+| `EPSYLON_GIT_REPOSITORY` | yes | Git URL Coolify clones. With a deploy key, the SSH form (a github.com HTTPS URL is converted). |
 | `EPSYLON_GIT_BRANCH` | yes | Branch that already contains `.epsylon/`. |
 | `COOLIFY_PROJECT_UUID` | when the token sees more than one project | Project to create the application in. |
 | `COOLIFY_SERVER_UUID` | when the token sees more than one server | Server that runs the application. |
 | `COOLIFY_ENVIRONMENT_NAME` | no | Coolify environment name. Default `production`. |
 | `COOLIFY_ENVIRONMENT_UUID` | no | Environment uuid. When set, the name is not sent. |
+| `COOLIFY_PRIVATE_KEY_UUID` | for a private repository | Uuid of a private key stored in Coolify. Selects the deploy-key route. Not a secret; not written to `epsylon.yaml`. |
 
 `target.coolify.apiUrl` in the manifest wins over `COOLIFY_URL`. With exactly
 one visible project and one visible server, the uuid overrides are optional.
@@ -79,8 +80,42 @@ is skipped even if the manifest lists it. A detected Postgres database also
 needs `POSTGRES_PASSWORD`. A missing required value stops the command before
 any create call.
 
-Private repositories are not supported. Coolify's GitHub App and deploy-key
-application routes are out of this guide.
+## Private repository (deploy key)
+
+Decision: [ADR-0007](adr/0007-private-git-source.md). Epsylon only passes the
+uuid of a key that Coolify already holds; it never reads or sends key material.
+
+One-time setup:
+
+1. Generate a key pair for this repository only:
+   `ssh-keygen -t ed25519 -N "" -C "coolify-deploy" -f coolify-deploy`
+2. Add `coolify-deploy.pub` to the repository as a **read-only deploy key**
+   (GitHub: Settings → Deploy keys; GitLab: Settings → Repository → Deploy keys).
+3. Add the private key `coolify-deploy` to Coolify (Keys & Tokens → Private Keys),
+   then copy its uuid. Delete the local private key file if you no longer need it.
+4. Deploy with the key uuid and the repository:
+
+```bash
+export COOLIFY_PRIVATE_KEY_UUID=<key uuid from Coolify>
+export EPSYLON_GIT_REPOSITORY=git@github.com:owner/repo.git
+epsylon deploy --wait
+```
+
+`deploy` creates the application with `POST /api/v1/applications/private-deploy-key`.
+A `https://github.com/owner/repo` URL is converted to `git@github.com:owner/repo.git`;
+on another host, give the SSH form yourself (`git@host:path` or `ssh://…`).
+
+Coolify fixes the key when it creates the application. `deploy` stops with
+`DEPLOY_PREREQUISITE`, before changing anything, when:
+
+- `COOLIFY_PRIVATE_KEY_UUID` is set but the saved application clones a public
+  repository: delete it in Coolify (or set `target.coolify.applicationUuid` to
+  `null`) and deploy again;
+- the saved application uses a key but the variable is not set;
+- Coolify does not know the key uuid (`404 Private Key not found.`).
+
+A wrong deploy key on the repository shows up as a clone failure in the
+deployment; `deploy --wait` reports it as a failed deployment.
 
 ## `target.coolify.applicationUuid`
 
@@ -140,7 +175,7 @@ to copy is in [ci/github-actions.md](ci/github-actions.md).
 
 ## What this guide does not do
 
-DNS records, a private git source, Dokploy, and copying database data are
+DNS records, a GitHub App source, Dokploy, and copying database data are
 outside this flow. TLS is the Coolify proxy
 terminating `https://` for `COOLIFY_DOMAIN`. Epsylon does not provision that
 proxy.
