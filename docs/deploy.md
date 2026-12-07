@@ -154,6 +154,16 @@ names the deployment so you can read its logs in Coolify. With `--json`,
 epsylon deploy --wait --timeout 600
 ```
 
+### Hostname already used
+
+When `COOLIFY_DOMAIN` is attached to another Coolify resource, Coolify answers
+`409` and `deploy` stops with `DEPLOY_PREREQUISITE`, naming that resource. Use
+another hostname, remove it from the other resource, or rerun with
+`--take-over-domain`. That flag attaches the hostname anyway and prints a
+warning (`domainConflicts` in JSON): Coolify does not remove it from the other
+resource, which keeps receiving part of the traffic until you remove it there
+or delete that resource.
+
 An older value that is a Coolify **service** uuid is not an application.
 `deploy` creates the application and replaces the field. It does not delete the
 old service.

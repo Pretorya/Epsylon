@@ -201,28 +201,94 @@ describe("epsylon deploy", () => {
     expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(before);
   });
 
-  it("retries create with force_domain_override after a 409 domain conflict", async () => {
-    const cwd = writeProject(sampleManifest());
-    let createAttempts = 0;
-    const { fetch, calls } = recordedFetch((call) => {
-      if (call.method === "POST" && call.url.endsWith("/applications/public")) {
-        createAttempts++;
-        if (createAttempts === 1) {
-          return { status: 409, json: { message: "Domain conflicts detected." } };
+  describe("domain already used by another resource (409)", () => {
+    const conflict = {
+      status: 409,
+      json: {
+        message: "Domain conflicts detected. Use force_domain_override=true to proceed.",
+        warning: "Using the same domain for multiple resources can cause routing conflicts.",
+        conflicts: [
+          {
+            domain: "app.example.com",
+            resource_name: "old-dogfood",
+            resource_uuid: "svg06wty5jjopcsdtjactbcn",
+            resource_type: "application",
+            message: "Domain app.example.com is already in use by application 'old-dogfood'",
+          },
+        ],
+      },
+    };
+    const conflictOnce = () => {
+      let attempts = 0;
+      return (call: Recorded) => {
+        if (call.method === "POST" && call.url.endsWith("/applications/public")) {
+          attempts++;
+          return attempts === 1 ? conflict : { status: 201, json: { uuid: SERVICE } };
         }
-        return { status: 201, json: { uuid: SERVICE } };
-      }
-      return happyPath()(call);
+        return happyPath()(call);
+      };
+    };
+
+    it("stops without forcing and names the other resource", async () => {
+      const cwd = writeProject(sampleManifest());
+      const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+      const { fetch, calls } = recordedFetch(conflictOnce());
+      const result = await deploy(cwd, baseEnv(), fetch, true);
+      expect(result.code).toBe(1);
+      const error = JSON.parse(result.stdout).errors[0] as { code: string; message: string };
+      expect(error.code).toBe(DEPLOY_PREREQUISITE);
+      expect(error.message).toContain(
+        "https://app.example.com is already used: Domain app.example.com is already in use by application 'old-dogfood'.",
+      );
+      expect(error.message).toContain("--take-over-domain");
+      const posts = calls.filter((call) => call.url.endsWith("/applications/public"));
+      expect(posts).toHaveLength(1);
+      expect(posts[0]?.body).not.toHaveProperty("force_domain_override");
+      expect(calls.some((call) => call.url.includes("/deploy?uuid="))).toBe(false);
+      expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(before);
     });
-    const result = await deploy(cwd, baseEnv(), fetch);
-    expect(result.code).toBe(0);
-    const posts = calls.filter(
-      (call) => call.method === "POST" && call.url.endsWith("/applications/public"),
-    );
-    expect(posts).toHaveLength(2);
-    const retryBody = posts[1]?.body;
-    expect(retryBody).toBeDefined();
-    expect((retryBody as { force_domain_override?: boolean }).force_domain_override).toBe(true);
+
+    it("forces with --take-over-domain and warns about the other resource", async () => {
+      const cwd = writeProject(sampleManifest());
+      const { fetch, calls } = recordedFetch(conflictOnce());
+      const result = await deploy(cwd, baseEnv(), fetch, false, { takeOverDomain: true });
+      expect(result.code).toBe(0);
+      const posts = calls.filter((call) => call.url.endsWith("/applications/public"));
+      expect(posts).toHaveLength(2);
+      expect(posts[0]?.body).not.toHaveProperty("force_domain_override");
+      expect(posts[1]?.body).toMatchObject({ force_domain_override: true });
+      expect(result.stderr).toContain(
+        "Warning: Domain app.example.com is already in use by application 'old-dogfood'. Coolify routes the hostname to both",
+      );
+
+      const json = await deploy(
+        writeProject(sampleManifest()),
+        baseEnv(),
+        recordedFetch(conflictOnce()).fetch,
+        true,
+        {
+          takeOverDomain: true,
+        },
+      );
+      expect(JSON.parse(json.stdout).data.domainConflicts).toEqual([
+        "Domain app.example.com is already in use by application 'old-dogfood'",
+      ]);
+    });
+
+    it("applies the same rule when an update attaches the hostname", async () => {
+      const manifest = sampleManifest();
+      manifest.target.coolify.applicationUuid = SERVICE;
+      const { fetch, calls } = recordedFetch((call) => {
+        if (call.method === "PATCH" && call.url.endsWith(`/applications/${SERVICE}`)) {
+          return conflict;
+        }
+        return happyPath({ domains: [] })(call);
+      });
+      const result = await deploy(writeProject(manifest), baseEnv(), fetch, true);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).errors[0].code).toBe(DEPLOY_PREREQUISITE);
+      expect(calls.some((call) => call.url.includes("/deploy?uuid="))).toBe(false);
+    });
   });
 
   it("lets the manifest API URL win over COOLIFY_URL", async () => {
@@ -591,6 +657,7 @@ describe("epsylon deploy", () => {
         url: "https://app.example.com",
         domains: ["https://app.example.com"],
         deploymentUuid: DEPLOYMENT,
+        domainConflicts: [],
       },
     });
   });
@@ -759,6 +826,7 @@ describe("epsylon deploy", () => {
       url: null,
       domains: ["https://app.example.com"],
       deploymentUuid: null,
+      domainConflicts: [],
     });
     expect(statusFetch.calls.some((call) => call.url.endsWith(`/applications/${SERVICE}`))).toBe(
       true,
@@ -893,7 +961,7 @@ async function deploy(
   env: NodeJS.ProcessEnv,
   fetchImpl: typeof globalThis.fetch,
   json = false,
-  extra: { wait?: boolean; timeout?: string } = {},
+  extra: { wait?: boolean; timeout?: string; takeOverDomain?: boolean } = {},
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   let stdout = "";
   let stderr = "";

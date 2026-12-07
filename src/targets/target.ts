@@ -8,6 +8,11 @@ export interface TargetDeployInput {
   cwd: string;
   manifest: ManifestV1;
   env: NodeJS.ProcessEnv;
+  /**
+   * Attach the public hostname even when another resource already uses it. Coolify then routes
+   * it to both until it is removed from the other one. Off by default.
+   */
+  takeOverDomain?: boolean;
 }
 
 export interface TargetDeployResult {
@@ -23,6 +28,11 @@ export interface TargetDeployResult {
    * `null` from `status`, which does not deploy.
    */
   deploymentUuid: string | null;
+  /**
+   * Other resources Coolify reported on the same hostname, when `takeOverDomain` attached it
+   * anyway. Empty otherwise.
+   */
+  domainConflicts: readonly string[];
 }
 
 /** Coolify deployment states (`ApplicationDeploymentStatus`). */

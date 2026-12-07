@@ -29,6 +29,10 @@ git -C ~/epsylon-dogfood-app push
 node scripts/dogfood-deploy-check.mjs run --app ~/epsylon-dogfood-app --fresh
 ```
 
+`--fresh` creates a second application on the same hostname: delete the
+previous one in Coolify first, or the create stops on the domain conflict
+(`409`, see [deploy.md](../deploy.md#hostname-already-used)).
+
 `prepare` adds `/epsylon-check` (runtime `EPSYLON_CHECK`) and `/epsylon-build`
 (`NEXT_PUBLIC_EPSYLON_BUILD`, rendered once by `next build`), declares both
 variables, runs `plan`, and commits. `run --fresh` creates an application,

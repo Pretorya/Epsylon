@@ -7,7 +7,12 @@ import type {
   TargetDeployInput,
   TargetDeployResult,
 } from "../target.js";
-import { type CoolifyApplicationBody, CoolifyClient, type CoolifyDeployment } from "./client.js";
+import {
+  type CoolifyApplicationBody,
+  CoolifyClient,
+  type CoolifyDeployment,
+  CoolifyDomainConflictError,
+} from "./client.js";
 import {
   blankToUndefined,
   COOLIFY_COMPOSE_LOCATION,
@@ -86,10 +91,11 @@ export class CoolifyTarget implements Target {
       plan.applicationUuid === null
         ? null
         : await plan.client.findApplication(plan.applicationUuid);
+    const conflicts: string[] = [];
+    const takeOver = input.takeOverDomain === true;
     if (existing === null) {
-      const created = await createApplication(
-        plan,
-        applicationBody(input.manifest, plan, true, true),
+      const created = await withDomainPolicy(plan, takeOver, conflicts, (force) =>
+        createApplication(plan, applicationBody(input.manifest, plan, true, true, force)),
       );
       let deployment: CoolifyDeployment;
       try {
@@ -104,15 +110,18 @@ export class CoolifyTarget implements Target {
         url: plan.publicUrl,
         domains: [plan.publicUrl],
         deploymentUuid: deployment.deploymentUuid,
+        domainConflicts: conflicts,
       };
     }
 
     checkCloneCredentials(existing.uuid, existing.privateKeyId, plan.privateKeyUuid);
     let attachDomain = !domainAlreadyAttached(existing.domains, plan.publicUrl);
     try {
-      await plan.client.updateApplication(
-        existing.uuid,
-        applicationBody(input.manifest, plan, false, attachDomain),
+      await withDomainPolicy(plan, takeOver, conflicts, (force) =>
+        plan.client.updateApplication(
+          existing.uuid,
+          applicationBody(input.manifest, plan, false, attachDomain, force),
+        ),
       );
     } catch (error) {
       if (!attachDomain || !isComposeNotLoaded(error)) {
@@ -134,6 +143,7 @@ export class CoolifyTarget implements Target {
       url: plan.publicUrl,
       domains: attachDomain ? [plan.publicUrl] : existing.domains,
       deploymentUuid: deployment.deploymentUuid,
+      domainConflicts: conflicts,
     };
   }
 
@@ -181,6 +191,7 @@ export class CoolifyTarget implements Target {
       url: null,
       domains: application.domains,
       deploymentUuid: null,
+      domainConflicts: [],
     };
   }
 
@@ -236,6 +247,7 @@ function applicationBody(
   plan: DeployPlan,
   create: boolean,
   attachDomain: boolean,
+  forceDomain = false,
 ): CoolifyApplicationBody {
   const body: CoolifyApplicationBody = {
     name: manifest.project.name,
@@ -260,8 +272,40 @@ function applicationBody(
   }
   if (attachDomain) {
     body.docker_compose_domains = [{ name: plan.serviceName, domain: plan.publicUrl }];
+    if (forceDomain) {
+      body.force_domain_override = true;
+    }
   }
   return body;
+}
+
+/**
+ * Sends a create or update. On a `409` domain conflict it stops with `DEPLOY_PREREQUISITE`
+ * naming the other resources, unless `takeOver` is set: then it sends again with
+ * `force_domain_override` and records the conflicts, because Coolify keeps routing the hostname
+ * to the other resource too.
+ */
+async function withDomainPolicy<T>(
+  plan: DeployPlan,
+  takeOver: boolean,
+  conflicts: string[],
+  send: (force: boolean) => Promise<T>,
+): Promise<T> {
+  try {
+    return await send(false);
+  } catch (error) {
+    if (!(error instanceof CoolifyDomainConflictError)) {
+      throw error;
+    }
+    const others = error.conflicts.length > 0 ? error.conflicts : ["another Coolify resource"];
+    if (!takeOver) {
+      throw new DeployPrerequisiteError(
+        `${plan.publicUrl} is already used: ${others.join("; ")}. Use another COOLIFY_DOMAIN, remove the hostname from that resource in Coolify, or rerun with --take-over-domain (Coolify then routes it to both until you remove it from the other one).`,
+      );
+    }
+    conflicts.push(...others);
+    return await send(true);
+  }
 }
 
 async function createApplication(

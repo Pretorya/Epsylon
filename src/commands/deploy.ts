@@ -25,6 +25,7 @@ interface DeployOptions {
   wait?: boolean;
   /** Seconds, as typed on the command line. */
   timeout?: string;
+  takeOverDomain?: boolean;
 }
 
 export interface DeployDependencies {
@@ -41,6 +42,10 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "read the manifest in another directory", process.cwd())
     .option("--wait", "wait for the Coolify deployment to finish and the public URL to answer")
+    .option(
+      "--take-over-domain",
+      "attach COOLIFY_DOMAIN even if another Coolify resource uses it (both then serve it)",
+    )
     .option(
       "--timeout <seconds>",
       `how long --wait waits in total (default ${DEFAULT_WAIT_TIMEOUT_SECONDS})`,
@@ -81,7 +86,7 @@ export async function runDeploy(
   try {
     const manifest = readManifestFile(manifestPath);
     const target = new CoolifyTarget(deps.fetch === undefined ? {} : { fetch: deps.fetch });
-    const input = { cwd, manifest, env };
+    const input = { cwd, manifest, env, takeOverDomain: options.takeOverDomain === true };
     const result = await target.deploy(input);
     if (result.created) {
       saveCreatedUuid(manifestPath, result.serviceUuid);
@@ -116,6 +121,7 @@ export async function runDeploy(
         url: result.url,
         domains: [...result.domains],
         deploymentUuid: result.deploymentUuid,
+        domainConflicts: [...result.domainConflicts],
       };
       if (waited !== undefined) {
         data.wait = {
@@ -162,6 +168,11 @@ function writeHuman(io: ProgramIO, result: TargetDeployResult): void {
   }
   if (result.created) {
     io.writeOut(`Saved target.coolify.applicationUuid in ${MANIFEST_FILENAME}.\n`);
+  }
+  for (const conflict of result.domainConflicts) {
+    io.writeErr(
+      `Warning: ${conflict}. Coolify routes the hostname to both until you remove it there.\n`,
+    );
   }
 }
 
