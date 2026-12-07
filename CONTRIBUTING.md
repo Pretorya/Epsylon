@@ -65,12 +65,12 @@ creates an application from a branch that already holds `.epsylon/`, checks that
 environment variables reached Coolify and that a deployment started, updates it, then
 deletes it (also when an assertion fails). It is skipped unless these are set:
 
-| Variable                                       | Role                                                                                                                             |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `COOLIFY_URL`, `COOLIFY_TOKEN`                 | API access (read-only project listing needs only these)                                                                          |
-| `EPSYLON_INTEGRATION_DOMAIN`                   | Hostname **used only by this test**. A create takes the hostname over, so never reuse the `COOLIFY_DOMAIN` of a real application |
-| `EPSYLON_GIT_REPOSITORY`, `EPSYLON_GIT_BRANCH` | Public repository and branch with `.epsylon/` and a Compose service named `app` (the dogfood app works)                          |
-| `COOLIFY_PROJECT_UUID`, `COOLIFY_SERVER_UUID`  | When the token sees more than one                                                                                                |
+| Variable                                       | Role                                                                                                                                                                                                           |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `COOLIFY_URL`, `COOLIFY_TOKEN`                 | API access (read-only project listing needs only these). For the lifecycle, the token needs the **read, write, deploy, and delete** permissions; the test checks `delete` first and creates nothing without it |
+| `EPSYLON_INTEGRATION_DOMAIN`                   | Hostname **used only by this test**. A create takes the hostname over, so never reuse the `COOLIFY_DOMAIN` of a real application                                                                               |
+| `EPSYLON_GIT_REPOSITORY`, `EPSYLON_GIT_BRANCH` | Public repository and branch with `.epsylon/` and a Compose service named `app` (the dogfood app works)                                                                                                        |
+| `COOLIFY_PROJECT_UUID`, `COOLIFY_SERVER_UUID`  | When the token sees more than one                                                                                                                                                                              |
 
 ```bash
 set -a; source ~/.epsylon-coolify.env; set +a

@@ -108,11 +108,24 @@ export class CoolifyTarget implements Target {
     }
 
     checkCloneCredentials(existing.uuid, existing.privateKeyId, plan.privateKeyUuid);
-    const attachDomain = !domainAlreadyAttached(existing.domains, plan.publicUrl);
-    await plan.client.updateApplication(
-      existing.uuid,
-      applicationBody(input.manifest, plan, false, attachDomain),
-    );
+    let attachDomain = !domainAlreadyAttached(existing.domains, plan.publicUrl);
+    try {
+      await plan.client.updateApplication(
+        existing.uuid,
+        applicationBody(input.manifest, plan, false, attachDomain),
+      );
+    } catch (error) {
+      if (!attachDomain || !isComposeNotLoaded(error)) {
+        throw error;
+      }
+      // Until its first build loads the compose file, Coolify reports no domain and refuses to
+      // set one. The create already sent it, so update without it.
+      attachDomain = false;
+      await plan.client.updateApplication(
+        existing.uuid,
+        applicationBody(input.manifest, plan, false, false),
+      );
+    }
     await pushEnv(plan.client, existing.uuid, plan.envs);
     const deployment = await plan.client.startDeployment(existing.uuid);
     return {
@@ -290,6 +303,15 @@ function checkCloneCredentials(
       `Coolify application ${applicationUuid} clones with a deploy key. Set ${PRIVATE_KEY_ENV} to deploy it.`,
     );
   }
+}
+
+/** Coolify's 422 for `docker_compose_domains` on an application whose compose is not loaded yet. */
+function isComposeNotLoaded(error: unknown): boolean {
+  return (
+    error instanceof DeployFailedError &&
+    error.message.startsWith("Coolify API 422") &&
+    error.message.includes("without docker_compose_raw")
+  );
 }
 
 async function pushEnv(
