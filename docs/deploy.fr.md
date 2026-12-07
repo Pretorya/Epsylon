@@ -1,0 +1,217 @@
+# Déployer une application Next.js sur Coolify
+
+[English](deploy.md) · Français
+
+Ce guide va d'un dépôt Next.js à une application en HTTPS sur Coolify. Il ne
+certifie pas la conformité au RGPD : `check` signale seulement des manques
+techniques.
+
+Installation :
+
+```bash
+npm install -g epsylon
+epsylon --help
+```
+
+Depuis ce dépôt, `pnpm install && pnpm build` puis `node dist/cli.js`, ou
+`pnpm dev`, lancent les mêmes commandes.
+
+## Ordre
+
+```bash
+epsylon init
+epsylon plan
+epsylon check
+# commiter et pousser .epsylon/ avant deploy
+epsylon deploy
+```
+
+| Commande | Résultat |
+| --- | --- |
+| `init` | Écrit `epsylon.yaml`. Refuse un dépôt qui n'est pas en Next.js. `--force` remplace un manifeste existant. |
+| `plan` | Écrit `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml` et `.epsylon/MIGRATION.md`. Aucune valeur secrète n'y est écrite. |
+| `check` | Évalue les règles fournies et affiche un rapport. `--report` écrit aussi `.epsylon/COMPLIANCE.md`. |
+| `deploy` | Crée ou met à jour une application Coolify et enregistre son identifiant. |
+| `status` | Lit l'application enregistrée et son dernier déploiement. Ne modifie rien. |
+
+Chaque commande accepte `--json` (un seul objet JSON sur la sortie standard,
+sans texte autour) et `--cwd <chemin>`.
+
+## Ce que Coolify construit
+
+`deploy` n'envoie pas le fichier Compose. Il crée une application Coolify avec
+le build pack `dockercompose`. Coolify clone le dépôt git (public, ou privé
+avec une clé de déploiement : voir plus bas) et lit
+`/.epsylon/docker-compose.yml` dans ce clone. Postgres reste dans le même
+fichier quand `plan` l'a détecté.
+
+Commitez et poussez `.epsylon/` sur la branche indiquée plus bas avant le
+premier `deploy`. Coolify ne peut pas construire un fichier qui n'existe que
+sur votre machine.
+
+Le service généré utilise `build.context: .` et
+`dockerfile: .epsylon/Dockerfile`. Coolify résout ce contexte depuis la racine
+du dépôt. Une construction locale utilise le même dossier :
+
+```bash
+docker compose --project-directory . -f .epsylon/docker-compose.yml build
+```
+
+Les variables `NEXT_PUBLIC_*` non secrètes du manifeste sont passées comme
+arguments de build, car Next.js les intègre au moment de `next build`. En
+changer une demande un nouveau déploiement, pas seulement un redémarrage.
+
+## Environnement
+
+À définir dans l'environnement du processus. Aucune n'est écrite dans
+`epsylon.yaml` ni dans `.epsylon/`.
+
+| Variable | Obligatoire | Rôle |
+| --- | --- | --- |
+| `COOLIFY_TOKEN` | oui | Jeton d'API (`Authorization: Bearer`). Jamais copié sur l'application. |
+| `COOLIFY_URL` | si `target.coolify.apiUrl` vaut `null` | Origine de Coolify, par exemple `https://coolify.example.com`. Le client ajoute `/api/v1`. |
+| `COOLIFY_DOMAIN` | oui | Nom d'hôte public. Un nom seul devient `https://`. Un chemin est refusé. |
+| `EPSYLON_GIT_REPOSITORY` | oui | URL git que Coolify clone. Avec une clé de déploiement, la forme SSH (une URL HTTPS github.com est convertie). |
+| `EPSYLON_GIT_BRANCH` | oui | Branche qui contient déjà `.epsylon/`. |
+| `COOLIFY_PROJECT_UUID` | si le jeton voit plusieurs projets | Projet où créer l'application. |
+| `COOLIFY_SERVER_UUID` | si le jeton voit plusieurs serveurs | Serveur qui fait tourner l'application. |
+| `COOLIFY_ENVIRONMENT_NAME` | non | Nom de l'environnement Coolify. `production` par défaut. |
+| `COOLIFY_ENVIRONMENT_UUID` | non | Identifiant de l'environnement. S'il est défini, le nom n'est pas envoyé. |
+| `COOLIFY_PRIVATE_KEY_UUID` | pour un dépôt privé | Identifiant d'une clé privée enregistrée dans Coolify. Choisit la route « clé de déploiement ». Pas un secret ; jamais écrit dans `epsylon.yaml`. |
+
+`target.coolify.apiUrl` dans le manifeste l'emporte sur `COOLIFY_URL`. Avec
+exactement un projet et un serveur visibles, les identifiants sont facultatifs.
+
+Les valeurs des `environment.variables` du manifeste sont lues dans
+l'environnement au moment du `deploy` et envoyées à l'application. Un nom
+`secret: true` est verrouillé dans Coolify (`is_shown_once`), et ce verrou est
+définitif. `COOLIFY_TOKEN` est ignoré même si le manifeste le liste. Une base
+Postgres détectée demande aussi `POSTGRES_PASSWORD`. Une valeur obligatoire
+manquante arrête la commande avant toute création.
+
+## Dépôt privé (clé de déploiement)
+
+Décision : [ADR-0007](adr/0007-private-git-source.md) (en anglais). Epsylon ne
+transmet que l'identifiant d'une clé déjà présente dans Coolify ; il ne lit et
+n'envoie jamais la clé elle-même.
+
+Mise en place, une seule fois :
+
+1. Générer une paire de clés pour ce dépôt seulement :
+   `ssh-keygen -t ed25519 -N "" -C "coolify-deploy" -f coolify-deploy`
+2. Ajouter `coolify-deploy.pub` au dépôt comme **clé de déploiement en lecture
+   seule** (GitHub : Settings → Deploy keys ; GitLab : Settings → Repository →
+   Deploy keys).
+3. Ajouter la clé privée `coolify-deploy` dans Coolify (Keys & Tokens → Private
+   Keys), puis copier son identifiant. Supprimer le fichier de clé privée local
+   s'il ne sert plus.
+4. Déployer avec l'identifiant de la clé et le dépôt :
+
+```bash
+export COOLIFY_PRIVATE_KEY_UUID=<identifiant de la clé dans Coolify>
+export EPSYLON_GIT_REPOSITORY=git@github.com:owner/repo.git
+epsylon deploy --wait
+```
+
+`deploy` crée l'application avec `POST /api/v1/applications/private-deploy-key`.
+Une URL `https://github.com/owner/repo` est convertie en
+`git@github.com:owner/repo.git` ; sur un autre hébergeur, donnez vous-même la
+forme SSH (`git@hôte:chemin` ou `ssh://…`).
+
+Coolify fige la clé à la création de l'application. `deploy` s'arrête avec
+`DEPLOY_PREREQUISITE`, avant de modifier quoi que ce soit, quand :
+
+- `COOLIFY_PRIVATE_KEY_UUID` est défini mais l'application enregistrée clone un
+  dépôt public : supprimez-la dans Coolify (ou mettez
+  `target.coolify.applicationUuid` à `null`) et redéployez ;
+- l'application enregistrée utilise une clé mais la variable n'est pas définie ;
+- Coolify ne connaît pas l'identifiant de la clé (`404 Private Key not found.`).
+
+Une mauvaise clé de déploiement sur le dépôt apparaît comme un échec de clonage
+dans le déploiement ; `deploy --wait` le signale comme un déploiement échoué.
+
+## `target.coolify.applicationUuid`
+
+Le champ vaut `null` au départ.
+
+Le premier `deploy` qui crée une application écrit **uniquement** ce champ dans
+`epsylon.yaml`. Les commentaires et tous les autres champs restent tels quels.
+L'identifiant affiché est celui de l'application Coolify ; en JSON, il est dans
+`serviceUuid`.
+
+Un `deploy` suivant avec cet identifiant met à jour la même application : dépôt
+git, branche, emplacement du Compose et variables d'environnement. Le manifeste
+n'est pas modifié. Le nom d'hôte public n'est renvoyé que si Coolify ne le
+connaît pas déjà.
+
+Chaque `deploy` envoie d'abord les variables d'environnement, puis lance un
+seul déploiement Coolify (`POST /api/v1/deploy`) : chaque build voit donc les
+valeurs à jour. La commande affiche l'identifiant du déploiement
+(`deploymentUuid` en JSON).
+
+Par défaut, `deploy` rend la main dès que le déploiement est lancé. Avec
+`--wait`, il suit ce déploiement jusqu'à la fin, puis interroge l'URL publique
+jusqu'à obtenir une réponse 2xx ou 3xx. Les deux étapes partagent un même
+délai, `--timeout` en secondes (900 par défaut). La commande sort en erreur 1
+avec `DEPLOY_FAILED` si le déploiement échoue, est annulé, ou si le délai est
+dépassé ; le message donne l'identifiant du déploiement pour lire ses logs dans
+Coolify. Avec `--json`, `data.wait` contient `deploymentStatus` et `probe`
+(`url`, `status`).
+
+```bash
+epsylon deploy --wait --timeout 600
+```
+
+Une ancienne valeur qui désigne un **service** Coolify n'est pas une
+application. `deploy` crée alors l'application et remplace le champ. Il ne
+supprime pas l'ancien service.
+
+Coolify v4 peut renvoyer un identifiant alphanumérique en minuscules ou un UUID
+RFC. Les deux formes sont enregistrées dans `target.coolify.applicationUuid`.
+
+## `status`
+
+`epsylon status` lit l'application enregistrée dans
+`target.coolify.applicationUuid` et son déploiement le plus récent. Il ne lui
+faut que `COOLIFY_TOKEN` et l'URL de Coolify (`COOLIFY_URL` ou
+`target.coolify.apiUrl`), et il ne modifie rien.
+
+```text
+Coolify application svg06wty5jjopcsdtjactbcn.
+Domains: https://app.example.com
+Last deployment: gbobed72wcfngzg2l8lptaik (finished, 2026-12-07T14:20:00Z)
+```
+
+Avec `--json`, `data` contient `applicationUuid`, `domains` et
+`lastDeployment` (`deploymentUuid`, `status`, `createdAt`, ou `null` avant le
+premier déploiement). Sans identifiant enregistré, la commande s'arrête avec
+`DEPLOY_PREREQUISITE` ; une application que Coolify n'a plus donne
+`DEPLOY_FAILED`.
+
+## `check --strict` en CI
+
+Par défaut, `check` sort avec le code 0 quand chaque règle est `pass`,
+`not_applicable` ou `unverifiable`. Une règle reste `unverifiable` quand la
+preuve dont elle a besoin manque, ce qui est courant avant de remplir
+`compliance.*`.
+
+`epsylon check --strict` est la forme pour la CI. Un résultat `unverifiable`
+sur une règle de gravité `error` fait échouer la commande (code 1, statut JSON
+`error`). Le résultat de la règle reste `unverifiable` et les compteurs ne
+changent pas. Avec `--json`, `data.strict` vaut `true`.
+
+```bash
+epsylon check --strict --json
+```
+
+À utiliser dans un pipeline de release, pour qu'une région d'hébergement non
+déclarée, ou un autre manque de gravité `error`, ne passe pas pour un build
+vert. Un workflow GitHub Actions à copier est dans
+[ci/github-actions.md](ci/github-actions.md) (en anglais).
+
+## Ce que ce guide ne couvre pas
+
+Les enregistrements DNS, une source GitHub App, Dokploy et la copie des données
+de la base sont hors de ce parcours. Le TLS est assuré par le proxy de Coolify,
+qui termine `https://` pour `COOLIFY_DOMAIN`. Epsylon ne met pas ce proxy en
+place.
