@@ -19,7 +19,8 @@ import { CoolifyClient, CoolifyTarget } from "../src/targets/coolify/index.js";
  * - COOLIFY_PROJECT_UUID / COOLIFY_SERVER_UUID when the token sees several.
  *
  * The lifecycle test creates an application, updates it, and deletes it, even when an
- * assertion fails. It never prints the token or a secret value.
+ * assertion fails. The token needs the read, write, deploy, and delete permissions; the test
+ * checks `delete` first and creates nothing without it. It never prints the token or a secret.
  */
 const env = process.env;
 const optedIn = env.EPSYLON_COOLIFY_INTEGRATION === "1";
@@ -63,6 +64,9 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
   });
 
   it("creates, updates, and deletes an application", { timeout: 180_000 }, async () => {
+    // Refuse to create what this run could not delete. Coolify checks the token's `delete`
+    // ability before it looks the uuid up: 403 means no permission, 404 means it is there.
+    await expectDeletePermission();
     const cwd = projectDirectory();
     const manifest = lifecycleManifest();
     const target = new CoolifyTarget();
@@ -100,6 +104,20 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     // Coolify deletes in a queued job: poll for up to a minute.
     expect(await gone(create.serviceUuid, 60_000)).toBe(true);
   });
+
+  async function expectDeletePermission(): Promise<void> {
+    try {
+      await client().deleteApplication("epsylon-permission-probe");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.startsWith("Coolify API 404")) {
+        return;
+      }
+      throw new Error(
+        `The Coolify token cannot delete applications, so this test would leave one behind. Give the token the read, write, deploy, and delete permissions. (${message})`,
+      );
+    }
+  }
 
   async function gone(uuid: string, withinMs: number): Promise<boolean> {
     const deadline = Date.now() + withinMs;

@@ -332,6 +332,63 @@ describe("epsylon deploy", () => {
     });
   });
 
+  it("updates without the domain while Coolify has not loaded the compose file yet", async () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.applicationUuid = SERVICE;
+    const cwd = writeProject(manifest);
+    const notLoaded = {
+      status: 422,
+      json: {
+        message: "Validation failed.",
+        errors: {
+          docker_compose_domains: [
+            "Cannot set docker_compose_domains without docker_compose_raw. Reload the compose file from the git repository first.",
+          ],
+        },
+      },
+    };
+    const { fetch, calls } = recordedFetch((call) => {
+      const isUpdate = call.method === "PATCH" && call.url.endsWith(`/applications/${SERVICE}`);
+      if (isUpdate && (call.body as Record<string, unknown>).docker_compose_domains !== undefined) {
+        return notLoaded;
+      }
+      return happyPath({ domains: [] })(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch, true);
+    expect(result.code).toBe(0);
+    const patches = calls.filter(
+      (call) => call.method === "PATCH" && call.url.endsWith(`/applications/${SERVICE}`),
+    );
+    expect(patches).toHaveLength(2);
+    expect(patches[0]?.body).toHaveProperty("docker_compose_domains");
+    expect(patches[1]?.body).not.toHaveProperty("docker_compose_domains");
+    expect(calls.some((call) => call.url.includes("/deploy?uuid="))).toBe(true);
+    expect(JSON.parse(result.stdout).data.domains).toEqual([]);
+  });
+
+  it("does not retry an update for another validation error", async () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.applicationUuid = SERVICE;
+    const cwd = writeProject(manifest);
+    const { fetch, calls } = recordedFetch((call) => {
+      if (call.method === "PATCH" && call.url.endsWith(`/applications/${SERVICE}`)) {
+        return {
+          status: 422,
+          json: { message: "Validation failed.", errors: { git_branch: ["Bad."] } },
+        };
+      }
+      return happyPath({ domains: [] })(call);
+    });
+    const result = await deploy(cwd, baseEnv(), fetch, true);
+    expect(result.code).toBe(1);
+    expect(
+      calls.filter(
+        (call) => call.method === "PATCH" && call.url.endsWith(`/applications/${SERVICE}`),
+      ),
+    ).toHaveLength(1);
+    expect(JSON.parse(result.stdout).errors[0].message).toContain("git_branch: Bad.");
+  });
+
   it("treats a hostname without a scheme as already attached", async () => {
     const manifest = sampleManifest();
     manifest.target.coolify.applicationUuid = SERVICE;
