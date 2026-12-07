@@ -79,7 +79,7 @@ ${routingSection(manifest)}
 From the repository root, with secret values in the environment and not in the generated files:
 
 \`\`\`bash
-docker compose -f .epsylon/docker-compose.yml up --build
+docker compose --project-directory . -f .epsylon/docker-compose.yml up --build
 \`\`\`
 `;
 }

@@ -97,13 +97,29 @@ export function logRetentionBounded(rule: RuleDefinition, input: EvaluationInput
   return ruleResult(rule, "pass", `Log retention is ${days} days.`);
 }
 
+const ENCRYPTION_LABEL = {
+  provider: "the hosting provider",
+  host: "the server's disk encryption",
+  application: "the application",
+} as const;
+
 /**
- * Manifest v1 has no encryption field. The declaration cannot be verified,
- * so the rule stays unverifiable instead of failing a missing key.
+ * Declared only (ADR-0008): Epsylon cannot observe disk encryption from the repository.
+ * A missing declaration is unverifiable, not a failure.
  */
 export function encryptionAtRest(rule: RuleDefinition, input: EvaluationInput): RuleResult {
-  void input;
-  return ruleResult(rule, "unverifiable", "Manifest v1 does not declare encryption at rest.");
+  const method = input.manifest.compliance.encryption?.atRest;
+  if (method === undefined || method === null) {
+    return ruleResult(rule, "unverifiable", "compliance.encryption.atRest is not set.");
+  }
+  if (method === "none") {
+    return ruleResult(rule, "fail", "Data volumes are declared as not encrypted at rest.");
+  }
+  return ruleResult(
+    rule,
+    "pass",
+    `Data volumes are declared as encrypted at rest by ${ENCRYPTION_LABEL[method]}.`,
+  );
 }
 
 /**

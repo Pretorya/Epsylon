@@ -1,5 +1,3 @@
-# Placeholder — evaluator hooks up in src/rules (ADR-0006 catalogue).
-
 id: tls-public-entrypoints
 severity: error
 description: Public entrypoints must terminate TLS.

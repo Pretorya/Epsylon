@@ -28,7 +28,7 @@ pnpm dev deploy
 | --- | --- |
 | `init` | Writes `epsylon.yaml`. Refuses a repository that is not Next.js. `--force` overwrites an existing manifest. |
 | `plan` | Writes `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, and `.epsylon/MIGRATION.md`. Secret values are not written. |
-| `check` | Evaluates the bundled rules and prints a report. |
+| `check` | Evaluates the bundled rules and prints a report. `--report` also writes `.epsylon/COMPLIANCE.md`. |
 | `deploy` | Creates or updates one Coolify application and saves its uuid. |
 
 Every command accepts `--json` (one JSON object on stdout, no human prose) and
@@ -96,6 +96,11 @@ branch, compose location, and environment variables. The manifest file is left
 unchanged. The public hostname is sent again only when Coolify does not already
 report it.
 
+Every `deploy` sends the environment variables first and then starts one
+Coolify deployment (`POST /api/v1/deploy`), so each build sees the current
+values. The command prints the deployment id (`deploymentUuid` in JSON). It
+does not wait for the build to finish.
+
 An older value that is a Coolify **service** uuid is not an application.
 `deploy` creates the application and replaces the field. It does not delete the
 old service.
@@ -119,11 +124,12 @@ pnpm dev check --strict --json
 ```
 
 Use that in a release pipeline so a missing EU hosting region, or another
-error-severity gap, does not pass as a green build.
+error-severity gap, does not pass as a green build. A GitHub Actions workflow
+to copy is in [ci/github-actions.md](ci/github-actions.md).
 
 ## What this guide does not do
 
-DNS records, a private git source, Dokploy, copying database data, and a
-`COMPLIANCE.md` export are outside this flow. TLS is the Coolify proxy
+DNS records, a private git source, Dokploy, and copying database data are
+outside this flow. TLS is the Coolify proxy
 terminating `https://` for `COOLIFY_DOMAIN`. Epsylon does not provision that
 proxy.

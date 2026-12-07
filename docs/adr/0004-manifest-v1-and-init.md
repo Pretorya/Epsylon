@@ -84,6 +84,8 @@ compliance:
     destinationRegion: string | null
   logging:
     retentionDays: number | null
+  encryption:                 # optional block, added by ADR-0008
+    atRest: provider | host | application | none | null
 vercel:
   projectDetected: boolean
   crons:
@@ -131,7 +133,7 @@ target:
 
 - **`compliance.hosting.region` is required as a key** after `init`; value may be
   `null` until the user sets an EU country code.
-- `backup` and `logging` are optional blocks; when absent or null, related
+- `backup`, `logging`, and `encryption` ([ADR-0008](./0008-encryption-at-rest-manifest-field.md)) are optional blocks; when absent or null, related
   `check` rules are **`unverifiable`**, not automatic failures (see ADR-0005).
 - `plan` and `plan`-only workflows do not require `region` to be non-null.
 

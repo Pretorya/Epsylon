@@ -1,7 +1,7 @@
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
 import type { Target, TargetDeployInput, TargetDeployResult } from "../target.js";
-import { type CoolifyApplicationBody, CoolifyClient } from "./client.js";
+import { type CoolifyApplicationBody, CoolifyClient, type CoolifyDeployment } from "./client.js";
 import {
   blankToUndefined,
   COOLIFY_COMPOSE_LOCATION,
@@ -29,7 +29,10 @@ interface DeployPlan {
   environmentName: string;
   environmentUuid: string | undefined;
   applicationUuid: string | null;
+  /** `owner/repo` for github.com, for `PATCH`. */
   repository: string;
+  /** Full clone URL, for create. */
+  createRepository: string;
   branch: string;
   envs: readonly ServiceEnv[];
 }
@@ -60,8 +63,10 @@ export class CoolifyTarget implements Target {
       const created = await plan.client.createApplication(
         applicationBody(input.manifest, plan, true, true),
       );
+      let deployment: CoolifyDeployment;
       try {
         await pushEnv(plan.client, created.uuid, plan.envs);
+        deployment = await plan.client.startDeployment(created.uuid);
       } catch (error) {
         throw rememberApplication(error, created.uuid);
       }
@@ -70,6 +75,7 @@ export class CoolifyTarget implements Target {
         created: true,
         url: plan.publicUrl,
         domains: [plan.publicUrl],
+        deploymentUuid: deployment.deploymentUuid,
       };
     }
 
@@ -79,11 +85,13 @@ export class CoolifyTarget implements Target {
       applicationBody(input.manifest, plan, false, attachDomain),
     );
     await pushEnv(plan.client, existing.uuid, plan.envs);
+    const deployment = await plan.client.startDeployment(existing.uuid);
     return {
       serviceUuid: existing.uuid,
       created: false,
       url: plan.publicUrl,
       domains: attachDomain ? [plan.publicUrl] : existing.domains,
+      deploymentUuid: deployment.deploymentUuid,
     };
   }
 
@@ -105,6 +113,7 @@ export class CoolifyTarget implements Target {
       created: false,
       url: null,
       domains: application.domains,
+      deploymentUuid: null,
     };
   }
 
@@ -123,6 +132,7 @@ export class CoolifyTarget implements Target {
       serviceName: files.serviceName,
       publicUrl,
       repository: git.repository,
+      createRepository: git.createRepository,
       branch: git.branch,
       projectUuid: selectUuid(
         projects,
@@ -161,12 +171,11 @@ function applicationBody(
 ): CoolifyApplicationBody {
   const body: CoolifyApplicationBody = {
     name: manifest.project.name,
-    git_repository: plan.repository,
+    git_repository: create ? plan.createRepository : plan.repository,
     git_branch: plan.branch,
     build_pack: "dockercompose",
     base_directory: "/",
     docker_compose_location: COOLIFY_COMPOSE_LOCATION,
-    instant_deploy: true,
   };
   if (create) {
     body.project_uuid = plan.projectUuid;

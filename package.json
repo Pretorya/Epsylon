@@ -1,6 +1,6 @@
 {
   "name": "epsylon",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Migrate a Vercel-hosted Next.js app to sovereign European infrastructure with Coolify, compliant by default.",
   "license": "Apache-2.0",
   "repository": {
@@ -29,6 +29,7 @@
   "scripts": {
     "prepare": "git config core.hooksPath .githooks || true",
     "build": "tsc -p tsconfig.build.json",
+    "test:pack": "node scripts/smoke-pack.mjs",
     "prepack": "pnpm build",
     "dev": "tsx src/cli.ts",
     "schema:export": "tsx scripts/export-manifest-schema.ts",
@@ -36,6 +37,8 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:compose": "bash scripts/e2e-compose.sh",
     "test:watch": "vitest"
   },
   "dependencies": {
@@ -46,6 +49,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.7",
     "@types/node": "^26.6.6",
+    "@vitest/coverage-v8": "~5.1.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"
