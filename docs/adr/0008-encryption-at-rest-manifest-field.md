@@ -78,10 +78,10 @@ The remediation names the key: set `compliance.encryption.atRest` in
 
 - `encryption-at-rest` can pass or fail for the first time; `check` and
   `COMPLIANCE.md` show it as "Declared in epsylon.yaml", not verified.
-- **Forward compatibility.** The manifest schema is strict: Epsylon 0.1.x rejects
+- **Forward compatibility.** The manifest schema is strict: Epsylon 0.1.0 rejects
   a manifest that contains `compliance.encryption` as an unknown key. A project
-  that sets the field needs Epsylon 0.2.0 or later. The CI template pins a
-  version (`docs/ci/github-actions.md`); the release notes for 0.2.0 must say so.
+  that sets the field needs Epsylon 0.1.1 or later, where it shipped. The CI
+  template pins a version (`docs/ci/github-actions.md`); the 0.1.1 changelog says so.
 - Detecting encryption from the host (Coolify, provider APIs) stays out of scope.
 - Issue #66 implements this ADR: schema, JSON Schema export, evaluator, rule
   remediation, and tests for a manifest with and without the block.

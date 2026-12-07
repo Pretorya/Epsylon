@@ -4,7 +4,7 @@ Migrate a Vercel-hosted Next.js app to sovereign European infrastructure with
 [Coolify](https://coolify.io), compliant by default.
 
 `init`, `plan`, `check`, and `deploy` are implemented. Since the
-[0.1.0 release](docs/release/0.1.0.md), install with `npm install -g epsylon`
+[0.1.0 release](docs/release/0.1.0.md) (latest: [0.1.1](docs/release/0.1.1.md)), install with `npm install -g epsylon`
 (or run from this repository with `pnpm dev`). The Coolify path, including the
 environment variables and `target.coolify.applicationUuid`, is
 [docs/deploy.md](docs/deploy.md).

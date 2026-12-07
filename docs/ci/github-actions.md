@@ -45,18 +45,20 @@ jobs:
           node-version: 24
       - name: Compliance checks
         shell: bash
-        run: npx --yes epsylon@0.1.0 check --strict --json | tee epsylon-check.json
+        run: npx --yes epsylon@0.1.1 check --strict --report --json | tee epsylon-check.json
       - name: Keep the result
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: epsylon-check
-          path: epsylon-check.json
+          path: |
+            epsylon-check.json
+            .epsylon/COMPLIANCE.md
 ```
 
 ## Notes
 
-- **Pin the version.** `epsylon@0.1.0` keeps the rules stable between runs.
+- **Pin the version.** `epsylon@0.1.1` keeps the rules stable between runs.
   A new release can add rules or change outcomes; update the pin on purpose.
 - **Node 24 or later** is required.
 - **Exit code.** `shell: bash` runs with `pipefail`, so `tee` does not hide a
@@ -66,5 +68,7 @@ jobs:
   outcomes and `data.rules` lists each rule with its `outcome` and `evidence`.
 - **Without `--strict`**, an unverifiable rule never fails the build. Use that
   while the `compliance.*` fields of `epsylon.yaml` are still being filled in.
+- **`--report`** also writes `.epsylon/COMPLIANCE.md`, a Markdown summary of
+  every rule, kept with the JSON as an artifact. It needs 0.1.1 or later.
 - **No secret is needed.** `check` reads the repository only. It does not call
   Coolify.
