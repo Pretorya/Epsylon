@@ -61,7 +61,15 @@ export interface CoolifyClientOptions {
   apiUrl: string;
   token: string;
   fetch?: typeof fetch;
+  /**
+   * How `GET` requests retry a network error or a 5xx. Writes (`POST`, `PATCH`, `DELETE`) are
+   * never retried: Coolify may have applied one whose answer was lost.
+   */
+  readRetry?: { attempts: number; delayMs: number };
 }
+
+/** Three tries, 1 s then 2 s apart: the API drops connections under build load (issue #118). */
+const DEFAULT_READ_RETRY = { attempts: 3, delayMs: 1000 };
 
 /**
  * Coolify v4 HTTP API. The product is v4; the path on that generation is `/api/v1`.
@@ -72,6 +80,7 @@ export class CoolifyClient {
   readonly apiRoot: string;
   private readonly token: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly readRetry: { attempts: number; delayMs: number };
 
   constructor(options: CoolifyClientOptions) {
     this.apiRoot = coolifyApiRoot(options.apiUrl);
@@ -80,6 +89,8 @@ export class CoolifyClient {
     }
     this.token = options.token.trim();
     this.fetchImpl = options.fetch ?? globalThis.fetch;
+    const retry = options.readRetry ?? DEFAULT_READ_RETRY;
+    this.readRetry = { attempts: Math.max(1, Math.floor(retry.attempts)), delayMs: retry.delayMs };
   }
 
   listProjects(): Promise<CoolifyResource[]> {
@@ -232,6 +243,24 @@ export class CoolifyClient {
   }
 
   private async send(method: string, path: string, body?: unknown): Promise<unknown> {
+    const attempts = method === "GET" ? this.readRetry.attempts : 1;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await this.sendOnce(method, path, body);
+      } catch (error) {
+        if (!(error instanceof TransientApiError)) {
+          throw error;
+        }
+        if (attempt >= attempts) {
+          const suffix = attempts > 1 ? ` (after ${attempts} attempts)` : "";
+          throw new DeployFailedError(`${error.message}${suffix}`);
+        }
+        await delay(this.readRetry.delayMs * attempt);
+      }
+    }
+  }
+
+  private async sendOnce(method: string, path: string, body?: unknown): Promise<unknown> {
     const headers: Record<string, string> = {
       Accept: "application/json",
       Authorization: `Bearer ${this.token}`,
@@ -248,7 +277,7 @@ export class CoolifyClient {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "request failed";
-      throw new DeployFailedError(
+      throw new TransientApiError(
         `Could not reach the Coolify API at ${this.apiRoot}: ${redact(message, this.token)}`,
       );
     }
@@ -257,6 +286,9 @@ export class CoolifyClient {
       const message = formatApiError(response.status, text, this.token);
       if (response.status === 409) {
         throw new CoolifyDomainConflictError(message, domainConflictMessages(text, this.token));
+      }
+      if (response.status >= 500) {
+        throw new TransientApiError(message);
       }
       throw new DeployFailedError(message);
     }
@@ -269,6 +301,13 @@ export class CoolifyClient {
       throw new DeployFailedError(`Coolify returned a non-JSON ${method} ${path} response.`);
     }
   }
+}
+
+/** A network error or a 5xx: `send` retries it on reads, then rethrows it as `DeployFailedError`. */
+class TransientApiError extends Error {}
+
+function delay(ms: number): Promise<void> {
+  return ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function applicationPath(uuid: string): string {

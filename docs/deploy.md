@@ -154,6 +154,11 @@ names the deployment so you can read its logs in Coolify. With `--json`,
 epsylon deploy --wait --timeout 600
 ```
 
+Reads from the Coolify API (`GET`) are tried up to three times, 1 s then 2 s
+apart, when the connection fails or Coolify answers 5xx; the error then says
+how many attempts were made. Writes (`POST`, `PATCH`, `DELETE`) are sent once:
+Coolify may have applied one whose answer was lost, so rerun `deploy` instead.
+
 ### Hostname already used
 
 When `COOLIFY_DOMAIN` is attached to another Coolify resource, Coolify answers
