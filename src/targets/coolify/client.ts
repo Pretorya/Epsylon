@@ -55,6 +55,8 @@ export interface CoolifyApplication {
    * the public route stores `owner/repo` or an HTTPS URL.
    */
   clonesWithDeployKey: boolean;
+  /** `destination.server.ip`: an IP, a hostname, or `host.docker.internal` for Coolify's own host. */
+  serverIp: string | null;
 }
 
 /** Fields Epsylon sends for a scheduled task (ADR-0009). */
@@ -436,7 +438,15 @@ function parseApplication(body: unknown): CoolifyApplication {
     uuid,
     domains: applicationDomains(body),
     clonesWithDeployKey: clonesWithDeployKey(body),
+    serverIp: serverIp(body),
   };
+}
+
+function serverIp(body: Record<string, unknown>): string | null {
+  const destination = body.destination;
+  const server = isRecord(destination) ? destination.server : undefined;
+  const ip = isRecord(server) ? server.ip : undefined;
+  return typeof ip === "string" && ip.trim() !== "" ? ip.trim() : null;
 }
 
 function clonesWithDeployKey(body: Record<string, unknown>): boolean {
