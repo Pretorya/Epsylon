@@ -114,7 +114,7 @@ export class CoolifyTarget implements Target {
       };
     }
 
-    checkCloneCredentials(existing.uuid, existing.privateKeyId, plan.privateKeyUuid);
+    checkCloneCredentials(existing.uuid, existing.clonesWithDeployKey, plan.privateKeyUuid);
     let attachDomain = !domainAlreadyAttached(existing.domains, plan.publicUrl);
     try {
       await withDomainPolicy(plan, takeOver, conflicts, (force) =>
@@ -334,15 +334,15 @@ async function createApplication(
  */
 function checkCloneCredentials(
   applicationUuid: string,
-  privateKeyId: number | null,
+  clonesWithDeployKey: boolean,
   privateKeyUuid: string | undefined,
 ): void {
-  if (privateKeyUuid !== undefined && privateKeyId === null) {
+  if (privateKeyUuid !== undefined && !clonesWithDeployKey) {
     throw new DeployPrerequisiteError(
       `Coolify application ${applicationUuid} clones a public repository and cannot switch to a deploy key. Delete it in Coolify, or set target.coolify.applicationUuid to null, then deploy again to create one with ${PRIVATE_KEY_ENV}.`,
     );
   }
-  if (privateKeyUuid === undefined && privateKeyId !== null) {
+  if (privateKeyUuid === undefined && clonesWithDeployKey) {
     throw new DeployPrerequisiteError(
       `Coolify application ${applicationUuid} clones with a deploy key. Set ${PRIVATE_KEY_ENV} to deploy it.`,
     );

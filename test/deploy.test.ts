@@ -489,7 +489,7 @@ describe("epsylon deploy", () => {
     it("updates a key application with the SSH URL and never sends the key on PATCH", async () => {
       const manifest = sampleManifest();
       manifest.target.coolify.applicationUuid = SERVICE;
-      const { fetch, calls } = recordedFetch(happyPath({ privateKeyId: 3 }));
+      const { fetch, calls } = recordedFetch(happyPath({ deployKey: true }));
       const result = await deploy(
         writeProject(manifest),
         baseEnv({ COOLIFY_PRIVATE_KEY_UUID: KEY }),
@@ -522,7 +522,7 @@ describe("epsylon deploy", () => {
       const manifest = sampleManifest();
       manifest.target.coolify.applicationUuid = SERVICE;
 
-      const toKey = recordedFetch(happyPath({ privateKeyId: null }));
+      const toKey = recordedFetch(happyPath({ deployKey: false }));
       const switching = await deploy(
         writeProject(manifest),
         baseEnv({ COOLIFY_PRIVATE_KEY_UUID: KEY }),
@@ -535,7 +535,7 @@ describe("epsylon deploy", () => {
       );
       expect(toKey.calls.some((call) => call.method === "PATCH")).toBe(false);
 
-      const withoutKey = recordedFetch(happyPath({ privateKeyId: 3 }));
+      const withoutKey = recordedFetch(happyPath({ deployKey: true }));
       const missing = await deploy(writeProject(manifest), baseEnv(), withoutKey.fetch, true);
       expect(missing.code).toBe(1);
       expect(JSON.parse(missing.stdout).errors[0].message).toContain(
@@ -848,11 +848,12 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 function happyPath(options?: {
   projects?: { uuid: string; name: string }[];
   domains?: string[];
-  privateKeyId?: number | null;
+  deployKey?: boolean;
 }): (call: Recorded) => { status?: number; json: unknown } {
   const projects = options?.projects ?? [{ uuid: "proj-1", name: "Demo" }];
   const domains = options?.domains ?? ["https://app.example.com"];
-  const privateKeyId = options?.privateKeyId ?? null;
+  // Like Coolify: no private_key_id, the clone method shows in git_repository.
+  const repository = options?.deployKey ? "git@github.com:example/demo.git" : "example/demo";
   return (call) => {
     if (call.url.endsWith("/projects")) {
       return { json: projects };
@@ -894,7 +895,7 @@ function happyPath(options?: {
       return { json: { uuid: SERVICE } };
     }
     if (call.method === "GET" && call.url.includes("/applications/")) {
-      return { json: { uuid: SERVICE, fqdn: domains.join(","), private_key_id: privateKeyId } };
+      return { json: { uuid: SERVICE, fqdn: domains.join(","), git_repository: repository } };
     }
     return { status: 404, json: { message: "not found" } };
   };

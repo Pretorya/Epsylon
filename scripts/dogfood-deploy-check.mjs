@@ -207,11 +207,13 @@ async function run() {
       );
     }
 
-    let keyId;
+    // Coolify hides private_key_id; the deploy key route stores the SSH URL instead.
+    let sshRepository = false;
     if (privateKey) {
-      keyId =
-        (await coolify(api, `/applications/${encodeURIComponent(uuid)}`))?.private_key_id ?? null;
-      log(`${label}: Coolify private_key_id is ${keyId === null ? "null" : "set"}`);
+      const repository =
+        (await coolify(api, `/applications/${encodeURIComponent(uuid)}`))?.git_repository ?? null;
+      sshRepository = typeof repository === "string" && /^(?:ssh:\/\/|[\w.-]+@)/.test(repository);
+      log(`${label}: Coolify git_repository is ${JSON.stringify(repository)}`);
     }
 
     const checks = [
@@ -250,7 +252,7 @@ async function run() {
       ]);
     }
     if (privateKey) {
-      checks.push([keyId !== null, "the application clones with the deploy key"]);
+      checks.push([sshRepository, "the application clones with the deploy key"]);
     }
     results.push({ label, checks });
   }
@@ -290,20 +292,35 @@ async function deployments(api, uuid) {
   return Array.isArray(list) ? list : [];
 }
 
+/** GET on the Coolify API. Retries network errors and 5xx: the API drops connections under build load. */
 async function coolify(api, path) {
-  let response;
-  try {
-    response = await fetch(`${api}${path}`, {
-      headers: { Accept: "application/json", Authorization: `Bearer ${process.env.COOLIFY_TOKEN}` },
-    });
-  } catch (error) {
-    const reason = error instanceof Error ? (error.cause?.message ?? error.message) : String(error);
-    fail(`could not reach the Coolify API at ${api}: ${reason}`);
+  let reason = "no answer";
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    if (attempt > 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
+    }
+    let response;
+    try {
+      response = await fetch(`${api}${path}`, {
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${process.env.COOLIFY_TOKEN}`,
+        },
+      });
+    } catch (error) {
+      reason = error instanceof Error ? (error.cause?.message ?? error.message) : String(error);
+      continue;
+    }
+    if (response.status >= 500) {
+      reason = `HTTP ${response.status}`;
+      continue;
+    }
+    if (!response.ok) {
+      fail(`Coolify API ${response.status} on GET ${path}`);
+    }
+    return response.json();
   }
-  if (!response.ok) {
-    fail(`Coolify API ${response.status} on GET ${path}`);
-  }
-  return response.json();
+  fail(`could not reach the Coolify API at ${api} after 4 attempts: ${reason}`);
 }
 
 async function fetchValue(url, timeoutMs) {

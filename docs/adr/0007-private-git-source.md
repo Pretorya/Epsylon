@@ -70,10 +70,13 @@ is fixed when the application is created.
   does not send `private_key_uuid` on `PATCH`.
 - `deploy` cannot move an existing public application to a key. When
   `COOLIFY_PRIVATE_KEY_UUID` is set and the saved application was created
-  without one (`private_key_id` is `null` in `GET /api/v1/applications/{uuid}`),
-  the command stops with `DEPLOY_PREREQUISITE` and says to delete
+  without one, the command stops with `DEPLOY_PREREQUISITE` and says to delete
   the application in Coolify, or set `target.coolify.applicationUuid` to `null`,
   then deploy again. It does not delete anything itself.
+- `GET /api/v1/applications/{uuid}` hides `private_key_id` (checked live on
+  Coolify v4 for issue #72), so `deploy` tells the two apart by `git_repository`:
+  the deploy-key route stores the SSH URL (`git@host:owner/repo.git`), the public
+  route stores `owner/repo` or an HTTPS URL.
 
 ### Errors
 
