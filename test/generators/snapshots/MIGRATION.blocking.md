@@ -42,6 +42,8 @@ Set these names in Coolify or in the shell before `docker compose up`. This file
 | KV_REST_API_TOKEN | yes | yes |
 | KV_URL | no | yes |
 
+`epsylon deploy --env-file .env.production` reads the values from a dotenv file, for example the output of `vercel env pull .env.production`. Keep that file out of git (add it to `.gitignore`); `deploy` warns when git tracks it.
+
 ## Cron jobs
 
 Vercel crons do not run in the generated Compose file. Schedule an external job that calls the path.

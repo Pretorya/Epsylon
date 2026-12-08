@@ -87,6 +87,30 @@ is skipped even if the manifest lists it. A detected Postgres database also
 needs `POSTGRES_PASSWORD`. A missing required value stops the command before
 any create call.
 
+### Values from a file (`--env-file`)
+
+`--env-file <path>` reads the values from a dotenv file instead of the shell,
+for example the output of `vercel env pull`:
+
+```bash
+vercel env pull .env.production --environment=production
+epsylon deploy --env-file .env.production --wait
+```
+
+- Only the names in `environment.variables` (and `POSTGRES_PASSWORD` with a
+  detected Postgres) are read. Other names, `COOLIFY_*` included, are ignored
+  and listed on stderr by name; the API settings still come from the shell.
+- A non-empty value already set in the shell wins over the file.
+- The file uses `KEY=value`, optional `export`, `#` comments, single quotes
+  (literal) and double quotes (`\n` escapes, several lines). A malformed line
+  stops the command before any call, with its line number. Values are never
+  printed.
+- The path is relative to the current directory, not to `--cwd`.
+- **Keep the file out of git.** `deploy` warns when git tracks it: the values
+  are then in the repository history, so rotate them.
+- With `--json`, `data.envFile` lists `used` and `ignored` names and
+  `trackedByGit`.
+
 ## Private repository (deploy key)
 
 Decision: [ADR-0007](adr/0007-private-git-source.md). Epsylon only passes the

@@ -30,6 +30,8 @@ Set these names in Coolify or in the shell before `docker compose up`. This file
 | DATABASE_URL | yes | yes |
 | NEXT_PUBLIC_APP_URL | no | no |
 
+`epsylon deploy --env-file .env.production` reads the values from a dotenv file, for example the output of `vercel env pull .env.production`. Keep that file out of git (add it to `.gitignore`); `deploy` warns when git tracks it.
+
 Read at build time: `NEXT_PUBLIC_APP_URL`. Next.js inlines `NEXT_PUBLIC_*` values during `next build`, so Compose passes them as build arguments. Set them before the build; changing one needs a new deployment, not only a restart.
 
 Compose Postgres uses the user `epsylon`, the database `epsylon`, and `POSTGRES_PASSWORD` from the environment. Point `DATABASE_URL` at host `postgres` port `5432` on the Compose network. Do not publish the database port.

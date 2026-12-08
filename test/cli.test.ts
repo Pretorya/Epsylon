@@ -44,6 +44,7 @@ describe("epsylon", () => {
       "--cwd",
       "--wait",
       "--take-over-domain",
+      "--env-file",
       "--timeout",
     ]);
     expect(flags("status")).toEqual(["--json", "--cwd"]);
