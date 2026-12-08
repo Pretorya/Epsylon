@@ -1,12 +1,24 @@
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
-import type { Target, TargetDeployInput, TargetDeployResult } from "../target.js";
-import { type CoolifyApplicationBody, CoolifyClient, type CoolifyDeployment } from "./client.js";
+import type {
+  DeploymentStatus,
+  DeploymentSummary,
+  Target,
+  TargetDeployInput,
+  TargetDeployResult,
+} from "../target.js";
+import {
+  type CoolifyApplicationBody,
+  CoolifyClient,
+  type CoolifyDeployment,
+  CoolifyDomainConflictError,
+} from "./client.js";
 import {
   blankToUndefined,
   COOLIFY_COMPOSE_LOCATION,
   collectServiceEnv,
   domainAlreadyAttached,
+  PRIVATE_KEY_ENV,
   readDeployFiles,
   requireGitSource,
   requirePublicUrl,
@@ -15,6 +27,24 @@ import {
   type ServiceEnv,
   selectUuid,
 } from "./inputs.js";
+
+const DEPLOYMENT_STATUSES: readonly DeploymentStatus[] = [
+  "queued",
+  "in_progress",
+  "finished",
+  "failed",
+  "cancelled-by-user",
+  "skipped",
+];
+
+function knownStatus(deploymentUuid: string, status: string): DeploymentStatus {
+  if (!DEPLOYMENT_STATUSES.includes(status as DeploymentStatus)) {
+    throw new DeployFailedError(
+      `Coolify deployment ${deploymentUuid} has an unknown status: ${status}.`,
+    );
+  }
+  return status as DeploymentStatus;
+}
 
 export interface CoolifyTargetOptions {
   fetch?: typeof fetch;
@@ -34,6 +64,8 @@ interface DeployPlan {
   /** Full clone URL, for create. */
   createRepository: string;
   branch: string;
+  /** Set when the deploy-key route is used (ADR-0007). */
+  privateKeyUuid: string | undefined;
   envs: readonly ServiceEnv[];
 }
 
@@ -59,9 +91,11 @@ export class CoolifyTarget implements Target {
       plan.applicationUuid === null
         ? null
         : await plan.client.findApplication(plan.applicationUuid);
+    const conflicts: string[] = [];
+    const takeOver = input.takeOverDomain === true;
     if (existing === null) {
-      const created = await plan.client.createApplication(
-        applicationBody(input.manifest, plan, true, true),
+      const created = await withDomainPolicy(plan, takeOver, conflicts, (force) =>
+        createApplication(plan, applicationBody(input.manifest, plan, true, true, force)),
       );
       let deployment: CoolifyDeployment;
       try {
@@ -76,14 +110,31 @@ export class CoolifyTarget implements Target {
         url: plan.publicUrl,
         domains: [plan.publicUrl],
         deploymentUuid: deployment.deploymentUuid,
+        domainConflicts: conflicts,
       };
     }
 
-    const attachDomain = !domainAlreadyAttached(existing.domains, plan.publicUrl);
-    await plan.client.updateApplication(
-      existing.uuid,
-      applicationBody(input.manifest, plan, false, attachDomain),
-    );
+    checkCloneCredentials(existing.uuid, existing.clonesWithDeployKey, plan.privateKeyUuid);
+    let attachDomain = !domainAlreadyAttached(existing.domains, plan.publicUrl);
+    try {
+      await withDomainPolicy(plan, takeOver, conflicts, (force) =>
+        plan.client.updateApplication(
+          existing.uuid,
+          applicationBody(input.manifest, plan, false, attachDomain, force),
+        ),
+      );
+    } catch (error) {
+      if (!attachDomain || !isComposeNotLoaded(error)) {
+        throw error;
+      }
+      // Until its first build loads the compose file, Coolify reports no domain and refuses to
+      // set one. The create already sent it, so update without it.
+      attachDomain = false;
+      await plan.client.updateApplication(
+        existing.uuid,
+        applicationBody(input.manifest, plan, false, false),
+      );
+    }
     await pushEnv(plan.client, existing.uuid, plan.envs);
     const deployment = await plan.client.startDeployment(existing.uuid);
     return {
@@ -92,7 +143,33 @@ export class CoolifyTarget implements Target {
       url: plan.publicUrl,
       domains: attachDomain ? [plan.publicUrl] : existing.domains,
       deploymentUuid: deployment.deploymentUuid,
+      domainConflicts: conflicts,
     };
+  }
+
+  async lastDeployment(
+    input: TargetDeployInput,
+    applicationUuid: string,
+  ): Promise<DeploymentSummary | null> {
+    const [latest] = await this.clientFor(input).listDeployments(applicationUuid, 1);
+    if (latest === undefined) {
+      return null;
+    }
+    return {
+      deploymentUuid: latest.deploymentUuid,
+      status: knownStatus(latest.deploymentUuid, latest.status),
+      createdAt: latest.createdAt,
+    };
+  }
+
+  async deploymentStatus(
+    input: TargetDeployInput,
+    deploymentUuid: string,
+  ): Promise<DeploymentStatus> {
+    return knownStatus(
+      deploymentUuid,
+      await this.clientFor(input).deploymentStatus(deploymentUuid),
+    );
   }
 
   async status(input: TargetDeployInput): Promise<TargetDeployResult> {
@@ -114,6 +191,7 @@ export class CoolifyTarget implements Target {
       url: null,
       domains: application.domains,
       deploymentUuid: null,
+      domainConflicts: [],
     };
   }
 
@@ -134,6 +212,7 @@ export class CoolifyTarget implements Target {
       repository: git.repository,
       createRepository: git.createRepository,
       branch: git.branch,
+      privateKeyUuid: git.privateKeyUuid,
       projectUuid: selectUuid(
         projects,
         input.env.COOLIFY_PROJECT_UUID,
@@ -168,6 +247,7 @@ function applicationBody(
   plan: DeployPlan,
   create: boolean,
   attachDomain: boolean,
+  forceDomain = false,
 ): CoolifyApplicationBody {
   const body: CoolifyApplicationBody = {
     name: manifest.project.name,
@@ -178,6 +258,9 @@ function applicationBody(
     docker_compose_location: COOLIFY_COMPOSE_LOCATION,
   };
   if (create) {
+    if (plan.privateKeyUuid !== undefined) {
+      body.private_key_uuid = plan.privateKeyUuid;
+    }
     body.project_uuid = plan.projectUuid;
     body.server_uuid = plan.serverUuid;
     body.autogenerate_domain = false;
@@ -189,8 +272,90 @@ function applicationBody(
   }
   if (attachDomain) {
     body.docker_compose_domains = [{ name: plan.serviceName, domain: plan.publicUrl }];
+    if (forceDomain) {
+      body.force_domain_override = true;
+    }
   }
   return body;
+}
+
+/**
+ * Sends a create or update. On a `409` domain conflict it stops with `DEPLOY_PREREQUISITE`
+ * naming the other resources, unless `takeOver` is set: then it sends again with
+ * `force_domain_override` and records the conflicts, because Coolify keeps routing the hostname
+ * to the other resource too.
+ */
+async function withDomainPolicy<T>(
+  plan: DeployPlan,
+  takeOver: boolean,
+  conflicts: string[],
+  send: (force: boolean) => Promise<T>,
+): Promise<T> {
+  try {
+    return await send(false);
+  } catch (error) {
+    if (!(error instanceof CoolifyDomainConflictError)) {
+      throw error;
+    }
+    const others = error.conflicts.length > 0 ? error.conflicts : ["another Coolify resource"];
+    if (!takeOver) {
+      throw new DeployPrerequisiteError(
+        `${plan.publicUrl} is already used: ${others.join("; ")}. Use another COOLIFY_DOMAIN, remove the hostname from that resource in Coolify, or rerun with --take-over-domain (Coolify then routes it to both until you remove it from the other one).`,
+      );
+    }
+    conflicts.push(...others);
+    return await send(true);
+  }
+}
+
+async function createApplication(
+  plan: DeployPlan,
+  body: CoolifyApplicationBody,
+): Promise<{ uuid: string }> {
+  try {
+    return await plan.client.createApplication(body);
+  } catch (error) {
+    if (
+      plan.privateKeyUuid !== undefined &&
+      error instanceof DeployFailedError &&
+      error.message.startsWith("Coolify API 404")
+    ) {
+      throw new DeployPrerequisiteError(
+        `${PRIVATE_KEY_ENV} ${plan.privateKeyUuid} is not a private key of this Coolify team. Add the key in Coolify (Keys & Tokens) and use its uuid.`,
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * Coolify fixes the clone credentials when it creates an application: `PATCH` cannot add or
+ * remove a deploy key (ADR-0007). Stop before changing anything when the run does not match.
+ */
+function checkCloneCredentials(
+  applicationUuid: string,
+  clonesWithDeployKey: boolean,
+  privateKeyUuid: string | undefined,
+): void {
+  if (privateKeyUuid !== undefined && !clonesWithDeployKey) {
+    throw new DeployPrerequisiteError(
+      `Coolify application ${applicationUuid} clones a public repository and cannot switch to a deploy key. Delete it in Coolify, or set target.coolify.applicationUuid to null, then deploy again to create one with ${PRIVATE_KEY_ENV}.`,
+    );
+  }
+  if (privateKeyUuid === undefined && clonesWithDeployKey) {
+    throw new DeployPrerequisiteError(
+      `Coolify application ${applicationUuid} clones with a deploy key. Set ${PRIVATE_KEY_ENV} to deploy it.`,
+    );
+  }
+}
+
+/** Coolify's 422 for `docker_compose_domains` on an application whose compose is not loaded yet. */
+function isComposeNotLoaded(error: unknown): boolean {
+  return (
+    error instanceof DeployFailedError &&
+    error.message.startsWith("Coolify API 422") &&
+    error.message.includes("without docker_compose_raw")
+  );
 }
 
 async function pushEnv(

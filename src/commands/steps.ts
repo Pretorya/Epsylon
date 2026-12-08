@@ -1,6 +1,6 @@
 import type { CommandStep } from "./stub.js";
 
-/** The four MVP commands, in the order a migration runs them. */
+/** The commands, in the order a migration runs them. `status` reads what `deploy` created. */
 export const steps = [
   { name: "init", description: "Analyse the repository and write epsylon.yaml" },
   {
@@ -9,6 +9,7 @@ export const steps = [
   },
   { name: "check", description: "Run the compliance checks and print a report" },
   { name: "deploy", description: "Deploy the generated configuration to a Coolify instance" },
+  { name: "status", description: "Show the Coolify application and its last deployment" },
 ] as const satisfies readonly CommandStep[];
 
 export type StepName = (typeof steps)[number]["name"];

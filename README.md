@@ -1,25 +1,28 @@
 # Epsylon
 
+English · [Français](README.fr.md)
+
 Migrate a Vercel-hosted Next.js app to sovereign European infrastructure with
 [Coolify](https://coolify.io), compliant by default.
 
-`init`, `plan`, `check`, and `deploy` are implemented. Since the
-[0.1.0 release](docs/release/0.1.0.md) (latest: [0.1.1](docs/release/0.1.1.md)), install with `npm install -g epsylon`
+`init`, `plan`, `check`, `deploy`, and `status` are implemented. Since the
+[0.1.0 release](docs/release/0.1.0.md) (latest: [0.2.0](docs/release/0.2.0.md)), install with `npm install -g epsylon`
 (or run from this repository with `pnpm dev`). The Coolify path, including the
 environment variables and `target.coolify.applicationUuid`, is
-[docs/deploy.md](docs/deploy.md).
+[docs/deploy.md](docs/deploy.md) ([français](docs/deploy.fr.md)).
 
 ## Commands
 
 To run `check` on every pull request, copy the workflow in
 [docs/ci/github-actions.md](docs/ci/github-actions.md).
 
-| Command          | What it does                                                              |
-| ---------------- | ------------------------------------------------------------------------- |
-| `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                        |
-| `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook  |
-| `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…) |
-| `epsylon deploy` | Creates or updates the Coolify application from a public git repository   |
+| Command          | What it does                                                                |
+| ---------------- | --------------------------------------------------------------------------- |
+| `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                          |
+| `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook    |
+| `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…)   |
+| `epsylon deploy` | Creates or updates the Coolify application; `--wait` waits until it is live |
+| `epsylon status` | Shows the Coolify application, its domains and its last deployment          |
 
 Every command accepts `--json` for CI or other tools. In a release pipeline,
 run `epsylon check --strict` so an unverifiable error-severity rule fails the

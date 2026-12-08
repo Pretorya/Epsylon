@@ -34,6 +34,8 @@ export interface CoolifyApplicationBody {
   build_pack: "dockercompose";
   base_directory: "/";
   docker_compose_location: string;
+  /** Deploy-key route only, on create (ADR-0007). `PATCH` does not accept it. */
+  private_key_uuid?: string;
   autogenerate_domain?: false;
   docker_compose_domains?: readonly CoolifyComposeDomain[];
   force_domain_override?: boolean;
@@ -47,6 +49,12 @@ export interface CoolifyDeployment {
 export interface CoolifyApplication {
   uuid: string;
   domains: readonly string[];
+  /**
+   * The application clones through a deploy key. `GET /applications/{uuid}` hides
+   * `private_key_id`, so this reads `git_repository`: the deploy key route stores the SSH URL,
+   * the public route stores `owner/repo` or an HTTPS URL.
+   */
+  clonesWithDeployKey: boolean;
 }
 
 export interface CoolifyClientOptions {
@@ -82,8 +90,13 @@ export class CoolifyClient {
     return this.list("/servers", "server");
   }
 
+  /** `POST /applications/private-deploy-key` when the body has a key, `/applications/public` otherwise. */
   createApplication(body: CoolifyApplicationBody): Promise<{ uuid: string }> {
-    return this.sendApplication("POST", "/applications/public", body);
+    const route =
+      body.private_key_uuid === undefined
+        ? "/applications/public"
+        : "/applications/private-deploy-key";
+    return this.sendApplication("POST", route, body);
   }
 
   updateApplication(uuid: string, body: CoolifyApplicationBody): Promise<{ uuid: string }> {
@@ -116,6 +129,71 @@ export class CoolifyClient {
     return { deploymentUuid: entry.deployment_uuid, message };
   }
 
+  /**
+   * `GET /api/v1/deployments/applications/{uuid}?take=…`, newest first. Coolify answers
+   * `{ count, deployments }`; a bare array is accepted too.
+   */
+  async listDeployments(
+    applicationUuid: string,
+    take = 1,
+  ): Promise<{ deploymentUuid: string; status: string; createdAt: string | null }[]> {
+    const body = await this.send(
+      "GET",
+      `/deployments/applications/${encodeURIComponent(applicationUuid)}?take=${take}`,
+    );
+    const list = Array.isArray(body) ? body : isRecord(body) ? body.deployments : undefined;
+    if (!Array.isArray(list)) {
+      throw new DeployFailedError(`Coolify returned no deployment list for ${applicationUuid}.`);
+    }
+    return list.flatMap((entry) => {
+      if (
+        !isRecord(entry) ||
+        typeof entry.deployment_uuid !== "string" ||
+        typeof entry.status !== "string"
+      ) {
+        return [];
+      }
+      const createdAt = typeof entry.created_at === "string" ? entry.created_at : null;
+      return [{ deploymentUuid: entry.deployment_uuid, status: entry.status, createdAt }];
+    });
+  }
+
+  /** `GET /api/v1/applications/{uuid}/envs`: names and, when Coolify returns them, values. */
+  async listEnvs(applicationUuid: string): Promise<{ key: string; value: string | null }[]> {
+    const body = await this.send("GET", `${applicationPath(applicationUuid)}/envs`);
+    if (!Array.isArray(body)) {
+      throw new DeployFailedError(`Coolify returned no env list for ${applicationUuid}.`);
+    }
+    return body.flatMap((entry) =>
+      isRecord(entry) && typeof entry.key === "string"
+        ? [{ key: entry.key, value: typeof entry.value === "string" ? entry.value : null }]
+        : [],
+    );
+  }
+
+  /**
+   * `DELETE /api/v1/applications/{uuid}` with its volumes, configuration, and networks.
+   * Used by the opt-in integration test to clean up; `deploy` never deletes.
+   */
+  async deleteApplication(applicationUuid: string): Promise<void> {
+    const query = [
+      "delete_configurations=true",
+      "delete_volumes=true",
+      "delete_connected_networks=true",
+      "docker_cleanup=true",
+    ].join("&");
+    await this.send("DELETE", `${applicationPath(applicationUuid)}?${query}`);
+  }
+
+  /** `GET /api/v1/deployments/{uuid}`: the deployment's `status`. */
+  async deploymentStatus(deploymentUuid: string): Promise<string> {
+    const body = await this.send("GET", `/deployments/${encodeURIComponent(deploymentUuid)}`);
+    if (!isRecord(body) || typeof body.status !== "string" || body.status === "") {
+      throw new DeployFailedError(`Coolify returned no status for deployment ${deploymentUuid}.`);
+    }
+    return body.status;
+  }
+
   /** `null` when this uuid is not an application. A service uuid from an older deploy is that case. */
   async findApplication(uuid: string): Promise<CoolifyApplication | null> {
     try {
@@ -144,21 +222,13 @@ export class CoolifyClient {
     return items;
   }
 
+  /** A `409` domain conflict is a {@link CoolifyDomainConflictError}; the caller decides. */
   private async sendApplication(
     method: string,
     path: string,
     body: CoolifyApplicationBody,
   ): Promise<{ uuid: string }> {
-    try {
-      return await this.send(method, path, body).then(parseApplicationUuid);
-    } catch (error) {
-      if (isDomainConflict(error) && body.force_domain_override !== true) {
-        return await this.send(method, path, { ...body, force_domain_override: true }).then(
-          parseApplicationUuid,
-        );
-      }
-      throw error;
-    }
+    return await this.send(method, path, body).then(parseApplicationUuid);
   }
 
   private async send(method: string, path: string, body?: unknown): Promise<unknown> {
@@ -184,7 +254,11 @@ export class CoolifyClient {
     }
     const text = await response.text();
     if (response.status < 200 || response.status >= 300) {
-      throw new DeployFailedError(formatApiError(response.status, text, this.token));
+      const message = formatApiError(response.status, text, this.token);
+      if (response.status === 409) {
+        throw new CoolifyDomainConflictError(message, domainConflictMessages(text, this.token));
+      }
+      throw new DeployFailedError(message);
     }
     if (text.trim() === "") {
       return null;
@@ -213,7 +287,19 @@ function parseApplication(body: unknown): CoolifyApplication {
   if (!isRecord(body)) {
     throw new DeployFailedError("Coolify did not return an application uuid.");
   }
-  return { uuid, domains: applicationDomains(body) };
+  return {
+    uuid,
+    domains: applicationDomains(body),
+    clonesWithDeployKey: clonesWithDeployKey(body),
+  };
+}
+
+function clonesWithDeployKey(body: Record<string, unknown>): boolean {
+  if (typeof body.private_key_id === "number") {
+    return true;
+  }
+  const repository = body.git_repository;
+  return typeof repository === "string" && /^(?:ssh:\/\/|[\w.-]+@)/.test(repository.trim());
 }
 
 /** `fqdn` and `docker_compose_domains` are the domain fields on an application. There is no `domains` array. */
@@ -239,13 +325,14 @@ function pushDomainValue(domains: string[], value: unknown): void {
     pushDomainText(domains, value);
     return;
   }
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      if (typeof entry === "string") {
-        pushDomainText(domains, entry);
-      } else if (isRecord(entry)) {
-        pushDomainText(domains, entry.domain ?? entry.url ?? entry.fqdn);
-      }
+  // A list (`[{ name, domain }]`) or, as Coolify stores it once the compose is loaded,
+  // a map from service name to its domain (`{ "app": { "domain": "https://…" } }`).
+  const entries = Array.isArray(value) ? value : isRecord(value) ? Object.values(value) : [];
+  for (const entry of entries) {
+    if (typeof entry === "string") {
+      pushDomainText(domains, entry);
+    } else if (isRecord(entry)) {
+      pushDomainText(domains, entry.domain ?? entry.url ?? entry.fqdn);
     }
   }
 }
@@ -319,6 +406,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isDomainConflict(error: unknown): boolean {
-  return error instanceof DeployFailedError && error.message.includes("Coolify API 409");
+/**
+ * Coolify's `409`: the hostname is already attached to another resource. Coolify only proceeds
+ * with `force_domain_override`, and then routes the hostname to both resources.
+ */
+export class CoolifyDomainConflictError extends DeployFailedError {
+  /** One line per conflicting resource, as Coolify words it. */
+  readonly conflicts: readonly string[];
+
+  constructor(message: string, conflicts: readonly string[]) {
+    super(message);
+    this.name = "CoolifyDomainConflictError";
+    this.conflicts = conflicts;
+  }
+}
+
+function domainConflictMessages(text: string, token: string): string[] {
+  const parsed = parseJson(text);
+  if (!isRecord(parsed) || !Array.isArray(parsed.conflicts)) {
+    return [];
+  }
+  return parsed.conflicts.flatMap((conflict) => {
+    if (!isRecord(conflict)) {
+      return [];
+    }
+    if (typeof conflict.message === "string" && conflict.message !== "") {
+      return [redact(conflict.message, token)];
+    }
+    const name = typeof conflict.resource_name === "string" ? conflict.resource_name : "a resource";
+    const domain = typeof conflict.domain === "string" ? conflict.domain : "the domain";
+    return [`${domain} is already in use by ${name}`];
+  });
 }

@@ -1,0 +1,54 @@
+name: Coolify integration
+
+# Manual only: creates, updates, and deletes one application on a real Coolify (issue #74).
+# Repository secrets: COOLIFY_URL, COOLIFY_TOKEN.
+# Repository variables: EPSYLON_INTEGRATION_DOMAIN (a hostname used only by this test),
+# EPSYLON_GIT_REPOSITORY, EPSYLON_GIT_BRANCH, and COOLIFY_PROJECT_UUID / COOLIFY_SERVER_UUID
+# when the token sees several.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coolify-integration
+  cancel-in-progress: false
+
+jobs:
+  coolify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check the configuration
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          EPSYLON_INTEGRATION_DOMAIN: ${{ vars.EPSYLON_INTEGRATION_DOMAIN }}
+          EPSYLON_GIT_REPOSITORY: ${{ vars.EPSYLON_GIT_REPOSITORY }}
+          EPSYLON_GIT_BRANCH: ${{ vars.EPSYLON_GIT_BRANCH }}
+        run: |
+          missing=""
+          for name in COOLIFY_URL COOLIFY_TOKEN EPSYLON_INTEGRATION_DOMAIN EPSYLON_GIT_REPOSITORY EPSYLON_GIT_BRANCH; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secrets or variables:$missing"
+            exit 1
+          fi
+      - run: pnpm test:coolify
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          EPSYLON_INTEGRATION_DOMAIN: ${{ vars.EPSYLON_INTEGRATION_DOMAIN }}
+          EPSYLON_GIT_REPOSITORY: ${{ vars.EPSYLON_GIT_REPOSITORY }}
+          EPSYLON_GIT_BRANCH: ${{ vars.EPSYLON_GIT_BRANCH }}
+          COOLIFY_PROJECT_UUID: ${{ vars.COOLIFY_PROJECT_UUID }}
+          COOLIFY_SERVER_UUID: ${{ vars.COOLIFY_SERVER_UUID }}

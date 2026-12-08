@@ -133,6 +133,42 @@ describe("CoolifyClient errors", () => {
   });
 });
 
+describe("CoolifyClient envs and delete", () => {
+  it("lists env keys and keeps a hidden value as null", async () => {
+    const envs = await clientWith({
+      status: 200,
+      body: JSON.stringify([
+        { key: "A", value: "1" },
+        { key: "SECRET", value: null },
+        { value: "no key" },
+      ]),
+    }).listEnvs("app1");
+    expect(envs).toEqual([
+      { key: "A", value: "1" },
+      { key: "SECRET", value: null },
+    ]);
+    const error = await failure(clientWith({ status: 200, body: "{}" }).listEnvs("app1"));
+    expect(error.message).toBe("Coolify returned no env list for app1.");
+  });
+
+  it("deletes the application with its volumes and configuration", async () => {
+    const seen: { url: string; method: string }[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(input), method: init?.method ?? "GET" });
+      return new Response(JSON.stringify({ message: "queued" }), { status: 200 });
+    }) as typeof fetch;
+    await new CoolifyClient({ apiUrl: API, token: TOKEN, fetch: fetchImpl }).deleteApplication(
+      "app1",
+    );
+    expect(seen).toEqual([
+      {
+        method: "DELETE",
+        url: `${API}/api/v1/applications/app1?delete_configurations=true&delete_volumes=true&delete_connected_networks=true&docker_cleanup=true`,
+      },
+    ]);
+  });
+});
+
 describe("CoolifyClient application domains", () => {
   async function domainsOf(body: Record<string, unknown>): Promise<readonly string[]> {
     const app = await clientWith({
@@ -172,7 +208,44 @@ describe("CoolifyClient application domains", () => {
     ).toEqual(["https://f.test", "https://g.test", "https://h.test"]);
   });
 
+  it("reads the service map Coolify returns once the compose is loaded", async () => {
+    expect(
+      await domainsOf({
+        fqdn: null,
+        docker_compose_domains: '{"app":{"domain":"https:\\/\\/app.5-222-75-234.sslip.io"}}',
+      }),
+    ).toEqual(["https://app.5-222-75-234.sslip.io"]);
+    expect(
+      await domainsOf({ docker_compose_domains: { app: { domain: "https://a.test" }, db: {} } }),
+    ).toEqual(["https://a.test"]);
+  });
+
   it("ignores missing or non-text domain fields", async () => {
     expect(await domainsOf({ fqdn: null, docker_compose_domains: { app: 1 } })).toEqual([]);
+  });
+});
+
+describe("CoolifyClient clone method", () => {
+  async function keyOf(application: Record<string, unknown>): Promise<boolean | undefined> {
+    const client = clientWith({
+      status: 200,
+      body: JSON.stringify({ uuid: "app", ...application }),
+    });
+    return (await client.findApplication("app"))?.clonesWithDeployKey;
+  }
+
+  it("reads a deploy key from the SSH repository Coolify stores (private_key_id is hidden)", async () => {
+    expect(await keyOf({ git_repository: "git@github.com:acme/private.git" })).toBe(true);
+    expect(await keyOf({ git_repository: "ssh://git@gitlab.example.com/acme/app.git" })).toBe(true);
+  });
+
+  it("treats owner/repo, HTTPS or a missing repository as a public clone", async () => {
+    expect(await keyOf({ git_repository: "acme/public" })).toBe(false);
+    expect(await keyOf({ git_repository: "https://github.com/acme/public.git" })).toBe(false);
+    expect(await keyOf({})).toBe(false);
+  });
+
+  it("still honours private_key_id when Coolify returns it", async () => {
+    expect(await keyOf({ private_key_id: 3, git_repository: "acme/app" })).toBe(true);
   });
 });
