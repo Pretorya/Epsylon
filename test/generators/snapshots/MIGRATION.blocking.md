@@ -44,6 +44,10 @@ Set these names in Coolify or in the shell before `docker compose up`. This file
 
 `epsylon deploy --env-file .env.production` reads the values from a dotenv file, for example the output of `vercel env pull .env.production`. Keep that file out of git (add it to `.gitignore`); `deploy` warns when git tracks it.
 
+## Copy the data
+
+No Postgres database was detected, so there is no data to copy.
+
 ## Cron jobs
 
 `epsylon deploy` keeps one Coolify scheduled task per cron, named `epsylon cron <path>`. Each run calls `GET <path>` inside the `app` container with `Authorization: Bearer $CRON_SECRET`, as Vercel does. Coolify evaluates the schedule in the server's time zone; Vercel uses UTC, and `deploy` warns when they differ.

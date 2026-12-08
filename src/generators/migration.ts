@@ -1,5 +1,6 @@
 import type { ManifestV1 } from "../manifest/schema.js";
 import { buildTimeVariables, type GeneratedFile, generateDockerFiles } from "./docker.js";
+import { postgresCopySection } from "./postgres-copy.js";
 import {
   convertRouting,
   generateRoutingFile,
@@ -67,6 +68,9 @@ ${vendorSection(
 ## Environment variables
 
 ${environmentSection(manifest)}
+## Copy the data
+
+${postgresCopySection(manifest)}
 ## Cron jobs
 
 ${cronSection(manifest)}

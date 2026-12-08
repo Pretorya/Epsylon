@@ -36,6 +36,59 @@ Read at build time: `NEXT_PUBLIC_APP_URL`. Next.js inlines `NEXT_PUBLIC_*` value
 
 Compose Postgres uses the user `epsylon`, the database `epsylon`, and `POSTGRES_PASSWORD` from the environment. Point `DATABASE_URL` at host `postgres` port `5432` on the Compose network. Do not publish the database port.
 
+## Copy the data
+
+Source: the database in `DATABASE_URL`. The target is the Compose `postgres` service (Postgres 16, user `epsylon`, database `epsylon`), which is not published outside the Coolify server. Epsylon does not copy data; run these steps yourself.
+
+### Before the copy
+
+- **Freeze writes.** Put the app in maintenance or read-only mode on Vercel, or rows written after the dump are lost.
+- **Versions.** `pg_dump` must be at least the source server's version, and `pg_restore` refuses a dump from a newer major than 16. Check the source with `psql "$SOURCE_DATABASE_URL" -c 'SHOW server_version'`; if it is newer than 16, change the `postgres` image in `.epsylon/docker-compose.yml` to that major before the first deploy.
+- **Extensions.** List them with `psql "$SOURCE_DATABASE_URL" -c 'SELECT extname FROM pg_extension'`. `postgres:16-alpine` has the contrib extensions, not `pgvector` or `postgis`: use an image that ships them.
+- **Direct connection.** Use the non-pooled URL: `pg_dump` does not work through a transaction pooler (Neon `-pooler` hosts, Supabase port `6543`).
+
+### 1. Dump the source
+
+From a machine that can reach the source database:
+
+```bash
+read -rsp 'Source database URL (direct connection): ' SOURCE_DATABASE_URL && echo && export SOURCE_DATABASE_URL
+pg_dump --format=custom --no-owner --no-privileges --dbname="$SOURCE_DATABASE_URL" --file=epsylon.dump
+```
+
+### 2. Restore into the Coolify service
+
+Deploy once first so the `postgres` service exists and is healthy. Then copy the dump to the Coolify server and restore it inside the container:
+
+```bash
+scp epsylon.dump root@<coolify server>:/tmp/epsylon.dump
+ssh root@<coolify server>
+container=$(docker ps --filter 'name=postgres-<application uuid>' --format '{{.Names}}' | head -n 1)
+docker cp /tmp/epsylon.dump "$container":/tmp/epsylon.dump
+docker exec "$container" pg_restore --no-owner --no-privileges --clean --if-exists --exit-on-error -U epsylon -d epsylon /tmp/epsylon.dump
+docker exec "$container" rm /tmp/epsylon.dump && rm /tmp/epsylon.dump
+```
+
+### 3. Check the row counts
+
+The same query counts the rows of every table. On your machine, against the source:
+
+```bash
+COUNT_ROWS="SELECT table_schema || '.' || table_name || ' ' || (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1"
+psql "$SOURCE_DATABASE_URL" -At -c "$COUNT_ROWS" > source-counts.txt
+```
+
+On the Coolify server, in the session of step 2, against the target:
+
+```bash
+COUNT_ROWS="SELECT table_schema || '.' || table_name || ' ' || (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1"
+docker exec "$container" psql -U epsylon -d epsylon -At -c "$COUNT_ROWS" > /tmp/target-counts.txt
+```
+
+Copy `/tmp/target-counts.txt` back and compare: `diff source-counts.txt target-counts.txt` prints nothing when every table matches.
+
+Delete your local `epsylon.dump` once the counts match: it holds all the data.
+
 ## Cron jobs
 
 No Vercel crons were detected.
