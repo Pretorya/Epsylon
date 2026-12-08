@@ -159,6 +159,14 @@ describe("syncCronTasks", () => {
     expect(calls.some((call) => call.uuid === "by-hand")).toBe(false);
   });
 
+  it("keeps a task unchanged when Coolify's list leaves out the command, as 4.7 does", async () => {
+    const specs = cronTaskSpecs(manifest([{ path: "/same", schedule: "0 5 * * *" }]), "app");
+    const { client, calls } = fakeClient([task("/same", { command: null })]);
+    const changes = await syncCronTasks(client, "app-uuid", specs);
+    expect(changes.map((change) => change.action)).toEqual(["unchanged"]);
+    expect(calls).toEqual([]);
+  });
+
   it("deletes every Epsylon task when vercel.json has no crons left", async () => {
     const { client, calls } = fakeClient([task("/old")]);
     const changes = await syncCronTasks(client, "app-uuid", []);
