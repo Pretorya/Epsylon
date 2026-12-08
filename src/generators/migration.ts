@@ -1,4 +1,5 @@
 import type { ManifestV1 } from "../manifest/schema.js";
+import { cutoverSection } from "./cutover.js";
 import { buildTimeVariables, type GeneratedFile, generateDockerFiles } from "./docker.js";
 import { postgresCopySection } from "./postgres-copy.js";
 import {
@@ -86,6 +87,9 @@ ${cacheSection(manifest)}
 ## Routing
 
 ${routingSection(manifest)}
+## Cutover
+
+${cutoverSection(manifest)}
 ## Local run
 
 From the repository root, with secret values in the environment and not in the generated files:

@@ -299,6 +299,34 @@ Si le nom d'hôte n'est pas prêt, la commande sort en erreur 1 avec
 `https` (`status` et `certificate` : `issuer`, `validTo`, `valid`, `error` ;
 ou `error`) et `ok`.
 
+## Bascule de la production
+
+`MIGRATION.md` se termine par une checklist « Cutover » construite à partir du
+manifeste. Epsylon ne modifie jamais le DNS ; ces étapes sont les vôtres :
+
+1. Remplacez les services bloquants, s'il y en a.
+2. Baissez le TTL DNS des enregistrements de production à 300 s, la veille.
+3. Déployez sur un nom d'hôte de test
+   (`COOLIFY_DOMAIN=app.<ip-avec-tirets>.sslip.io`), puis lancez
+   `epsylon deploy --wait` et `epsylon status --probe`. S'il y a des crons, les
+   tâches Coolify démarrent tout de suite : mettez en pause celles qui ont des
+   effets de bord jusqu'à la bascule.
+4. S'il y a du routage dans `vercel.json`, importez
+   `.epsylon/vercel-routing.mjs` dans `next.config` et essayez-le.
+5. Avec Postgres, gelez les écritures sur Vercel et suivez « Copy the data ».
+6. Lancez `epsylon deploy` avec `COOLIFY_DOMAIN` réglé sur le nom d'hôte de
+   production, sans `--wait` : il ne peut pas répondre depuis Coolify avant le
+   changement de DNS.
+7. Faites pointer le nom d'hôte vers le serveur (`A`, et `AAAA` si le serveur a
+   de l'IPv6) et supprimez les enregistrements Vercel.
+8. Lancez `epsylon status --probe <nom de production>` jusqu'à obtenir `ready`.
+9. Supprimez les crons Vercel et réactivez les tâches Coolify mises en pause.
+10. Gardez Vercel en marche jusqu'à ce que l'ancien TTL soit écoulé deux fois,
+    puis retirez-y le domaine ; remontez le TTL.
+
+Pour revenir en arrière, refaites pointer le DNS vers Vercel. Avec Postgres,
+les données écrites sur Coolify après la bascule doivent être recopiées.
+
 ## `check --strict` en CI
 
 Par défaut, `check` sort avec le code 0 quand chaque règle est `pass`,
@@ -322,8 +350,8 @@ vert. Un workflow GitHub Actions à copier est dans
 
 ## Ce que ce guide ne couvre pas
 
-Les enregistrements DNS, une source GitHub App et Dokploy sont hors de ce
-parcours. Epsylon ne copie pas non plus les données de la base : si Postgres est
+La modification des enregistrements DNS (voir « Bascule de la production »
+pour les étapes), une source GitHub App et Dokploy sont hors de ce parcours. Epsylon ne copie pas non plus les données de la base : si Postgres est
 détecté, `MIGRATION.md` (« Copy the data ») donne les étapes `pg_dump` et
 `pg_restore` et un contrôle du nombre de lignes à faire vous-même. Le TLS est assuré par le proxy de Coolify,
 qui termine `https://` pour `COOLIFY_DOMAIN`. Epsylon ne met pas ce proxy en
