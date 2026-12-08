@@ -34,6 +34,8 @@ node "$cli" plan --cwd "$work"
 POSTGRES_PASSWORD="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
 export POSTGRES_PASSWORD
 export DATABASE_URL="postgres://epsylon:${POSTGRES_PASSWORD}@postgres:5432/epsylon"
+# Inlined by next build into the prerendered home page: proves the Compose build argument (#91).
+export NEXT_PUBLIC_E2E_BUILD="e2e-$$-${RANDOM}"
 
 # --project-directory and -f as in the generated MIGRATION.md, so the runbook command is what gets tested.
 "${compose[@]}" up --build --detach --wait --wait-timeout 300
@@ -43,8 +45,8 @@ for attempt in $(seq 1 30); do
   if body="$("${compose[@]}" exec -T app wget -qO- http://127.0.0.1:3000/api/health 2>/dev/null)" \
     && [ "$body" = "ok" ]; then
     echo "ok - app answers and reaches Postgres (attempt $attempt)"
-    "${compose[@]}" exec -T app wget -qO- http://127.0.0.1:3000/ | grep -q "epsylon e2e"
-    echo "ok - home page renders"
+    "${compose[@]}" exec -T app wget -qO- http://127.0.0.1:3000/ | grep -q "epsylon e2e build=${NEXT_PUBLIC_E2E_BUILD}"
+    echo "ok - home page renders the NEXT_PUBLIC_* value passed at build time"
     exit 0
   fi
   sleep 2

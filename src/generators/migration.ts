@@ -1,5 +1,5 @@
 import type { ManifestV1 } from "../manifest/schema.js";
-import { type GeneratedFile, generateDockerFiles } from "./docker.js";
+import { buildTimeVariables, type GeneratedFile, generateDockerFiles } from "./docker.js";
 
 /** Runbook written next to the Docker artefacts. */
 export const MIGRATION_RELATIVE_PATH = ".epsylon/MIGRATION.md";
@@ -142,6 +142,22 @@ function environmentSection(manifest: ManifestV1): string {
         `| ${variable.name} | ${variable.required ? "yes" : "no"} | ${variable.secret ? "yes" : "no"} |`,
       );
     }
+  }
+  const buildTime = buildTimeVariables(manifest);
+  if (buildTime.length > 0) {
+    lines.push(
+      "",
+      `Read at build time: ${buildTime.map((name) => `\`${name}\``).join(", ")}. Next.js inlines \`NEXT_PUBLIC_*\` values during \`next build\`, so Compose passes them as build arguments. Set them before the build; changing one needs a new deployment, not only a restart.`,
+    );
+  }
+  const secretPublic = manifest.environment.variables.filter(
+    (variable) => variable.name.startsWith("NEXT_PUBLIC_") && variable.secret,
+  );
+  if (secretPublic.length > 0) {
+    lines.push(
+      "",
+      `Marked secret, so not passed to the build: ${secretPublic.map((variable) => `\`${variable.name}\``).join(", ")}. A \`NEXT_PUBLIC_*\` value ends up in the browser bundle, so it is not secret there; rename it without the prefix if the server alone needs it, or set \`secret: false\` in \`epsylon.yaml\` if it is public.`,
+    );
   }
   if (manifest.database.postgres.detected) {
     lines.push(

@@ -2,6 +2,28 @@
 
 All notable changes to the published npm package are documented here.
 
+## [0.2.0] - 2026-12-08
+
+`deploy` follows the deployment, works with private repositories, and passes `NEXT_PUBLIC_*` variables to the build; a new `status` command. Checked end to end on a live Coolify ([#72](https://github.com/Pretorya/Epsylon/issues/72)).
+
+### Added
+
+- `epsylon deploy --wait [--timeout <seconds>]` waits for the Coolify deployment to finish, then for the public URL to answer 2xx or 3xx, within one deadline (default 900 s). A failed or cancelled deployment, or the deadline, exits 1 with `DEPLOY_FAILED`. `data.wait` in JSON holds the deployment status and the probe result.
+- `epsylon status` shows the Coolify application of `epsylon.yaml`, its domains and its last deployment.
+- Private repositories through a Coolify deploy key: set `COOLIFY_PRIVATE_KEY_UUID` ([ADR-0007](docs/adr/0007-private-git-source.md)). A `https://github.com/owner/repo` URL is converted to SSH; on another host, give the SSH URL. The key is chosen when the application is created; `deploy` stops instead of switching an existing application between public and key.
+- `epsylon deploy --take-over-domain` moves the hostname from another Coolify resource (see Changed).
+- `plan` passes the non-secret `NEXT_PUBLIC_*` variables to `next build` as Docker build arguments, so client code sees their values.
+- French user documentation: `README.fr.md` and `docs/deploy.fr.md`.
+
+### Changed
+
+- **A hostname already used by another Coolify resource stops `deploy`** with `DEPLOY_PREREQUISITE`, naming that resource. 0.1 forced the override, which left two applications on the hostname and the old one kept answering. Pass `--take-over-domain` to force it; `deploy` then warns that the other resource still lists the hostname.
+
+### Fixed
+
+- An update right after a create no longer fails with `422` while Coolify has not loaded the compose file yet; it is retried without domains.
+- `deploy` reads the domain map Coolify returns in `docker_compose_domains`, so it no longer re-sends a domain that is already attached.
+
 ## [0.1.1] - 2026-12-07
 
 Fixes for `deploy` found on a live Coolify, a token leak in error messages, and two opt-in additions to `check`.
@@ -44,5 +66,6 @@ First usable release for migrating a Vercel-style Next.js app to Coolify on sove
 - Normalize duplicated `EPSYLON_GIT_REPOSITORY` values.
 - Send GitHub `owner/repo` slug to Coolify to avoid doubled clone URLs.
 
+[0.2.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.2.0
 [0.1.1]: https://github.com/Pretorya/Epsylon/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.1.0

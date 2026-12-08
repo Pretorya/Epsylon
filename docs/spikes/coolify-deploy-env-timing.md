@@ -70,4 +70,6 @@ The first attempt failed with `Coolify API 422` on create: since 0.1 (#53)
 
 Needs a pushed app prepared once with `prepare`, the usual `COOLIFY_*` and
 `EPSYLON_GIT_*` variables (or `~/.epsylon-coolify.env`), and Node 24. The token
-is never printed. #74 and the 0.2 dogfood (#72) can run it as is.
+is never printed. It now also checks `deploy --wait`, `status`, build-time
+`NEXT_PUBLIC_*`, and a deploy key: see the
+[0.2 dogfood runbook](../dogfood/coolify-0.2-runbook.md).

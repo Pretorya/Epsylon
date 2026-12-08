@@ -14,6 +14,9 @@ export const GIT_REPOSITORY_ENV = "EPSYLON_GIT_REPOSITORY";
 /** Branch Coolify checks out. Not stored in the manifest. */
 export const GIT_BRANCH_ENV = "EPSYLON_GIT_BRANCH";
 
+/** Uuid of a private key already stored in Coolify (ADR-0007). Selects the deploy-key route. */
+export const PRIVATE_KEY_ENV = "COOLIFY_PRIVATE_KEY_UUID";
+
 /** Compose path inside the clone. Coolify resolves it from `base_directory` `/`. */
 export const COOLIFY_COMPOSE_LOCATION = `/${COMPOSE_RELATIVE_PATH}`;
 
@@ -115,14 +118,19 @@ export function publicHttpsUrl(raw: string): string {
 }
 
 /**
- * `createRepository` goes to `POST /applications/public`, which accepts only a URL and turns a
- * github.com URL into `owner/repo` itself. `repository` goes to `PATCH /applications/{uuid}`,
- * which stores the value as given, so a github.com URL must already be `owner/repo` there.
+ * Public route: `createRepository` goes to `POST /applications/public`, which accepts only a URL
+ * and turns a github.com URL into `owner/repo` itself. `repository` goes to
+ * `PATCH /applications/{uuid}`, which stores the value as given, so a github.com URL must already
+ * be `owner/repo` there.
+ *
+ * Deploy-key route (`COOLIFY_PRIVATE_KEY_UUID` set, ADR-0007): Coolify clones over SSH and stores
+ * the value as given, so both fields carry the SSH form.
  */
 export function requireGitSource(env: NodeJS.ProcessEnv): {
   repository: string;
   createRepository: string;
   branch: string;
+  privateKeyUuid: string | undefined;
 } {
   const repository = blankToUndefined(env[GIT_REPOSITORY_ENV]);
   const branch = blankToUndefined(env[GIT_BRANCH_ENV]);
@@ -132,14 +140,53 @@ export function requireGitSource(env: NodeJS.ProcessEnv): {
   ].filter((name): name is string => name !== undefined);
   if (missing.length > 0 || repository === undefined || branch === undefined) {
     throw new DeployPrerequisiteError(
-      `Set ${missing.join(" and ")}. Coolify clones this public repository to build the application.`,
+      `Set ${missing.join(" and ")}. Coolify clones this repository to build the application.`,
     );
+  }
+  const privateKeyUuid = blankToUndefined(env[PRIVATE_KEY_ENV]);
+  if (privateKeyUuid !== undefined) {
+    const ssh = gitRepositoryForDeployKey(repository);
+    return { repository: ssh, createRepository: ssh, branch, privateKeyUuid };
   }
   return {
     repository: gitRepositoryForCoolify(repository),
     createRepository: gitRepositoryUrlForCreate(repository),
     branch,
+    privateKeyUuid: undefined,
   };
+}
+
+/**
+ * SSH clone URL for the deploy-key route (ADR-0007). SSH forms pass through; a github.com HTTPS
+ * URL or a bare `owner/repo` becomes `git@github.com:owner/repo.git`. HTTPS on another host is
+ * refused: Epsylon does not guess that host's SSH user or port.
+ */
+export function gitRepositoryForDeployKey(repository: string): string {
+  const normalized = normalizeGitRepository(repository);
+  if (/^[A-Za-z0-9._-]+@[^:/\s]+:\S+$/.test(normalized) || normalized.startsWith("ssh://")) {
+    return normalized;
+  }
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(normalized)) {
+    return `git@github.com:${normalized.replace(/\.git$/i, "")}.git`;
+  }
+  let url: URL | undefined;
+  try {
+    url = new URL(normalized);
+  } catch {
+    url = undefined;
+  }
+  if (url !== undefined && url.hostname.toLowerCase() === "github.com") {
+    const slug = url.pathname
+      .replace(/^\/+/, "")
+      .replace(/\/+$/, "")
+      .replace(/\.git$/i, "");
+    if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(slug)) {
+      return `git@github.com:${slug}.git`;
+    }
+  }
+  throw new DeployPrerequisiteError(
+    `With ${PRIVATE_KEY_ENV}, set ${GIT_REPOSITORY_ENV} to the SSH clone URL (for example git@host:owner/repo.git). Epsylon converts only github.com HTTPS URLs.`,
+  );
 }
 
 /** A clone URL for create. A bare `owner/repo` is read as a github.com repository. */

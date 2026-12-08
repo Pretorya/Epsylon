@@ -1,27 +1,190 @@
-import { describe, expect, it } from "vitest";
-import { CoolifyClient } from "../src/targets/coolify/index.js";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { generateDockerFiles } from "../src/generators/docker.js";
+import { writeManifestFile } from "../src/manifest/document.js";
+import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
+import { CoolifyClient, CoolifyTarget } from "../src/targets/coolify/index.js";
 
 /**
- * Hits a real Coolify only when a person opts in.
- * Set EPSYLON_COOLIFY_INTEGRATION=1, COOLIFY_URL, and COOLIFY_TOKEN.
- * The test lists projects. It does not create a service.
+ * Hits a real Coolify only when a person opts in (issue #74). `pnpm test:coolify` sets
+ * EPSYLON_COOLIFY_INTEGRATION=1; the rest comes from the environment:
+ *
+ * - COOLIFY_URL, COOLIFY_TOKEN: enough for the read-only test.
+ * - EPSYLON_INTEGRATION_DOMAIN, EPSYLON_GIT_REPOSITORY, EPSYLON_GIT_BRANCH: the lifecycle test.
+ *   The domain must be dedicated to this test: a create takes the hostname over
+ *   (force_domain_override), so COOLIFY_DOMAIN of a real application is never used. The branch
+ *   must already hold `.epsylon/` with a Compose service named `app` (the dogfood app does).
+ * - COOLIFY_PROJECT_UUID / COOLIFY_SERVER_UUID when the token sees several.
+ *
+ * The lifecycle test creates an application, updates it, and deletes it, even when an
+ * assertion fails. The token needs the read, write, deploy, and delete permissions; the test
+ * checks `delete` first and creates nothing without it. It never prints the token or a secret.
  */
-const token = process.env.COOLIFY_TOKEN;
-const apiUrl = process.env.COOLIFY_URL;
-const enabled =
-  process.env.EPSYLON_COOLIFY_INTEGRATION === "1" &&
-  token !== undefined &&
-  token !== "" &&
-  apiUrl !== undefined &&
-  apiUrl !== "";
+const env = process.env;
+const optedIn = env.EPSYLON_COOLIFY_INTEGRATION === "1";
+const hasApi = filled(env.COOLIFY_URL) && filled(env.COOLIFY_TOKEN);
+const hasSource =
+  filled(env.EPSYLON_INTEGRATION_DOMAIN) &&
+  filled(env.EPSYLON_GIT_REPOSITORY) &&
+  filled(env.EPSYLON_GIT_BRANCH);
+/** The environment `deploy` sees: COOLIFY_DOMAIN is always the dedicated test hostname. */
+const deployEnv: NodeJS.ProcessEnv = { ...env, COOLIFY_DOMAIN: env.EPSYLON_INTEGRATION_DOMAIN };
+const CHECK_VARIABLE = "EPSYLON_INTEGRATION_CHECK";
+const STARTED = ["queued", "in_progress", "finished"];
 
-describe.skipIf(!enabled)("Coolify API integration", () => {
+function filled(value: string | undefined): value is string {
+  return value !== undefined && value.trim() !== "";
+}
+
+function client(): CoolifyClient {
+  return new CoolifyClient({ apiUrl: env.COOLIFY_URL ?? "", token: env.COOLIFY_TOKEN ?? "" });
+}
+
+describe.skipIf(!(optedIn && hasApi))("Coolify API integration", () => {
   it("lists projects with the configured token", async () => {
-    if (token === undefined || apiUrl === undefined) {
-      throw new Error("COOLIFY_TOKEN and COOLIFY_URL are required");
-    }
-    const client = new CoolifyClient({ apiUrl, token });
-    const projects = await client.listProjects();
+    const projects = await client().listProjects();
     expect(Array.isArray(projects)).toBe(true);
   });
 });
+
+describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", () => {
+  const created: string[] = [];
+
+  afterAll(async () => {
+    for (const uuid of created) {
+      try {
+        await client().deleteApplication(uuid);
+      } catch (error) {
+        // Leave a trace without failing the run twice; the uuid is not a secret.
+        console.error(`Could not delete Coolify application ${uuid}: ${String(error)}`);
+      }
+    }
+  });
+
+  it("creates, updates, and deletes an application", { timeout: 180_000 }, async () => {
+    // Refuse to create what this run could not delete. Coolify checks the token's `delete`
+    // ability before it looks the uuid up: 403 means no permission, 404 means it is there.
+    await expectDeletePermission();
+    const cwd = projectDirectory();
+    const manifest = lifecycleManifest();
+    const target = new CoolifyTarget();
+    const first = `create-${Date.now()}`;
+
+    const create = await target.deploy({
+      cwd,
+      manifest,
+      env: { ...deployEnv, [CHECK_VARIABLE]: first },
+    });
+    created.push(create.serviceUuid);
+    expect(create.created).toBe(true);
+    expect(create.deploymentUuid).toEqual(expect.any(String));
+    await expectEnv(create.serviceUuid, first);
+    await expectStarted(target, manifest, cwd, create.deploymentUuid);
+
+    const second = `update-${Date.now()}`;
+    manifest.target.coolify.applicationUuid = create.serviceUuid;
+    const update = await target.deploy({
+      cwd,
+      manifest,
+      env: { ...deployEnv, [CHECK_VARIABLE]: second },
+    });
+    expect(update.created).toBe(false);
+    expect(update.serviceUuid).toBe(create.serviceUuid);
+    expect(update.deploymentUuid).toEqual(expect.any(String));
+    await expectEnv(update.serviceUuid, second);
+    await expectStarted(target, manifest, cwd, update.deploymentUuid);
+
+    const last = await target.lastDeployment({ cwd, manifest, env: deployEnv }, update.serviceUuid);
+    expect(last?.deploymentUuid).toEqual(expect.any(String));
+
+    await client().deleteApplication(create.serviceUuid);
+    created.length = 0;
+    // Coolify deletes in a queued job: poll for up to a minute.
+    expect(await gone(create.serviceUuid, 60_000)).toBe(true);
+  });
+
+  async function expectDeletePermission(): Promise<void> {
+    try {
+      await client().deleteApplication("epsylon-permission-probe");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.startsWith("Coolify API 404")) {
+        return;
+      }
+      throw new Error(
+        `The Coolify token cannot delete applications, so this test would leave one behind. Give the token the read, write, deploy, and delete permissions. (${message})`,
+      );
+    }
+  }
+
+  async function gone(uuid: string, withinMs: number): Promise<boolean> {
+    const deadline = Date.now() + withinMs;
+    for (;;) {
+      if ((await client().findApplication(uuid)) === null) {
+        return true;
+      }
+      if (Date.now() > deadline) {
+        return false;
+      }
+      await new Promise((done) => setTimeout(done, 3_000));
+    }
+  }
+
+  async function expectEnv(uuid: string, value: string): Promise<void> {
+    const envs = await client().listEnvs(uuid);
+    const entry = envs.find((item) => item.key === CHECK_VARIABLE);
+    expect(entry, `${CHECK_VARIABLE} on application ${uuid}`).toBeDefined();
+    if (entry?.value !== null) {
+      expect(entry?.value).toBe(value);
+    }
+  }
+
+  async function expectStarted(
+    target: CoolifyTarget,
+    manifest: ManifestV1,
+    cwd: string,
+    deploymentUuid: string | null,
+  ): Promise<void> {
+    expect(deploymentUuid).not.toBeNull();
+    const status = await target.deploymentStatus(
+      { cwd, manifest, env: deployEnv },
+      deploymentUuid ?? "",
+    );
+    expect(STARTED).toContain(status);
+  }
+});
+
+function lifecycleManifest(): ManifestV1 {
+  return manifestV1Schema.parse({
+    schemaVersion: 1,
+    project: { name: `epsylon-integration-${Date.now()}`, root: "." },
+    stack: { framework: "nextjs", nextVersion: null, packageManager: "pnpm" },
+    database: { postgres: { detected: false, hints: { envVarNames: [] } } },
+    environment: { variables: [{ name: CHECK_VARIABLE, required: true, secret: false }] },
+    compliance: { hosting: { region: null } },
+    vercel: {
+      projectDetected: false,
+      crons: [],
+      edge: { edgeRoutes: [], middleware: false },
+      images: { usesNextImage: false },
+      cache: { isrSignals: [], unstableCache: false },
+      vendorServices: [],
+      routing: { redirects: [], headers: [] },
+    },
+    target: { coolify: { apiUrl: null, teamSlug: null, applicationUuid: null } },
+  });
+}
+
+/** `deploy` reads `.epsylon/` locally for the service name; Coolify builds from the git branch. */
+function projectDirectory(): string {
+  const cwd = mkdtempSync(join(tmpdir(), "epsylon-integration-"));
+  const manifest = lifecycleManifest();
+  writeManifestFile(join(cwd, "epsylon.yaml"), manifest);
+  mkdirSync(join(cwd, ".epsylon"));
+  for (const file of generateDockerFiles(manifest)) {
+    writeFileSync(join(cwd, file.relativePath), file.contents, "utf8");
+  }
+  return cwd;
+}
