@@ -1,6 +1,6 @@
 {
   "name": "epsylon",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Migrate a Vercel-hosted Next.js app to sovereign European infrastructure with Coolify, compliant by default.",
   "license": "Apache-2.0",
   "repository": {
