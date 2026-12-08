@@ -322,7 +322,9 @@ vert. Un workflow GitHub Actions à copier est dans
 
 ## Ce que ce guide ne couvre pas
 
-Les enregistrements DNS, une source GitHub App, Dokploy et la copie des données
-de la base sont hors de ce parcours. Le TLS est assuré par le proxy de Coolify,
+Les enregistrements DNS, une source GitHub App et Dokploy sont hors de ce
+parcours. Epsylon ne copie pas non plus les données de la base : si Postgres est
+détecté, `MIGRATION.md` (« Copy the data ») donne les étapes `pg_dump` et
+`pg_restore` et un contrôle du nombre de lignes à faire vous-même. Le TLS est assuré par le proxy de Coolify,
 qui termine `https://` pour `COOLIFY_DOMAIN`. Epsylon ne met pas ce proxy en
 place.

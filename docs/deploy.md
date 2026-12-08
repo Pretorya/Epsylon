@@ -308,7 +308,9 @@ to copy is in [ci/github-actions.md](ci/github-actions.md).
 
 ## What this guide does not do
 
-DNS records, a GitHub App source, Dokploy, and copying database data are
-outside this flow. TLS is the Coolify proxy
+DNS records, a GitHub App source, and Dokploy are outside this flow. Epsylon
+does not copy database data either: with a detected Postgres, `MIGRATION.md`
+("Copy the data") gives the `pg_dump` and `pg_restore` steps and a row count
+check to run yourself. TLS is the Coolify proxy
 terminating `https://` for `COOLIFY_DOMAIN`. Epsylon does not provision that
 proxy.
