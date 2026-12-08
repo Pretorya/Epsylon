@@ -224,3 +224,28 @@ describe("CoolifyClient application domains", () => {
     expect(await domainsOf({ fqdn: null, docker_compose_domains: { app: 1 } })).toEqual([]);
   });
 });
+
+describe("CoolifyClient clone method", () => {
+  async function keyOf(application: Record<string, unknown>): Promise<boolean | undefined> {
+    const client = clientWith({
+      status: 200,
+      body: JSON.stringify({ uuid: "app", ...application }),
+    });
+    return (await client.findApplication("app"))?.clonesWithDeployKey;
+  }
+
+  it("reads a deploy key from the SSH repository Coolify stores (private_key_id is hidden)", async () => {
+    expect(await keyOf({ git_repository: "git@github.com:acme/private.git" })).toBe(true);
+    expect(await keyOf({ git_repository: "ssh://git@gitlab.example.com/acme/app.git" })).toBe(true);
+  });
+
+  it("treats owner/repo, HTTPS or a missing repository as a public clone", async () => {
+    expect(await keyOf({ git_repository: "acme/public" })).toBe(false);
+    expect(await keyOf({ git_repository: "https://github.com/acme/public.git" })).toBe(false);
+    expect(await keyOf({})).toBe(false);
+  });
+
+  it("still honours private_key_id when Coolify returns it", async () => {
+    expect(await keyOf({ private_key_id: 3, git_repository: "acme/app" })).toBe(true);
+  });
+});

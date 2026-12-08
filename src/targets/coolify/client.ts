@@ -49,8 +49,12 @@ export interface CoolifyDeployment {
 export interface CoolifyApplication {
   uuid: string;
   domains: readonly string[];
-  /** Coolify's numeric id of the private key the application clones with; `null` for public. */
-  privateKeyId: number | null;
+  /**
+   * The application clones through a deploy key. `GET /applications/{uuid}` hides
+   * `private_key_id`, so this reads `git_repository`: the deploy key route stores the SSH URL,
+   * the public route stores `owner/repo` or an HTTPS URL.
+   */
+  clonesWithDeployKey: boolean;
 }
 
 export interface CoolifyClientOptions {
@@ -283,8 +287,19 @@ function parseApplication(body: unknown): CoolifyApplication {
   if (!isRecord(body)) {
     throw new DeployFailedError("Coolify did not return an application uuid.");
   }
-  const privateKeyId = typeof body.private_key_id === "number" ? body.private_key_id : null;
-  return { uuid, domains: applicationDomains(body), privateKeyId };
+  return {
+    uuid,
+    domains: applicationDomains(body),
+    clonesWithDeployKey: clonesWithDeployKey(body),
+  };
+}
+
+function clonesWithDeployKey(body: Record<string, unknown>): boolean {
+  if (typeof body.private_key_id === "number") {
+    return true;
+  }
+  const repository = body.git_repository;
+  return typeof repository === "string" && /^(?:ssh:\/\/|[\w.-]+@)/.test(repository.trim());
 }
 
 /** `fqdn` and `docker_compose_domains` are the domain fields on an application. There is no `domains` array. */
