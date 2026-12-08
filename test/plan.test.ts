@@ -1,6 +1,7 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { MANIFEST_MISSING } from "../src/commands/plan.js";
 import { generatePlanFiles } from "../src/generators/migration.js";
@@ -64,6 +65,38 @@ describe("epsylon plan", () => {
       "docker-compose.yml",
       "MIGRATION.md",
     ]);
+  });
+
+  it("writes vercel-routing.mjs for the edge fixture, and the module loads", async () => {
+    const cwd = copyFixture("next-edge-middleware");
+    await run("init", "--cwd", cwd);
+    const json = await run("plan", "--cwd", cwd, "--json");
+    expect(json.exitCode).toBe(0);
+    const outputs = (JSON.parse(json.stdout) as { data: { outputs: string[] } }).data.outputs;
+    expect(outputs.map((output) => output.split("/").at(-1))).toEqual([
+      "Dockerfile",
+      "docker-compose.yml",
+      "vercel-routing.mjs",
+      "MIGRATION.md",
+    ]);
+    const routing = (await import(
+      pathToFileURL(join(cwd, ".epsylon/vercel-routing.mjs")).href
+    )) as {
+      redirects: () => Promise<unknown>;
+      headers: () => Promise<unknown>;
+      rewrites: () => Promise<unknown>;
+    };
+    expect(await routing.redirects()).toEqual([
+      { source: "/old", destination: "/new", permanent: false },
+    ]);
+    expect(await routing.headers()).toEqual([
+      { source: "/(.*)", headers: [{ key: "X-Frame-Options", value: "DENY" }] },
+    ]);
+    expect(await routing.rewrites()).toEqual([
+      { source: "/blog/:slug", destination: "/posts/:slug" },
+    ]);
+    const runbook = readFileSync(join(cwd, ".epsylon/MIGRATION.md"), "utf8");
+    expect(runbook).toContain("1 redirects, 1 headers, 1 rewrites");
   });
 
   it("writes a blocking section for the kv fixture", async () => {

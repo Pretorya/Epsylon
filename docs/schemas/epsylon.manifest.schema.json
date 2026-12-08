@@ -360,6 +360,18 @@
                   "$ref": "#/$defs/__schema0"
                 }
               }
+            },
+            "rewrites": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/__schema0"
+                }
+              }
             }
           },
           "required": [

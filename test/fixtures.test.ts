@@ -89,6 +89,7 @@ describe("golden fixtures", () => {
           headers: [{ key: "X-Frame-Options", value: "DENY" }],
         },
       ],
+      rewrites: [{ source: "/blog/:slug", destination: "/posts/:slug" }],
     });
     expect(read(scenario, "package.json")).not.toContain("pg");
     expect(read(scenario, "package.json")).not.toContain("@vercel/");
