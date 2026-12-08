@@ -139,6 +139,10 @@ export async function runDeploy(
         domains: [...result.domains],
         deploymentUuid: result.deploymentUuid,
         domainConflicts: [...result.domainConflicts],
+        crons: {
+          tasks: result.crons.tasks.map((task) => ({ ...task })),
+          warnings: [...result.crons.warnings],
+        },
       };
       if (envFile !== undefined && options.envFile !== undefined) {
         data.envFile = {
@@ -154,6 +158,7 @@ export async function runDeploy(
           probe: { url: waited.probe.url, status: waited.probe.status },
         };
       }
+      writeCronWarnings(io, result);
       writeJsonEnvelope(io, { command: "deploy", status: "success", data });
     }
     return EXIT_SUCCESS;
@@ -194,10 +199,23 @@ function writeHuman(io: ProgramIO, result: TargetDeployResult): void {
   if (result.created) {
     io.writeOut(`Saved target.coolify.applicationUuid in ${MANIFEST_FILENAME}.\n`);
   }
+  for (const task of result.crons.tasks) {
+    if (task.action !== "unchanged") {
+      const verb = task.action.charAt(0).toUpperCase() + task.action.slice(1);
+      io.writeOut(`${verb} scheduled task for cron ${task.path} (${task.schedule}).\n`);
+    }
+  }
   for (const conflict of result.domainConflicts) {
     io.writeErr(
       `Warning: ${conflict}. Coolify routes the hostname to both until you remove it there.\n`,
     );
+  }
+  writeCronWarnings(io, result);
+}
+
+function writeCronWarnings(io: ProgramIO, result: TargetDeployResult): void {
+  for (const warning of result.crons.warnings) {
+    io.writeErr(`Warning: ${warning}\n`);
   }
 }
 

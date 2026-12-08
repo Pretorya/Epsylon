@@ -68,7 +68,7 @@ changer une demande un nouveau déploiement, pas seulement un redémarrage.
 
 | Variable | Obligatoire | Rôle |
 | --- | --- | --- |
-| `COOLIFY_TOKEN` | oui | Jeton d'API (`Authorization: Bearer`). Jamais copié sur l'application. |
+| `COOLIFY_TOKEN` | oui | Jeton d'API (`Authorization: Bearer`) avec les droits **read, write et deploy**. Jamais copié sur l'application. |
 | `COOLIFY_URL` | si `target.coolify.apiUrl` vaut `null` | Origine de Coolify, par exemple `https://coolify.example.com`. Le client ajoute `/api/v1`. |
 | `COOLIFY_DOMAIN` | oui | Nom d'hôte public. Un nom seul devient `https://`. Un chemin est refusé. |
 | `EPSYLON_GIT_REPOSITORY` | oui | URL git que Coolify clone. Avec une clé de déploiement, la forme SSH (une URL HTTPS github.com est convertie). |
@@ -209,6 +209,39 @@ supprime pas l'ancien service.
 Coolify v4 peut renvoyer un identifiant alphanumérique en minuscules ou un UUID
 RFC. Les deux formes sont enregistrées dans `target.coolify.applicationUuid`.
 
+## Crons Vercel (tâches planifiées)
+
+Pour chaque entrée de `vercel.crons`, `deploy` maintient une tâche planifiée
+Coolify sur l'application ([ADR-0009](adr/0009-vercel-crons-as-coolify-scheduled-tasks.md)).
+Chaque exécution appelle le chemin depuis le conteneur `app`, comme Vercel :
+
+```text
+wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0.0.1:3000/api/cron'
+```
+
+- La tâche s'appelle `epsylon cron <chemin>` et garde la fréquence Vercel. Une
+  requête en échec (4xx, 5xx) marque l'exécution en échec dans Coolify.
+- `deploy` synchronise les tâches une fois le déploiement lancé : il crée
+  celles qui manquent, met à jour une fréquence modifiée et supprime ses
+  tâches dont le chemin a quitté `vercel.json`. Il ne touche jamais aux tâches
+  créées à la main et ne réactive jamais une tâche mise en pause par vous ou
+  désactivée par Coolify.
+- `init` déclare `CRON_SECRET` comme secret facultatif quand il y a des crons.
+  Définissez-le (dans le shell ou avec `--env-file`) si les routes vérifient
+  l'en-tête.
+- Coolify applique les fréquences dans le fuseau horaire du serveur ; Vercel
+  utilise UTC. `deploy` prévient quand le serveur n'est pas en UTC.
+- Une fréquence qui n'a pas cinq champs, un chemin avec un guillemet, une
+  barre oblique inverse ou une espace, ou un chemin de plus de 165 caractères
+  environ arrête `deploy` avant tout appel.
+- Si la synchronisation échoue après le lancement du déploiement, `deploy`
+  sort en erreur 1 en nommant le déploiement ; relancez-le pour terminer.
+- Les exécutions ont besoin de `wget` dans l'image. L'image générée
+  `node:22-alpine` l'a ; gardez-le si vous remplacez le Dockerfile.
+
+Avec `--json`, `data.crons` contient `tasks` (`path`, `schedule`, `taskUuid`,
+`action` : `created`, `updated`, `unchanged` ou `deleted`) et `warnings`.
+
 ## `status`
 
 `epsylon status` lit l'application enregistrée dans
@@ -220,11 +253,13 @@ faut que `COOLIFY_TOKEN` et l'URL de Coolify (`COOLIFY_URL` ou
 Coolify application svg06wty5jjopcsdtjactbcn.
 Domains: https://app.example.com
 Last deployment: gbobed72wcfngzg2l8lptaik (finished, 2026-12-07T14:20:00Z)
+Cron /api/cron (0 5 * * *): enabled, last run success
 ```
 
-Avec `--json`, `data` contient `applicationUuid`, `domains` et
-`lastDeployment` (`deploymentUuid`, `status`, `createdAt`, ou `null` avant le
-premier déploiement). Sans identifiant enregistré, la commande s'arrête avec
+Avec `--json`, `data` contient `applicationUuid`, `domains`, `lastDeployment`
+(`deploymentUuid`, `status`, `createdAt`, ou `null` avant le premier
+déploiement) et `crons` : les tâches planifiées d'Epsylon avec `enabled`,
+`consecutiveFailures`, `disabledReason` et `lastRun`. Sans identifiant enregistré, la commande s'arrête avec
 `DEPLOY_PREREQUISITE` ; une application que Coolify n'a plus donne
 `DEPLOY_FAILED`.
 

@@ -177,13 +177,19 @@ function cronSection(manifest: ManifestV1): string {
     return "No Vercel crons were detected.\n";
   }
   const lines = [
-    "Vercel crons do not run in the generated Compose file. Schedule an external job that calls the path.",
+    "`epsylon deploy` keeps one Coolify scheduled task per cron, named `epsylon cron <path>`. Each run calls `GET <path>` inside the `app` container with `Authorization: Bearer $CRON_SECRET`, as Vercel does. Coolify evaluates the schedule in the server's time zone; Vercel uses UTC, and `deploy` warns when they differ.",
     "",
     "| Path | Schedule |",
     "| --- | --- |",
   ];
   for (const cron of manifest.vercel.crons) {
     lines.push(`| ${cron.path} | ${cron.schedule} |`);
+  }
+  if (!manifest.environment.variables.some((variable) => variable.name === "CRON_SECRET")) {
+    lines.push(
+      "",
+      "`CRON_SECRET` is not in `epsylon.yaml`. If the routes check the header, add it under `environment.variables` with `secret: true`, or rerun `epsylon init --force`.",
+    );
   }
   return `${lines.join("\n")}\n`;
 }
