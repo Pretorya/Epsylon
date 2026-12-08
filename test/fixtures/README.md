@@ -12,7 +12,7 @@ Package manager comes from the lockfile. `next` version comes from
 | Fixture | Next | Manager | What it is for |
 | --- | --- | --- | --- |
 | `next-postgres-vercel-minimal` | 15.1.0 | pnpm | In-scope stack: Next.js, Postgres, env names, empty Vercel project |
-| `next-edge-middleware` | 15.2.0 | npm | Edge route, middleware, `next/image`, ISR, redirects and headers |
+| `next-edge-middleware` | 15.2.0 | npm | Edge route, middleware, `next/image`, ISR, redirects, headers and rewrites |
 | `next-vercel-kv-blocking` | 15.0.0 | yarn | `@vercel/kv` (blocking) and `@vercel/analytics` (advisory), plus a cron |
 
 There is no non-Next.js fixture. Unsupported-stack cases belong with the stack detector.
@@ -36,7 +36,7 @@ Edge and routing, without Postgres or vendor packages.
 - `app/og/route.ts` contains `export const runtime = "edge"`
 - `app/page.tsx` imports `next/image` and exports `revalidate`
 - `lib/posts.ts` calls `unstable_cache`
-- `vercel.json` has one redirect (`/old` → `/new`) and one `X-Frame-Options` header
+- `vercel.json` has one redirect (`/old` → `/new`), one `X-Frame-Options` header, and one rewrite (`/blog/:slug` → `/posts/:slug`)
 - No cron, no `.env.example`, no `pg`, no `@vercel/*`
 
 Intended signals: `edge.middleware` true, `edge.edgeRoutes` includes `app/og/route.ts`, `images.usesNextImage` true, `cache.unstableCache` true, `cache.isrSignals` includes `app/page.tsx`, routing copied from `vercel.json`, `database.postgres.detected` false.

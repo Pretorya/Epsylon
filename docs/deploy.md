@@ -29,7 +29,7 @@ epsylon deploy
 | Command | Result |
 | --- | --- |
 | `init` | Writes `epsylon.yaml`. Refuses a repository that is not Next.js. `--force` overwrites an existing manifest. |
-| `plan` | Writes `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, and `.epsylon/MIGRATION.md`. Secret values are not written. |
+| `plan` | Writes `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, and `.epsylon/MIGRATION.md`, plus `.epsylon/vercel-routing.mjs` when `vercel.json` has redirects, headers or rewrites (import it in `next.config`, see `MIGRATION.md`). Secret values are not written. |
 | `check` | Evaluates the bundled rules and prints a report. `--report` also writes `.epsylon/COMPLIANCE.md`. |
 | `deploy` | Creates or updates one Coolify application and saves its uuid. |
 | `status` | Reads the saved application and its last deployment. Changes nothing. |
@@ -66,7 +66,7 @@ Set these in the process environment. None of them are written to
 
 | Variable | Required | Role |
 | --- | --- | --- |
-| `COOLIFY_TOKEN` | yes | API token (`Authorization: Bearer`). Never copied onto the application. |
+| `COOLIFY_TOKEN` | yes | API token (`Authorization: Bearer`) with the **read, write and deploy** abilities. Never copied onto the application. |
 | `COOLIFY_URL` | when `target.coolify.apiUrl` is null | Coolify origin, for example `https://coolify.example.com`. The client appends `/api/v1`. |
 | `COOLIFY_DOMAIN` | yes | Public hostname. A bare hostname becomes `https://`. A path is rejected. |
 | `EPSYLON_GIT_REPOSITORY` | yes | Git URL Coolify clones. With a deploy key, the SSH form (a github.com HTTPS URL is converted). |
@@ -86,6 +86,30 @@ is locked in Coolify (`is_shown_once`). The lock is permanent. `COOLIFY_TOKEN`
 is skipped even if the manifest lists it. A detected Postgres database also
 needs `POSTGRES_PASSWORD`. A missing required value stops the command before
 any create call.
+
+### Values from a file (`--env-file`)
+
+`--env-file <path>` reads the values from a dotenv file instead of the shell,
+for example the output of `vercel env pull`:
+
+```bash
+vercel env pull .env.production --environment=production
+epsylon deploy --env-file .env.production --wait
+```
+
+- Only the names in `environment.variables` (and `POSTGRES_PASSWORD` with a
+  detected Postgres) are read. Other names, `COOLIFY_*` included, are ignored
+  and listed on stderr by name; the API settings still come from the shell.
+- A non-empty value already set in the shell wins over the file.
+- The file uses `KEY=value`, optional `export`, `#` comments, single quotes
+  (literal) and double quotes (`\n` escapes, several lines). A malformed line
+  stops the command before any call, with its line number. Values are never
+  printed.
+- The path is relative to the current directory, not to `--cwd`.
+- **Keep the file out of git.** `deploy` warns when git tracks it: the values
+  are then in the repository history, so rotate them.
+- With `--json`, `data.envFile` lists `used` and `ignored` names and
+  `trackedByGit`.
 
 ## Private repository (deploy key)
 
@@ -154,6 +178,11 @@ names the deployment so you can read its logs in Coolify. With `--json`,
 epsylon deploy --wait --timeout 600
 ```
 
+Reads from the Coolify API (`GET`) are tried up to three times, 1 s then 2 s
+apart, when the connection fails or Coolify answers 5xx; the error then says
+how many attempts were made. Writes (`POST`, `PATCH`, `DELETE`) are sent once:
+Coolify may have applied one whose answer was lost, so rerun `deploy` instead.
+
 ### Hostname already used
 
 When `COOLIFY_DOMAIN` is attached to another Coolify resource, Coolify answers
@@ -171,6 +200,37 @@ old service.
 Coolify v4 may return a lowercase alphanumeric application id or an RFC UUID.
 Both forms are saved in `target.coolify.applicationUuid`.
 
+## Vercel crons (scheduled tasks)
+
+For each entry of `vercel.crons`, `deploy` keeps one Coolify scheduled task on
+the application ([ADR-0009](adr/0009-vercel-crons-as-coolify-scheduled-tasks.md)).
+Each run calls the path inside the `app` container, as Vercel does:
+
+```text
+wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0.0.1:3000/api/cron'
+```
+
+- The task is named `epsylon cron <path>` and keeps the Vercel schedule. A
+  failed request (4xx, 5xx) marks the run failed in Coolify.
+- `deploy` syncs the tasks after it starts the deployment: it creates the
+  missing ones, updates a changed schedule, and deletes its tasks whose path
+  left `vercel.json`. It never touches tasks created by hand, and never
+  re-enables a task you paused or Coolify disabled.
+- `init` declares `CRON_SECRET` as an optional secret when there are crons.
+  Set it (in the shell or with `--env-file`) if the routes check the header.
+- Coolify runs the schedules in the server's time zone; Vercel uses UTC.
+  `deploy` warns when the server is not on UTC.
+- A schedule that is not five fields, a path with a quote, a backslash or a
+  space, or a path longer than about 165 characters stops `deploy` before any
+  call.
+- If the sync fails after the deployment started, `deploy` exits 1 and names
+  the deployment; run it again to finish the sync.
+- The runs need `wget` in the image. The generated `node:22-alpine` image has
+  it; keep it if you replace the Dockerfile.
+
+With `--json`, `data.crons` holds `tasks` (`path`, `schedule`, `taskUuid`,
+`action`: `created`, `updated`, `unchanged` or `deleted`) and `warnings`.
+
 ## `status`
 
 `epsylon status` reads the application saved in
@@ -182,12 +242,76 @@ Both forms are saved in `target.coolify.applicationUuid`.
 Coolify application svg06wty5jjopcsdtjactbcn.
 Domains: https://app.example.com
 Last deployment: gbobed72wcfngzg2l8lptaik (finished, 2026-12-07T14:20:00Z)
+Cron /api/cron (0 5 * * *): enabled, last run success
 ```
 
-With `--json`, `data` holds `applicationUuid`, `domains`, and `lastDeployment`
-(`deploymentUuid`, `status`, `createdAt`, or `null` before the first deployment).
+With `--json`, `data` holds `applicationUuid`, `domains`, `lastDeployment`
+(`deploymentUuid`, `status`, `createdAt`, or `null` before the first deployment),
+and `crons`: Epsylon's scheduled tasks with `enabled`, `consecutiveFailures`,
+`disabledReason` and `lastRun`.
 Without a saved uuid the command stops with `DEPLOY_PREREQUISITE`; an
 application Coolify no longer has is `DEPLOY_FAILED`.
+
+### `status --probe`: is the hostname ready?
+
+`--probe` checks a hostname before and after you move DNS. With no value it
+probes the application's first domain; `--probe shop.example.com` probes
+another one, for example the production domain still on Vercel.
+
+```bash
+epsylon status --probe shop.example.com
+```
+
+```text
+Probe shop.example.com: ready.
+  DNS: 203.0.113.7
+  Server (Coolify server 203.0.113.7): 203.0.113.7
+  Points to the server: yes
+  HTTPS: HTTP 200
+  Certificate: valid, issued by Let's Encrypt R11, expires 2027-03-01T00:00:00.000Z
+```
+
+- **DNS**: every A and AAAA record of the hostname must be an address of the
+  server. A leftover record (often an AAAA still pointing at Vercel) makes it
+  not ready.
+- **Server**: the address Coolify reports for the application's server. For
+  Coolify's own machine (`host.docker.internal`) the probe uses the host of
+  `COOLIFY_URL` instead and says so.
+- **HTTPS**: `GET /` without following redirects must answer 2xx or 3xx with a
+  certificate trusted for that hostname. Until DNS points at the server, the
+  Coolify proxy cannot get a certificate for it.
+
+The probe reads DNS and HTTPS only; it never changes a DNS record. When the
+hostname is not ready the command exits 1 with `PROBE_FAILED` and the reasons.
+With `--json`, `data.probe` holds `hostname`, `addresses`, `server` (`host`,
+`source`, `addresses`), `pointsToServer`, `https` (`status` and `certificate`:
+`issuer`, `validTo`, `valid`, `error`; or `error`) and `ok`.
+
+## Production cutover
+
+`MIGRATION.md` ends with a "Cutover" checklist built from the manifest. Epsylon
+never changes DNS; the steps are yours:
+
+1. Replace the blocking vendor services, if any.
+2. Lower the DNS TTL of the production records to 300 s a day ahead.
+3. Deploy on a test hostname (`COOLIFY_DOMAIN=app.<ip-with-dashes>.sslip.io`),
+   then `epsylon deploy --wait` and `epsylon status --probe`. With crons, the
+   Coolify tasks start at once: pause the ones with side effects until the
+   switch.
+4. With routing in `vercel.json`, import `.epsylon/vercel-routing.mjs` in
+   `next.config` and try it.
+5. With Postgres, freeze writes on Vercel and follow "Copy the data".
+6. Run `epsylon deploy` with `COOLIFY_DOMAIN` set to the production hostname,
+   without `--wait`: it cannot answer from Coolify before DNS moves.
+7. Point the hostname at the server (`A`, and `AAAA` if the server has IPv6)
+   and remove the Vercel records.
+8. Run `epsylon status --probe <production hostname>` until it says `ready`.
+9. Remove the Vercel crons and resume the Coolify tasks you paused.
+10. Keep Vercel running until the old TTL has passed twice, then remove the
+    domain there; raise the TTL again.
+
+To roll back, point DNS at Vercel again. With Postgres, data written on Coolify
+after the switch has to be copied back.
 
 ## `check --strict` in CI
 
@@ -210,7 +334,10 @@ to copy is in [ci/github-actions.md](ci/github-actions.md).
 
 ## What this guide does not do
 
-DNS records, a GitHub App source, Dokploy, and copying database data are
-outside this flow. TLS is the Coolify proxy
+Changing DNS records (see "Production cutover" for the steps), a GitHub App
+source, and Dokploy are outside this flow. Epsylon
+does not copy database data either: with a detected Postgres, `MIGRATION.md`
+("Copy the data") gives the `pg_dump` and `pg_restore` steps and a row count
+check to run yourself. TLS is the Coolify proxy
 terminating `https://` for `COOLIFY_DOMAIN`. Epsylon does not provision that
 proxy.

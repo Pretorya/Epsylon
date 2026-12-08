@@ -105,6 +105,7 @@ vercel:
   routing:
     redirects: object[]       # verbatim JSON-shaped entries from vercel.json
     headers: object[]
+    rewrites: object[]        # optional, added in 0.3 (#110); absent in older manifests
 target:
   coolify:
     apiUrl: string | null       # no secrets
@@ -149,7 +150,7 @@ All of the following are represented structurally in v1, not only in the runbook
 | `next/image` | `vercel.images.usesNextImage` |
 | ISR / `unstable_cache` | `vercel.cache` |
 | `@vercel/*` packages | `vercel.vendorServices` |
-| Redirects / headers | `vercel.routing` |
+| Redirects / headers / rewrites | `vercel.routing` |
 
 When `vercel.json` is missing but Vercel is implied (e.g. `@vercel/*` deps),
 `projectDetected` may still be `true` with empty arrays.

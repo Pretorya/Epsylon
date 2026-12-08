@@ -42,13 +42,21 @@ Set these names in Coolify or in the shell before `docker compose up`. This file
 | KV_REST_API_TOKEN | yes | yes |
 | KV_URL | no | yes |
 
+`epsylon deploy --env-file .env.production` reads the values from a dotenv file, for example the output of `vercel env pull .env.production`. Keep that file out of git (add it to `.gitignore`); `deploy` warns when git tracks it.
+
+## Copy the data
+
+No Postgres database was detected, so there is no data to copy.
+
 ## Cron jobs
 
-Vercel crons do not run in the generated Compose file. Schedule an external job that calls the path.
+`epsylon deploy` keeps one Coolify scheduled task per cron, named `epsylon cron <path>`. Each run calls `GET <path>` inside the `app` container with `Authorization: Bearer $CRON_SECRET`, as Vercel does. Coolify evaluates the schedule in the server's time zone; Vercel uses UTC, and `deploy` warns when they differ.
 
 | Path | Schedule |
 | --- | --- |
 | /api/cron | 0 0 * * * |
+
+`CRON_SECRET` is not in `epsylon.yaml`. If the routes check the header, add it under `environment.variables` with `secret: true`, or rerun `epsylon init --force`.
 
 ## Edge and middleware
 
@@ -67,7 +75,23 @@ No ISR signals were detected.
 
 ## Routing
 
-No redirects or headers were copied from `vercel.json`.
+No redirects, headers or rewrites were copied from `vercel.json`.
+
+## Cutover
+
+Epsylon does not change DNS. Follow these steps in order; [docs/deploy.md](https://github.com/Pretorya/Epsylon/blob/main/docs/deploy.md) explains each command.
+
+1. **Replace the blocking services first.** `@vercel/kv` must be gone before production moves (see "Blocking vendor services").
+2. **Lower the DNS TTL a day ahead.** Set the TTL of the production records to 300 seconds at your DNS provider, and wait for the old TTL to pass, so the switch spreads in minutes and can be undone quickly.
+3. **Test on the Coolify hostname.** Deploy with `COOLIFY_DOMAIN` set to a test hostname on the server (for example `app.<server ip with dashes>.sslip.io`), then check it: `epsylon deploy --wait` and `epsylon status --probe`. Click through the app there before going further. `deploy` also creates the cron tasks, which start running at once beside the Vercel crons: pause them in Coolify (the application's Scheduled Tasks) if a job sends mail or calls other services. `deploy` never re-enables a paused task.
+4. **Attach the production domain in Coolify.** Run `epsylon deploy` again with `COOLIFY_DOMAIN` set to the production hostname. Leave out `--wait` this time: the hostname cannot answer from Coolify, and Coolify cannot get its certificate, until DNS points at the server. The test hostname is replaced by this one.
+5. **Switch DNS.** At your DNS provider, point the production hostname at the Coolify server: an `A` record to the server's IPv4 (and `AAAA` to its IPv6, if it has one). Remove the Vercel records: a `CNAME` to `cname.vercel-dns.com`, an `A` to Vercel's address, and any `AAAA` left behind.
+6. **Verify.** Run `epsylon status --probe <production hostname>` until it says `ready`: every address is the server's and HTTPS answers with a trusted certificate. It exits 1 with the reasons while it is not.
+7. **Move the crons.** Remove `crons` from the Vercel project (or delete it), and resume the Coolify tasks you paused (see "Cron jobs"), so each job runs once, on Coolify.
+8. **Keep Vercel up for a while.** Leave the Vercel deployment running until the old TTL has passed twice, since some resolvers still send traffic there. Then remove the domain from the Vercel project and shut it down.
+9. **Raise the TTL again.** Once the move is settled, set the TTL back to its usual value.
+
+To roll back, point DNS at Vercel again; the Vercel deployment is still there until the last step.
 
 ## Local run
 

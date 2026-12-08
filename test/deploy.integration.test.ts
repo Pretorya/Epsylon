@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { generateDockerFiles } from "../src/generators/docker.js";
 import { writeManifestFile } from "../src/manifest/document.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
+import { cronTaskSpecs, syncCronTasks } from "../src/targets/coolify/crons.js";
 import { CoolifyClient, CoolifyTarget } from "../src/targets/coolify/index.js";
 
 /**
@@ -82,9 +83,12 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     expect(create.deploymentUuid).toEqual(expect.any(String));
     await expectEnv(create.serviceUuid, first);
     await expectStarted(target, manifest, cwd, create.deploymentUuid);
+    expect(create.crons.tasks.map((task) => task.action)).toEqual(["created"]);
+    await expectCronTask(create.serviceUuid, "0 5 1 1 *");
 
     const second = `update-${Date.now()}`;
     manifest.target.coolify.applicationUuid = create.serviceUuid;
+    manifest.vercel.crons = [{ path: "/epsylon-check", schedule: "0 6 1 1 *" }];
     const update = await target.deploy({
       cwd,
       manifest,
@@ -95,6 +99,11 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     expect(update.deploymentUuid).toEqual(expect.any(String));
     await expectEnv(update.serviceUuid, second);
     await expectStarted(target, manifest, cwd, update.deploymentUuid);
+    expect(update.crons.tasks.map((task) => task.action)).toEqual(["updated"]);
+    await expectCronTask(update.serviceUuid, "0 6 1 1 *");
+    // A second sync with nothing changed must not patch (Coolify's list hides `command`, #119).
+    const again = await syncCronTasks(client(), update.serviceUuid, cronTaskSpecs(manifest, "app"));
+    expect(again.map((task) => task.action)).toEqual(["unchanged"]);
 
     const last = await target.lastDeployment({ cwd, manifest, env: deployEnv }, update.serviceUuid);
     expect(last?.deploymentUuid).toEqual(expect.any(String));
@@ -132,6 +141,15 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     }
   }
 
+  async function expectCronTask(uuid: string, frequency: string): Promise<void> {
+    const tasks = (await client().listScheduledTasks(uuid)).filter((task) =>
+      task.name.startsWith("epsylon cron "),
+    );
+    expect(tasks.map((task) => [task.name, task.frequency, task.container])).toEqual([
+      ["epsylon cron /epsylon-check", frequency, "app"],
+    ]);
+  }
+
   async function expectEnv(uuid: string, value: string): Promise<void> {
     const envs = await client().listEnvs(uuid);
     const entry = envs.find((item) => item.key === CHECK_VARIABLE);
@@ -166,7 +184,8 @@ function lifecycleManifest(): ManifestV1 {
     compliance: { hosting: { region: null } },
     vercel: {
       projectDetected: false,
-      crons: [],
+      // Once a year, so the task never fires during the test (ADR-0009).
+      crons: [{ path: "/epsylon-check", schedule: "0 5 1 1 *" }],
       edge: { edgeRoutes: [], middleware: false },
       images: { usesNextImage: false },
       cache: { isrSignals: [], unstableCache: false },

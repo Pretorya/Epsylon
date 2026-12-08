@@ -33,6 +33,37 @@ export interface TargetDeployResult {
    * anyway. Empty otherwise.
    */
   domainConflicts: readonly string[];
+  /** Scheduled tasks synced from `vercel.crons` (ADR-0009). Empty from `status`. */
+  crons: CronSyncResult;
+}
+
+export interface ServerHost {
+  host: string;
+  /** `server`: Coolify's server address. `coolify-url`: the API host, for Coolify's own machine. */
+  source: "server" | "coolify-url";
+}
+
+export interface CronTaskChange {
+  path: string;
+  schedule: string;
+  taskUuid: string;
+  action: "created" | "updated" | "unchanged" | "deleted";
+}
+
+export interface CronSyncResult {
+  tasks: readonly CronTaskChange[];
+  warnings: readonly string[];
+}
+
+export interface CronTaskStatus {
+  path: string;
+  schedule: string;
+  taskUuid: string;
+  enabled: boolean;
+  consecutiveFailures: number;
+  disabledReason: string | null;
+  /** Status of the newest run, or `null` when it never ran. */
+  lastRun: string | null;
 }
 
 /** Coolify deployment states (`ApplicationDeploymentStatus`). */
@@ -62,6 +93,13 @@ export interface Target {
     input: TargetDeployInput,
     applicationUuid: string,
   ): Promise<DeploymentSummary | null>;
+  /**
+   * Host whose addresses the application's public hostname should resolve to: the server's
+   * address in Coolify, or the Coolify URL's host when the server is Coolify's own machine.
+   */
+  serverHost(input: TargetDeployInput, applicationUuid: string): Promise<ServerHost>;
+  /** Epsylon's scheduled tasks on the application, with their last run. */
+  cronTasks(input: TargetDeployInput, applicationUuid: string): Promise<CronTaskStatus[]>;
   /** Read the state of one deployment started by `deploy`. */
   deploymentStatus(input: TargetDeployInput, deploymentUuid: string): Promise<DeploymentStatus>;
 }

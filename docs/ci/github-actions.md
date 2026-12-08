@@ -45,7 +45,7 @@ jobs:
           node-version: 24
       - name: Compliance checks
         shell: bash
-        run: npx --yes epsylon@0.2.0 check --strict --report --json | tee epsylon-check.json
+        run: npx --yes epsylon@0.3.0 check --strict --report --json | tee epsylon-check.json
       - name: Keep the result
         if: always()
         uses: actions/upload-artifact@v4
@@ -58,7 +58,7 @@ jobs:
 
 ## Notes
 
-- **Pin the version.** `epsylon@0.2.0` keeps the rules stable between runs.
+- **Pin the version.** `epsylon@0.3.0` keeps the rules stable between runs.
   A new release can add rules or change outcomes; update the pin on purpose.
 - **Node 24 or later** is required.
 - **Exit code.** `shell: bash` runs with `pipefail`, so `tee` does not hide a

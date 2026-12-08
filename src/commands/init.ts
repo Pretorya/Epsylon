@@ -9,7 +9,7 @@ import { detectVercel } from "../detectors/vercel.js";
 import type { ProgramIO } from "../io.js";
 import { MANIFEST_FILENAME, writeManifestFile } from "../manifest/document.js";
 import { ManifestValidationError, manifestIssuesToErrors } from "../manifest/errors.js";
-import { MANIFEST_SCHEMA_VERSION, manifestV1Schema } from "../manifest/schema.js";
+import { MANIFEST_SCHEMA_VERSION, type ManifestV1, manifestV1Schema } from "../manifest/schema.js";
 import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { stepByName } from "./steps.js";
@@ -97,7 +97,25 @@ function buildManifest(cwd: string) {
   if (!parsed.success) {
     throw new ManifestValidationError(manifestIssuesToErrors(parsed.error.issues));
   }
-  return parsed.data;
+  return withCronSecret(parsed.data);
+}
+
+/**
+ * Vercel sends `Authorization: Bearer $CRON_SECRET` to cron routes, and the Coolify tasks do the
+ * same (ADR-0009), so declare it as an optional secret when there are crons.
+ */
+function withCronSecret(manifest: ManifestV1): ManifestV1 {
+  const variables = manifest.environment.variables;
+  if (
+    manifest.vercel.crons.length === 0 ||
+    variables.some((variable) => variable.name === "CRON_SECRET")
+  ) {
+    return manifest;
+  }
+  const withSecret = [...variables, { name: "CRON_SECRET", required: false, secret: true }].sort(
+    (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+  );
+  return { ...manifest, environment: { ...manifest.environment, variables: withSecret } };
 }
 
 function detectionWarnings(packageManager: string, nextVersion: string | null): string[] {
