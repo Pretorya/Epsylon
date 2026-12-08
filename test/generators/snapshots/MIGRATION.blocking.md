@@ -69,7 +69,7 @@ No ISR signals were detected.
 
 ## Routing
 
-No redirects or headers were copied from `vercel.json`.
+No redirects, headers or rewrites were copied from `vercel.json`.
 
 ## Local run
 

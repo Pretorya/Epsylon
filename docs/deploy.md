@@ -29,7 +29,7 @@ epsylon deploy
 | Command | Result |
 | --- | --- |
 | `init` | Writes `epsylon.yaml`. Refuses a repository that is not Next.js. `--force` overwrites an existing manifest. |
-| `plan` | Writes `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, and `.epsylon/MIGRATION.md`. Secret values are not written. |
+| `plan` | Writes `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, and `.epsylon/MIGRATION.md`, plus `.epsylon/vercel-routing.mjs` when `vercel.json` has redirects, headers or rewrites (import it in `next.config`, see `MIGRATION.md`). Secret values are not written. |
 | `check` | Evaluates the bundled rules and prints a report. `--report` also writes `.epsylon/COMPLIANCE.md`. |
 | `deploy` | Creates or updates one Coolify application and saves its uuid. |
 | `status` | Reads the saved application and its last deployment. Changes nothing. |

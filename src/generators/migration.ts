@@ -1,5 +1,11 @@
 import type { ManifestV1 } from "../manifest/schema.js";
 import { buildTimeVariables, type GeneratedFile, generateDockerFiles } from "./docker.js";
+import {
+  convertRouting,
+  generateRoutingFile,
+  ROUTING_RELATIVE_PATH,
+  type RouteNote,
+} from "./routing.js";
 
 /** Runbook written next to the Docker artefacts. */
 export const MIGRATION_RELATIVE_PATH = ".epsylon/MIGRATION.md";
@@ -9,8 +15,10 @@ export const MIGRATION_RELATIVE_PATH = ".epsylon/MIGRATION.md";
  * runbook lists names and migration steps only.
  */
 export function generatePlanFiles(manifest: ManifestV1): readonly GeneratedFile[] {
+  const routing = generateRoutingFile(manifest);
   return [
     ...generateDockerFiles(manifest),
+    ...(routing === null ? [] : [routing]),
     { relativePath: MIGRATION_RELATIVE_PATH, contents: generateMigration(manifest) },
   ];
 }
@@ -231,27 +239,49 @@ function cacheSection(manifest: ManifestV1): string {
 }
 
 function routingSection(manifest: ManifestV1): string {
-  const { redirects, headers } = manifest.vercel.routing;
-  if (redirects.length === 0 && headers.length === 0) {
-    return "No redirects or headers were copied from `vercel.json`.\n";
+  const { redirects, headers, rewrites, notes } = convertRouting(manifest.vercel.routing);
+  const converted = redirects.length + headers.length + rewrites.length;
+  if (converted === 0 && notes.length === 0) {
+    return "No redirects, headers or rewrites were copied from `vercel.json`.\n";
   }
-  return [
-    "Copy these `vercel.json` entries into `next.config`. The generated Compose file does not apply them.",
-    "",
-    "### Redirects",
-    "",
-    jsonBlock(redirects),
-    "",
-    "### Headers",
-    "",
-    jsonBlock(headers),
-    "",
-  ].join("\n");
+  const lines: string[] = [];
+  if (converted > 0) {
+    lines.push(
+      `Outside Vercel, \`vercel.json\` routing no longer applies. \`${ROUTING_RELATIVE_PATH}\` holds it in Next.js format: ${redirects.length} redirects, ${headers.length} headers, ${rewrites.length} rewrites. Import it in \`next.config\` before you deploy:`,
+      "",
+      "```js",
+      'import { headers, redirects, rewrites } from "./.epsylon/vercel-routing.mjs";',
+      "",
+      "const nextConfig = {",
+      "  // ...your settings",
+      "  redirects,",
+      "  headers,",
+      "  rewrites,",
+      "};",
+      "",
+      "export default nextConfig;",
+      "```",
+      "",
+      'Merge by hand if `next.config` already defines one of them. A CommonJS `next.config.js` can use `redirects: async () => (await import("./.epsylon/vercel-routing.mjs")).redirects()`. Vercel redirects without `permanent` are permanent (308), as on Vercel.',
+    );
+  }
+  if (notes.length > 0) {
+    if (lines.length > 0) {
+      lines.push("");
+    }
+    lines.push(
+      "Not converted, to handle by hand:",
+      "",
+      "| Entry | Source | Outcome | Reason |",
+      "| --- | --- | --- | --- |",
+      ...notes.map(noteRow),
+    );
+  }
+  return `${lines.join("\n")}\n`;
 }
 
-function jsonBlock(value: readonly unknown[]): string {
-  if (value.length === 0) {
-    return "None.";
-  }
-  return `\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\``;
+function noteRow(note: RouteNote): string {
+  const source = note.source === null ? "(none)" : `\`${note.source}\``;
+  const outcome = note.outcome === "skipped" ? "left out" : "converted without these keys";
+  return `| ${note.kind} ${note.index} | ${source} | ${outcome} | ${note.reason} |`;
 }
