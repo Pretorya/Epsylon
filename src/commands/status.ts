@@ -10,16 +10,30 @@ import { CoolifyTarget } from "../targets/coolify/index.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
 import type { CronTaskStatus, DeploymentSummary } from "../targets/target.js";
 import { MANIFEST_MISSING } from "./plan.js";
+import {
+  describeProbe,
+  hostnameOf,
+  type ProbeDependencies,
+  type ProbeResult,
+  probeHostname,
+} from "./probe.js";
 import { stepByName } from "./steps.js";
 
 interface StatusOptions {
   json?: boolean;
   cwd?: string;
+  /** `true` probes the application's first domain; a string names another hostname. */
+  probe?: string | boolean;
 }
+
+/** `status --probe` found the hostname not pointing at the server, or HTTPS not ready. */
+export const PROBE_FAILED = "PROBE_FAILED";
 
 export interface StatusDependencies {
   fetch?: typeof fetch;
   env?: NodeJS.ProcessEnv;
+  /** DNS and HTTPS for `--probe`; tests pass fakes. */
+  probe?: ProbeDependencies;
 }
 
 export function registerStatus(program: Command, io: ProgramIO): void {
@@ -28,6 +42,10 @@ export function registerStatus(program: Command, io: ProgramIO): void {
     .description(stepByName("status").description)
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "read the manifest in another directory", process.cwd())
+    .option(
+      "--probe [hostname]",
+      "check that the hostname (default: the application's domain) resolves to the Coolify server and answers HTTPS with a trusted certificate",
+    )
     .action(async (options: StatusOptions) => {
       process.exitCode = await runStatus(options, io);
     });
@@ -67,6 +85,24 @@ export async function runStatus(
     const application = await target.status(input);
     const last = await target.lastDeployment(input, application.serviceUuid);
     const crons = await target.cronTasks(input, application.serviceUuid);
+    let probe: ProbeResult | undefined;
+    if (options.probe !== undefined && options.probe !== false) {
+      const hostname =
+        typeof options.probe === "string"
+          ? hostnameOf(options.probe)
+          : firstHost(application.domains);
+      if (hostname === null) {
+        return fail(
+          io,
+          json,
+          "DEPLOY_PREREQUISITE",
+          "The application has no domain to probe. Pass one: epsylon status --probe <hostname>.",
+        );
+      }
+      const server = await target.serverHost(input, application.serviceUuid);
+      probe = await probeHostname(hostname, server, deps.probe);
+    }
+    const probeFailed = probe !== undefined && !probe.ok;
 
     if (json) {
       const data: JsonObject = {
@@ -82,7 +118,17 @@ export async function runStatus(
               },
         crons: crons.map((task) => ({ ...task })),
       };
-      writeJsonEnvelope(io, { command: "status", status: "success", data });
+      if (probe !== undefined) {
+        data.probe = JSON.parse(JSON.stringify(probe)) as JsonObject;
+      }
+      writeJsonEnvelope(io, {
+        command: "status",
+        status: probeFailed ? "error" : "success",
+        data,
+        ...(probeFailed && probe !== undefined
+          ? { errors: [{ code: PROBE_FAILED, message: probeMessage(probe) }] }
+          : {}),
+      });
     } else {
       io.writeOut(`Coolify application ${application.serviceUuid}.\n`);
       io.writeOut(
@@ -92,8 +138,14 @@ export async function runStatus(
       for (const task of crons) {
         io.writeOut(`Cron ${task.path} (${task.schedule}): ${describeCron(task)}\n`);
       }
+      if (probe !== undefined) {
+        io.writeOut(`${describeProbe(probe).join("\n")}\n`);
+        if (probeFailed) {
+          io.writeErr(`${probeMessage(probe)}\n`);
+        }
+      }
     }
-    return EXIT_SUCCESS;
+    return probeFailed ? EXIT_ERROR : EXIT_SUCCESS;
   } catch (error) {
     if (error instanceof ManifestValidationError) {
       if (json) {
@@ -117,6 +169,32 @@ function describe(last: DeploymentSummary | null): string {
   }
   const when = last.createdAt === null ? "" : `, ${last.createdAt}`;
   return `${last.deploymentUuid} (${last.status}${when})`;
+}
+
+function firstHost(domains: readonly string[]): string | null {
+  const first = domains[0];
+  return first === undefined ? null : hostnameOf(first);
+}
+
+function probeMessage(probe: ProbeResult): string {
+  const reasons: string[] = [];
+  if (!probe.pointsToServer) {
+    reasons.push(
+      probe.addresses.length === 0
+        ? `${probe.hostname} has no A or AAAA record`
+        : `${probe.hostname} resolves to ${probe.addresses.join(", ")}, not only to the server (${probe.server.addresses.join(", ") || probe.server.host})`,
+    );
+  }
+  if ("error" in probe.https) {
+    reasons.push(`HTTPS failed: ${probe.https.error}`);
+  } else if (probe.https.status < 200 || probe.https.status >= 400) {
+    reasons.push(`HTTPS answered ${probe.https.status}`);
+  } else if (!probe.https.certificate.valid) {
+    reasons.push(
+      `the certificate is not trusted (${probe.https.certificate.error ?? "unknown reason"})`,
+    );
+  }
+  return `${probe.hostname} is not ready: ${reasons.join("; ")}.`;
 }
 
 function describeCron(task: CronTaskStatus): string {

@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MANIFEST_MISSING } from "../src/commands/plan.js";
-import { runStatus } from "../src/commands/status.js";
+import type { ProbeDependencies } from "../src/commands/probe.js";
+import { PROBE_FAILED, runStatus } from "../src/commands/status.js";
 import { writeManifestFile } from "../src/manifest/document.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { DEPLOY_FAILED, DEPLOY_PREREQUISITE } from "../src/targets/errors.js";
@@ -72,13 +73,27 @@ function project(applicationUuid: string | null): string {
   return cwd;
 }
 
-async function status(cwd: string, fetchImpl: typeof fetch, json = false, env = ENV) {
+async function status(
+  cwd: string,
+  fetchImpl: typeof fetch,
+  json = false,
+  env = ENV,
+  probeOptions: { probe?: string | boolean; deps?: ProbeDependencies } = {},
+) {
   let stdout = "";
   let stderr = "";
   const code = await runStatus(
-    { cwd, ...(json ? { json: true } : {}) },
+    {
+      cwd,
+      ...(json ? { json: true } : {}),
+      ...(probeOptions.probe === undefined ? {} : { probe: probeOptions.probe }),
+    },
     { writeOut: (text) => (stdout += text), writeErr: (text) => (stderr += text) },
-    { fetch: fetchImpl, env },
+    {
+      fetch: fetchImpl,
+      env,
+      ...(probeOptions.deps === undefined ? {} : { probe: probeOptions.deps }),
+    },
   );
   return { stdout, stderr, code };
 }
@@ -215,5 +230,103 @@ describe("epsylon status", () => {
         lastRun: "failed",
       },
     ]);
+  });
+
+  describe("--probe", () => {
+    const READY = {
+      status: 200,
+      certificate: { issuer: "Let's Encrypt", validTo: null, valid: true, error: null },
+    };
+    function probeDeps(records: Record<string, string[]>): ProbeDependencies {
+      return { resolve: async (host) => records[host] ?? [], https: async () => READY };
+    }
+
+    it("probes the application's domain against the Coolify URL host for Coolify's own server", async () => {
+      const { fetch } = fetchWith((url) => {
+        if (url.endsWith(`/applications/${APP}`)) {
+          return {
+            json: {
+              uuid: APP,
+              fqdn: "https://app.example.com",
+              destination: { server: { ip: "host.docker.internal" } },
+            },
+          };
+        }
+        return coolify(url);
+      });
+      const deps = probeDeps({
+        "app.example.com": ["203.0.113.7"],
+        "coolify.example.test": ["203.0.113.7"],
+      });
+      const human = await status(project(APP), fetch, false, ENV, { probe: true, deps });
+      expect(human.code).toBe(0);
+      expect(human.stdout).toContain("Probe app.example.com: ready.");
+      expect(human.stdout).toContain("Server (Coolify URL host coolify.example.test)");
+
+      const json = await status(project(APP), fetch, true, ENV, { probe: true, deps });
+      const envelope = JSON.parse(json.stdout);
+      expect(envelope.status).toBe("success");
+      expect(envelope.data.probe).toMatchObject({
+        hostname: "app.example.com",
+        server: { host: "coolify.example.test", source: "coolify-url" },
+        pointsToServer: true,
+        ok: true,
+      });
+    });
+
+    it("uses the server address Coolify reports, and exits 1 with PROBE_FAILED when not ready", async () => {
+      const { fetch } = fetchWith((url) => {
+        if (url.endsWith(`/applications/${APP}`)) {
+          return {
+            json: {
+              uuid: APP,
+              fqdn: "https://app.example.com",
+              destination: { server: { ip: "203.0.113.7" } },
+            },
+          };
+        }
+        return coolify(url);
+      });
+      const deps = probeDeps({
+        "shop.example.com": ["76.76.21.21"],
+        "203.0.113.7": ["203.0.113.7"],
+      });
+      const json = await status(project(APP), fetch, true, ENV, {
+        probe: "https://shop.example.com",
+        deps,
+      });
+      expect(json.code).toBe(1);
+      const envelope = JSON.parse(json.stdout);
+      expect(envelope.status).toBe("error");
+      expect(envelope.data.probe.server).toEqual({
+        host: "203.0.113.7",
+        source: "server",
+        addresses: ["203.0.113.7"],
+      });
+      expect(envelope.errors[0]).toEqual({
+        code: PROBE_FAILED,
+        message:
+          "shop.example.com is not ready: shop.example.com resolves to 76.76.21.21, not only to the server (203.0.113.7).",
+      });
+
+      const human = await status(project(APP), fetch, false, ENV, {
+        probe: "shop.example.com",
+        deps,
+      });
+      expect(human.code).toBe(1);
+      expect(human.stderr).toContain("shop.example.com is not ready");
+    });
+
+    it("asks for a hostname when the application has no domain", async () => {
+      const { fetch } = fetchWith((url) =>
+        url.endsWith(`/applications/${APP}`) ? { json: { uuid: APP, fqdn: null } } : coolify(url),
+      );
+      const result = await status(project(APP), fetch, true, ENV, {
+        probe: true,
+        deps: probeDeps({}),
+      });
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).errors[0].message).toContain("--probe <hostname>");
+    });
   });
 });

@@ -47,6 +47,6 @@ describe("epsylon", () => {
       "--env-file",
       "--timeout",
     ]);
-    expect(flags("status")).toEqual(["--json", "--cwd"]);
+    expect(flags("status")).toEqual(["--json", "--cwd", "--probe"]);
   });
 });

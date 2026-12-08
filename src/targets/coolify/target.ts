@@ -5,6 +5,7 @@ import type {
   CronTaskStatus,
   DeploymentStatus,
   DeploymentSummary,
+  ServerHost,
   Target,
   TargetDeployInput,
   TargetDeployResult,
@@ -55,6 +56,9 @@ function knownStatus(deploymentUuid: string, status: string): DeploymentStatus {
   }
   return status as DeploymentStatus;
 }
+
+/** Coolify names its own machine this way; its public address is the Coolify URL's host. */
+const LOCAL_SERVER = /^(host\.docker\.internal|localhost|127\.\d+\.\d+\.\d+|::1)$/i;
 
 export interface CoolifyTargetOptions {
   fetch?: typeof fetch;
@@ -211,6 +215,16 @@ export class CoolifyTarget implements Target {
       domainConflicts: [],
       crons: emptyCronSync(),
     };
+  }
+
+  async serverHost(input: TargetDeployInput, applicationUuid: string): Promise<ServerHost> {
+    const application = await this.clientFor(input).findApplication(applicationUuid);
+    const ip = application?.serverIp ?? null;
+    if (ip !== null && !LOCAL_SERVER.test(ip)) {
+      return { host: ip, source: "server" };
+    }
+    const apiUrl = resolveApiUrl(input.manifest.target.coolify.apiUrl, input.env.COOLIFY_URL);
+    return { host: new URL(apiUrl).hostname, source: "coolify-url" };
   }
 
   async cronTasks(input: TargetDeployInput, applicationUuid: string): Promise<CronTaskStatus[]> {

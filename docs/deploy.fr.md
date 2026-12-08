@@ -263,6 +263,42 @@ déploiement) et `crons` : les tâches planifiées d'Epsylon avec `enabled`,
 `DEPLOY_PREREQUISITE` ; une application que Coolify n'a plus donne
 `DEPLOY_FAILED`.
 
+### `status --probe` : le nom d'hôte est-il prêt ?
+
+`--probe` vérifie un nom d'hôte avant et après la bascule DNS. Sans valeur, il
+teste le premier domaine de l'application ; `--probe shop.example.com` en teste
+un autre, par exemple le domaine de production encore chez Vercel.
+
+```bash
+epsylon status --probe shop.example.com
+```
+
+```text
+Probe shop.example.com: ready.
+  DNS: 203.0.113.7
+  Server (Coolify server 203.0.113.7): 203.0.113.7
+  Points to the server: yes
+  HTTPS: HTTP 200
+  Certificate: valid, issued by Let's Encrypt R11, expires 2027-03-01T00:00:00.000Z
+```
+
+- **DNS** : chaque enregistrement A et AAAA du nom d'hôte doit être une adresse
+  du serveur. Un enregistrement restant (souvent un AAAA qui pointe encore vers
+  Vercel) le rend « not ready ».
+- **Serveur** : l'adresse que Coolify donne pour le serveur de l'application.
+  Pour la machine de Coolify elle-même (`host.docker.internal`), la sonde
+  utilise l'hôte de `COOLIFY_URL` et l'indique.
+- **HTTPS** : `GET /`, sans suivre les redirections, doit répondre 2xx ou 3xx
+  avec un certificat valable pour ce nom d'hôte. Tant que le DNS ne pointe pas
+  vers le serveur, le proxy de Coolify ne peut pas obtenir de certificat.
+
+La sonde lit le DNS et HTTPS ; elle ne modifie jamais un enregistrement DNS.
+Si le nom d'hôte n'est pas prêt, la commande sort en erreur 1 avec
+`PROBE_FAILED` et les raisons. Avec `--json`, `data.probe` contient `hostname`,
+`addresses`, `server` (`host`, `source`, `addresses`), `pointsToServer`,
+`https` (`status` et `certificate` : `issuer`, `validTo`, `valid`, `error` ;
+ou `error`) et `ok`.
+
 ## `check --strict` en CI
 
 Par défaut, `check` sort avec le code 0 quand chaque règle est `pass`,

@@ -252,6 +252,41 @@ and `crons`: Epsylon's scheduled tasks with `enabled`, `consecutiveFailures`,
 Without a saved uuid the command stops with `DEPLOY_PREREQUISITE`; an
 application Coolify no longer has is `DEPLOY_FAILED`.
 
+### `status --probe`: is the hostname ready?
+
+`--probe` checks a hostname before and after you move DNS. With no value it
+probes the application's first domain; `--probe shop.example.com` probes
+another one, for example the production domain still on Vercel.
+
+```bash
+epsylon status --probe shop.example.com
+```
+
+```text
+Probe shop.example.com: ready.
+  DNS: 203.0.113.7
+  Server (Coolify server 203.0.113.7): 203.0.113.7
+  Points to the server: yes
+  HTTPS: HTTP 200
+  Certificate: valid, issued by Let's Encrypt R11, expires 2027-03-01T00:00:00.000Z
+```
+
+- **DNS**: every A and AAAA record of the hostname must be an address of the
+  server. A leftover record (often an AAAA still pointing at Vercel) makes it
+  not ready.
+- **Server**: the address Coolify reports for the application's server. For
+  Coolify's own machine (`host.docker.internal`) the probe uses the host of
+  `COOLIFY_URL` instead and says so.
+- **HTTPS**: `GET /` without following redirects must answer 2xx or 3xx with a
+  certificate trusted for that hostname. Until DNS points at the server, the
+  Coolify proxy cannot get a certificate for it.
+
+The probe reads DNS and HTTPS only; it never changes a DNS record. When the
+hostname is not ready the command exits 1 with `PROBE_FAILED` and the reasons.
+With `--json`, `data.probe` holds `hostname`, `addresses`, `server` (`host`,
+`source`, `addresses`), `pointsToServer`, `https` (`status` and `certificate`:
+`issuer`, `validTo`, `valid`, `error`; or `error`) and `ok`.
+
 ## `check --strict` in CI
 
 Default `check` exits 0 when every rule is `pass`, `not_applicable`, or

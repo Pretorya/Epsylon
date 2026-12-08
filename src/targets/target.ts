@@ -37,6 +37,12 @@ export interface TargetDeployResult {
   crons: CronSyncResult;
 }
 
+export interface ServerHost {
+  host: string;
+  /** `server`: Coolify's server address. `coolify-url`: the API host, for Coolify's own machine. */
+  source: "server" | "coolify-url";
+}
+
 export interface CronTaskChange {
   path: string;
   schedule: string;
@@ -87,6 +93,11 @@ export interface Target {
     input: TargetDeployInput,
     applicationUuid: string,
   ): Promise<DeploymentSummary | null>;
+  /**
+   * Host whose addresses the application's public hostname should resolve to: the server's
+   * address in Coolify, or the Coolify URL's host when the server is Coolify's own machine.
+   */
+  serverHost(input: TargetDeployInput, applicationUuid: string): Promise<ServerHost>;
   /** Epsylon's scheduled tasks on the application, with their last run. */
   cronTasks(input: TargetDeployInput, applicationUuid: string): Promise<CronTaskStatus[]>;
   /** Read the state of one deployment started by `deploy`. */
