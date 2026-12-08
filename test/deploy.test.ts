@@ -467,6 +467,79 @@ describe("epsylon deploy", () => {
     expect(patches).toHaveLength(1);
   });
 
+  describe("--env-file", () => {
+    function envFileIn(cwd: string, text: string): string {
+      const path = join(cwd, ".env.production");
+      writeFileSync(path, text);
+      return path;
+    }
+
+    it("takes declared values from the file, ignores other names, and never prints values", async () => {
+      const cwd = writeProject(sampleManifest());
+      const path = envFileIn(
+        cwd,
+        `API_TOKEN="${SECRET}"\nNEXT_PUBLIC_SITE=https://shop.example\nCOOLIFY_URL=https://evil.example\nUNRELATED=x\n`,
+      );
+      const env = baseEnv();
+      delete env.API_TOKEN;
+      const { fetch, calls } = recordedFetch(happyPath());
+      const result = await deploy(cwd, env, fetch, true, { envFile: path });
+      expect(result.code).toBe(0);
+      const bulk = calls.find((call) => call.url.endsWith("/envs/bulk"));
+      expect(bulk?.body).toEqual({
+        data: [
+          { key: "API_TOKEN", value: SECRET, is_shown_once: true },
+          { key: "NEXT_PUBLIC_SITE", value: "https://shop.example", is_shown_once: false },
+        ],
+      });
+      expect(calls.every((call) => call.url.startsWith("https://manifest.example.com/"))).toBe(
+        true,
+      );
+      const data = JSON.parse(result.stdout).data;
+      expect(data.envFile).toEqual({
+        path,
+        used: ["API_TOKEN", "NEXT_PUBLIC_SITE"],
+        ignored: ["COOLIFY_URL", "UNRELATED"],
+        trackedByGit: false,
+      });
+      expect(result.stderr).toContain("COOLIFY_URL, UNRELATED");
+      expect(result.stdout + result.stderr).not.toContain(SECRET);
+      expect(result.stdout + result.stderr).not.toContain("evil.example");
+    });
+
+    it("lets a value set in the environment win over the file", async () => {
+      const cwd = writeProject(sampleManifest());
+      const path = envFileIn(cwd, "API_TOKEN=from-file\n");
+      const { fetch, calls } = recordedFetch(happyPath());
+      expect((await deploy(cwd, baseEnv(), fetch, false, { envFile: path })).code).toBe(0);
+      const bulk = calls.find((call) => call.url.endsWith("/envs/bulk"));
+      expect(bulk?.body).toEqual({
+        data: [{ key: "API_TOKEN", value: SECRET, is_shown_once: true }],
+      });
+    });
+
+    it("stops before any call on a missing file or a malformed line", async () => {
+      const cwd = writeProject(sampleManifest());
+      const missing = recordedFetch(happyPath());
+      const gone = await deploy(cwd, baseEnv(), missing.fetch, true, {
+        envFile: join(cwd, "nope.env"),
+      });
+      expect(gone.code).toBe(1);
+      expect(JSON.parse(gone.stdout).errors[0].message).toContain("Cannot read --env-file");
+      expect(missing.calls).toHaveLength(0);
+
+      const path = envFileIn(cwd, "API_TOKEN=ok\nthis line has no equals\n");
+      const broken = recordedFetch(happyPath());
+      const bad = await deploy(cwd, baseEnv(), broken.fetch, true, { envFile: path });
+      expect(bad.code).toBe(1);
+      expect(JSON.parse(bad.stdout).errors[0]).toMatchObject({
+        code: DEPLOY_PREREQUISITE,
+        message: `${path}:2: expected KEY=value.`,
+      });
+      expect(broken.calls).toHaveLength(0);
+    });
+  });
+
   describe("deploy key (ADR-0007)", () => {
     const KEY = "key-uuid-1";
     const SSH = "git@github.com:example/demo.git";
@@ -962,7 +1035,7 @@ async function deploy(
   env: NodeJS.ProcessEnv,
   fetchImpl: typeof globalThis.fetch,
   json = false,
-  extra: { wait?: boolean; timeout?: string; takeOverDomain?: boolean } = {},
+  extra: { wait?: boolean; timeout?: string; takeOverDomain?: boolean; envFile?: string } = {},
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   let stdout = "";
   let stderr = "";

@@ -89,6 +89,30 @@ définitif. `COOLIFY_TOKEN` est ignoré même si le manifeste le liste. Une base
 Postgres détectée demande aussi `POSTGRES_PASSWORD`. Une valeur obligatoire
 manquante arrête la commande avant toute création.
 
+### Valeurs depuis un fichier (`--env-file`)
+
+`--env-file <chemin>` lit les valeurs dans un fichier dotenv plutôt que dans le
+shell, par exemple la sortie de `vercel env pull` :
+
+```bash
+vercel env pull .env.production --environment=production
+epsylon deploy --env-file .env.production --wait
+```
+
+- Seuls les noms de `environment.variables` (et `POSTGRES_PASSWORD` si Postgres
+  est détecté) sont lus. Les autres, `COOLIFY_*` compris, sont ignorés et
+  listés par nom sur stderr ; les réglages de l'API viennent toujours du shell.
+- Une valeur non vide déjà définie dans le shell l'emporte sur le fichier.
+- Le fichier accepte `CLÉ=valeur`, `export` en tête, les commentaires `#`, les
+  guillemets simples (texte littéral) et doubles (échappements `\n`, plusieurs
+  lignes). Une ligne mal formée arrête la commande avant tout appel, avec son
+  numéro. Les valeurs ne sont jamais affichées.
+- Le chemin est relatif au répertoire courant, pas à `--cwd`.
+- **Gardez ce fichier hors de git.** `deploy` prévient si git le suit : les
+  valeurs sont alors dans l'historique du dépôt, changez-les.
+- Avec `--json`, `data.envFile` liste les noms `used` et `ignored`, et
+  `trackedByGit`.
+
 ## Dépôt privé (clé de déploiement)
 
 Décision : [ADR-0007](adr/0007-private-git-source.md) (en anglais). Epsylon ne

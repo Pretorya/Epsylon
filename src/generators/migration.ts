@@ -142,6 +142,10 @@ function environmentSection(manifest: ManifestV1): string {
         `| ${variable.name} | ${variable.required ? "yes" : "no"} | ${variable.secret ? "yes" : "no"} |`,
       );
     }
+    lines.push(
+      "",
+      "`epsylon deploy --env-file .env.production` reads the values from a dotenv file, for example the output of `vercel env pull .env.production`. Keep that file out of git (add it to `.gitignore`); `deploy` warns when git tracks it.",
+    );
   }
   const buildTime = buildTimeVariables(manifest);
   if (buildTime.length > 0) {
