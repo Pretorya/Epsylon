@@ -55,13 +55,44 @@ export interface CoolifyApplication {
    * the public route stores `owner/repo` or an HTTPS URL.
    */
   clonesWithDeployKey: boolean;
+  /** `destination.server.ip`: an IP, a hostname, or `host.docker.internal` for Coolify's own host. */
+  serverIp: string | null;
+}
+
+/** Fields Epsylon sends for a scheduled task (ADR-0009). */
+export interface CoolifyScheduledTaskBody {
+  name: string;
+  command: string;
+  frequency: string;
+  container: string;
+  timeout: number;
+}
+
+export interface CoolifyScheduledTask extends Omit<CoolifyScheduledTaskBody, "command"> {
+  /**
+   * `null` when Coolify leaves it out: the task list of Coolify 4.7 does not return `command`
+   * (checked live in the 0.3 dogfood, #119).
+   */
+  command: string | null;
+  uuid: string;
+  enabled: boolean;
+  consecutiveFailures: number;
+  disabledReason: string | null;
 }
 
 export interface CoolifyClientOptions {
   apiUrl: string;
   token: string;
   fetch?: typeof fetch;
+  /**
+   * How `GET` requests retry a network error or a 5xx. Writes (`POST`, `PATCH`, `DELETE`) are
+   * never retried: Coolify may have applied one whose answer was lost.
+   */
+  readRetry?: { attempts: number; delayMs: number };
 }
+
+/** Three tries, 1 s then 2 s apart: the API drops connections under build load (issue #118). */
+const DEFAULT_READ_RETRY = { attempts: 3, delayMs: 1000 };
 
 /**
  * Coolify v4 HTTP API. The product is v4; the path on that generation is `/api/v1`.
@@ -72,6 +103,7 @@ export class CoolifyClient {
   readonly apiRoot: string;
   private readonly token: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly readRetry: { attempts: number; delayMs: number };
 
   constructor(options: CoolifyClientOptions) {
     this.apiRoot = coolifyApiRoot(options.apiUrl);
@@ -80,6 +112,8 @@ export class CoolifyClient {
     }
     this.token = options.token.trim();
     this.fetchImpl = options.fetch ?? globalThis.fetch;
+    const retry = options.readRetry ?? DEFAULT_READ_RETRY;
+    this.readRetry = { attempts: Math.max(1, Math.floor(retry.attempts)), delayMs: retry.delayMs };
   }
 
   listProjects(): Promise<CoolifyResource[]> {
@@ -194,6 +228,74 @@ export class CoolifyClient {
     return body.status;
   }
 
+  /**
+   * `GET /applications/{uuid}/scheduled-tasks`. Each entry embeds the whole application, so only
+   * the task fields are read; the body is never logged.
+   */
+  async listScheduledTasks(applicationUuid: string): Promise<CoolifyScheduledTask[]> {
+    const body = await this.send("GET", `${applicationPath(applicationUuid)}/scheduled-tasks`);
+    if (!Array.isArray(body)) {
+      throw new DeployFailedError(
+        `Coolify returned no scheduled task list for ${applicationUuid}.`,
+      );
+    }
+    return body.flatMap((entry) => {
+      const task = parseScheduledTask(entry);
+      return task === null ? [] : [task];
+    });
+  }
+
+  async createScheduledTask(
+    applicationUuid: string,
+    task: CoolifyScheduledTaskBody,
+  ): Promise<{ uuid: string }> {
+    const body = await this.send(
+      "POST",
+      `${applicationPath(applicationUuid)}/scheduled-tasks`,
+      task,
+    );
+    if (!isRecord(body) || typeof body.uuid !== "string" || body.uuid === "") {
+      throw new DeployFailedError("Coolify did not return a scheduled task uuid.");
+    }
+    return { uuid: body.uuid };
+  }
+
+  async updateScheduledTask(
+    applicationUuid: string,
+    taskUuid: string,
+    task: Partial<CoolifyScheduledTaskBody>,
+  ): Promise<void> {
+    await this.send("PATCH", scheduledTaskPath(applicationUuid, taskUuid), task);
+  }
+
+  async deleteScheduledTask(applicationUuid: string, taskUuid: string): Promise<void> {
+    await this.send("DELETE", scheduledTaskPath(applicationUuid, taskUuid));
+  }
+
+  /** Status of the newest run (`success`, `failed`, `running`, `skipped`), or `null` without runs. */
+  async lastScheduledTaskRun(applicationUuid: string, taskUuid: string): Promise<string | null> {
+    const body = await this.send(
+      "GET",
+      `${scheduledTaskPath(applicationUuid, taskUuid)}/executions`,
+    );
+    const list = Array.isArray(body) ? body : isRecord(body) ? body.executions : undefined;
+    if (!Array.isArray(list)) {
+      return null;
+    }
+    const newest = list
+      .filter(isRecord)
+      .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0];
+    return typeof newest?.status === "string" ? newest.status : null;
+  }
+
+  /** `settings.server_timezone` of a server, or `null` when Coolify does not report one. */
+  async serverTimezone(serverUuid: string): Promise<string | null> {
+    const body = await this.send("GET", `/servers/${encodeURIComponent(serverUuid)}`);
+    const settings = isRecord(body) ? body.settings : undefined;
+    const timezone = isRecord(settings) ? settings.server_timezone : undefined;
+    return typeof timezone === "string" && timezone !== "" ? timezone : null;
+  }
+
   /** `null` when this uuid is not an application. A service uuid from an older deploy is that case. */
   async findApplication(uuid: string): Promise<CoolifyApplication | null> {
     try {
@@ -232,6 +334,24 @@ export class CoolifyClient {
   }
 
   private async send(method: string, path: string, body?: unknown): Promise<unknown> {
+    const attempts = method === "GET" ? this.readRetry.attempts : 1;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await this.sendOnce(method, path, body);
+      } catch (error) {
+        if (!(error instanceof TransientApiError)) {
+          throw error;
+        }
+        if (attempt >= attempts) {
+          const suffix = attempts > 1 ? ` (after ${attempts} attempts)` : "";
+          throw new DeployFailedError(`${error.message}${suffix}`);
+        }
+        await delay(this.readRetry.delayMs * attempt);
+      }
+    }
+  }
+
+  private async sendOnce(method: string, path: string, body?: unknown): Promise<unknown> {
     const headers: Record<string, string> = {
       Accept: "application/json",
       Authorization: `Bearer ${this.token}`,
@@ -248,7 +368,7 @@ export class CoolifyClient {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "request failed";
-      throw new DeployFailedError(
+      throw new TransientApiError(
         `Could not reach the Coolify API at ${this.apiRoot}: ${redact(message, this.token)}`,
       );
     }
@@ -257,6 +377,9 @@ export class CoolifyClient {
       const message = formatApiError(response.status, text, this.token);
       if (response.status === 409) {
         throw new CoolifyDomainConflictError(message, domainConflictMessages(text, this.token));
+      }
+      if (response.status >= 500) {
+        throw new TransientApiError(message);
       }
       throw new DeployFailedError(message);
     }
@@ -269,6 +392,35 @@ export class CoolifyClient {
       throw new DeployFailedError(`Coolify returned a non-JSON ${method} ${path} response.`);
     }
   }
+}
+
+/** A network error or a 5xx: `send` retries it on reads, then rethrows it as `DeployFailedError`. */
+class TransientApiError extends Error {}
+
+function delay(ms: number): Promise<void> {
+  return ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function scheduledTaskPath(applicationUuid: string, taskUuid: string): string {
+  return `${applicationPath(applicationUuid)}/scheduled-tasks/${encodeURIComponent(taskUuid)}`;
+}
+
+function parseScheduledTask(entry: unknown): CoolifyScheduledTask | null {
+  if (!isRecord(entry) || typeof entry.uuid !== "string" || typeof entry.name !== "string") {
+    return null;
+  }
+  return {
+    uuid: entry.uuid,
+    name: entry.name,
+    command: typeof entry.command === "string" ? entry.command : null,
+    frequency: typeof entry.frequency === "string" ? entry.frequency : "",
+    container: typeof entry.container === "string" ? entry.container : "",
+    timeout: typeof entry.timeout === "number" ? entry.timeout : 0,
+    enabled: entry.enabled !== false,
+    consecutiveFailures:
+      typeof entry.consecutive_failures === "number" ? entry.consecutive_failures : 0,
+    disabledReason: typeof entry.disabled_reason === "string" ? entry.disabled_reason : null,
+  };
 }
 
 function applicationPath(uuid: string): string {
@@ -291,7 +443,15 @@ function parseApplication(body: unknown): CoolifyApplication {
     uuid,
     domains: applicationDomains(body),
     clonesWithDeployKey: clonesWithDeployKey(body),
+    serverIp: serverIp(body),
   };
+}
+
+function serverIp(body: Record<string, unknown>): string | null {
+  const destination = body.destination;
+  const server = isRecord(destination) ? destination.server : undefined;
+  const ip = isRecord(server) ? server.ip : undefined;
+  return typeof ip === "string" && ip.trim() !== "" ? ip.trim() : null;
 }
 
 function clonesWithDeployKey(body: Record<string, unknown>): boolean {

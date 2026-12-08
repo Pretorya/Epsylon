@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MANIFEST_MISSING } from "../src/commands/plan.js";
-import { runStatus } from "../src/commands/status.js";
+import type { ProbeDependencies } from "../src/commands/probe.js";
+import { PROBE_FAILED, runStatus } from "../src/commands/status.js";
 import { writeManifestFile } from "../src/manifest/document.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { DEPLOY_FAILED, DEPLOY_PREREQUISITE } from "../src/targets/errors.js";
@@ -28,6 +29,9 @@ function fetchWith(handler: Handler): { fetch: typeof fetch; urls: string[]; met
 }
 
 const coolify: Handler = (url) => {
+  if (url.endsWith(`/applications/${APP}/scheduled-tasks`)) {
+    return { json: [] };
+  }
   if (url.endsWith(`/applications/${APP}`)) {
     return { json: { uuid: APP, fqdn: "https://app.example.com", private_key_id: null } };
   }
@@ -69,13 +73,27 @@ function project(applicationUuid: string | null): string {
   return cwd;
 }
 
-async function status(cwd: string, fetchImpl: typeof fetch, json = false, env = ENV) {
+async function status(
+  cwd: string,
+  fetchImpl: typeof fetch,
+  json = false,
+  env = ENV,
+  probeOptions: { probe?: string | boolean; deps?: ProbeDependencies } = {},
+) {
   let stdout = "";
   let stderr = "";
   const code = await runStatus(
-    { cwd, ...(json ? { json: true } : {}) },
+    {
+      cwd,
+      ...(json ? { json: true } : {}),
+      ...(probeOptions.probe === undefined ? {} : { probe: probeOptions.probe }),
+    },
     { writeOut: (text) => (stdout += text), writeErr: (text) => (stderr += text) },
-    { fetch: fetchImpl, env },
+    {
+      fetch: fetchImpl,
+      env,
+      ...(probeOptions.deps === undefined ? {} : { probe: probeOptions.deps }),
+    },
   );
   return { stdout, stderr, code };
 }
@@ -110,6 +128,7 @@ describe("epsylon status", () => {
           status: "finished",
           createdAt: "2026-12-07T14:20:00Z",
         },
+        crons: [],
       },
     });
   });
@@ -162,5 +181,152 @@ describe("epsylon status", () => {
     expect(human.stderr.length).toBeGreaterThan(0);
     const json = await status(cwd, fetchWith(coolify).fetch, true);
     expect(JSON.parse(json.stdout).errors[0].code).toBe("MANIFEST_INVALID");
+  });
+
+  it("lists Epsylon's scheduled tasks with their last run, and ignores others", async () => {
+    const { fetch } = fetchWith((url) => {
+      if (url.endsWith(`/applications/${APP}/scheduled-tasks`)) {
+        return {
+          json: [
+            {
+              uuid: "t1",
+              name: "epsylon cron /api/cron",
+              frequency: "0 5 * * *",
+              enabled: false,
+              consecutive_failures: 3,
+              disabled_reason: "Too many failures",
+              application: { uuid: APP, secret_field: "never read" },
+            },
+            { uuid: "t2", name: "backup", frequency: "0 1 * * *", enabled: true },
+          ],
+        };
+      }
+      if (url.endsWith("/scheduled-tasks/t1/executions")) {
+        return {
+          json: [
+            { status: "success", created_at: "2026-12-07T05:00:00Z" },
+            { status: "failed", created_at: "2026-12-08T05:00:00Z" },
+          ],
+        };
+      }
+      return coolify(url);
+    });
+    const human = await status(project(APP), fetch);
+    expect(human.stdout).toContain(
+      "Cron /api/cron (0 5 * * *): disabled (Too many failures), last run failed, 3 failed runs in a row",
+    );
+    expect(human.stdout).not.toContain("backup");
+    expect(human.stdout).not.toContain("never read");
+
+    const json = await status(project(APP), fetch, true);
+    expect(JSON.parse(json.stdout).data.crons).toEqual([
+      {
+        path: "/api/cron",
+        schedule: "0 5 * * *",
+        taskUuid: "t1",
+        enabled: false,
+        consecutiveFailures: 3,
+        disabledReason: "Too many failures",
+        lastRun: "failed",
+      },
+    ]);
+  });
+
+  describe("--probe", () => {
+    const READY = {
+      status: 200,
+      certificate: { issuer: "Let's Encrypt", validTo: null, valid: true, error: null },
+    };
+    function probeDeps(records: Record<string, string[]>): ProbeDependencies {
+      return { resolve: async (host) => records[host] ?? [], https: async () => READY };
+    }
+
+    it("probes the application's domain against the Coolify URL host for Coolify's own server", async () => {
+      const { fetch } = fetchWith((url) => {
+        if (url.endsWith(`/applications/${APP}`)) {
+          return {
+            json: {
+              uuid: APP,
+              fqdn: "https://app.example.com",
+              destination: { server: { ip: "host.docker.internal" } },
+            },
+          };
+        }
+        return coolify(url);
+      });
+      const deps = probeDeps({
+        "app.example.com": ["203.0.113.7"],
+        "coolify.example.test": ["203.0.113.7"],
+      });
+      const human = await status(project(APP), fetch, false, ENV, { probe: true, deps });
+      expect(human.code).toBe(0);
+      expect(human.stdout).toContain("Probe app.example.com: ready.");
+      expect(human.stdout).toContain("Server (Coolify URL host coolify.example.test)");
+
+      const json = await status(project(APP), fetch, true, ENV, { probe: true, deps });
+      const envelope = JSON.parse(json.stdout);
+      expect(envelope.status).toBe("success");
+      expect(envelope.data.probe).toMatchObject({
+        hostname: "app.example.com",
+        server: { host: "coolify.example.test", source: "coolify-url" },
+        pointsToServer: true,
+        ok: true,
+      });
+    });
+
+    it("uses the server address Coolify reports, and exits 1 with PROBE_FAILED when not ready", async () => {
+      const { fetch } = fetchWith((url) => {
+        if (url.endsWith(`/applications/${APP}`)) {
+          return {
+            json: {
+              uuid: APP,
+              fqdn: "https://app.example.com",
+              destination: { server: { ip: "203.0.113.7" } },
+            },
+          };
+        }
+        return coolify(url);
+      });
+      const deps = probeDeps({
+        "shop.example.com": ["76.76.21.21"],
+        "203.0.113.7": ["203.0.113.7"],
+      });
+      const json = await status(project(APP), fetch, true, ENV, {
+        probe: "https://shop.example.com",
+        deps,
+      });
+      expect(json.code).toBe(1);
+      const envelope = JSON.parse(json.stdout);
+      expect(envelope.status).toBe("error");
+      expect(envelope.data.probe.server).toEqual({
+        host: "203.0.113.7",
+        source: "server",
+        addresses: ["203.0.113.7"],
+      });
+      expect(envelope.errors[0]).toEqual({
+        code: PROBE_FAILED,
+        message:
+          "shop.example.com is not ready: shop.example.com resolves to 76.76.21.21, not only to the server (203.0.113.7).",
+      });
+
+      const human = await status(project(APP), fetch, false, ENV, {
+        probe: "shop.example.com",
+        deps,
+      });
+      expect(human.code).toBe(1);
+      expect(human.stderr).toContain("shop.example.com is not ready");
+    });
+
+    it("asks for a hostname when the application has no domain", async () => {
+      const { fetch } = fetchWith((url) =>
+        url.endsWith(`/applications/${APP}`) ? { json: { uuid: APP, fqdn: null } } : coolify(url),
+      );
+      const result = await status(project(APP), fetch, true, ENV, {
+        probe: true,
+        deps: probeDeps({}),
+      });
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).errors[0].message).toContain("--probe <hostname>");
+    });
   });
 });

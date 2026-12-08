@@ -144,6 +144,31 @@ describe("epsylon init", () => {
   });
 });
 
+describe("epsylon init and crons (ADR-0009)", () => {
+  it("declares CRON_SECRET as an optional secret when vercel.json has crons", async () => {
+    const cwd = copyFixture("next-vercel-kv-blocking");
+    expect((await run("init", "--cwd", cwd)).exitCode).toBe(0);
+    const manifest = readManifestFile(join(cwd, "epsylon.yaml"));
+    expect(manifest.vercel.crons).toHaveLength(1);
+    expect(manifest.environment.variables).toContainEqual({
+      name: "CRON_SECRET",
+      required: false,
+      secret: true,
+    });
+    const names = manifest.environment.variables.map((variable) => variable.name);
+    expect(names).toEqual([...names].sort());
+  });
+
+  it("does not add CRON_SECRET without crons", async () => {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    expect((await run("init", "--cwd", cwd)).exitCode).toBe(0);
+    const names = readManifestFile(join(cwd, "epsylon.yaml")).environment.variables.map(
+      (variable) => variable.name,
+    );
+    expect(names).not.toContain("CRON_SECRET");
+  });
+});
+
 function copyFixture(name: string): string {
   const dest = mkdtempSync(join(tmpdir(), "epsylon-init-"));
   cpSync(join(fixtures, name), dest, { recursive: true });

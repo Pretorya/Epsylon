@@ -49,6 +49,7 @@ export function detectVercel(cwd: string): VercelFragment {
   const crons = readCrons(config.value);
   const redirects = jsonObjects(config.value?.redirects);
   const headers = jsonObjects(config.value?.headers);
+  const rewrites = jsonObjects(config.value?.rewrites);
 
   return {
     vercel: {
@@ -59,7 +60,7 @@ export function detectVercel(cwd: string): VercelFragment {
       images: { usesNextImage },
       cache: { isrSignals, unstableCache },
       vendorServices,
-      routing: { redirects, headers },
+      routing: { redirects, headers, rewrites },
     },
   };
 }

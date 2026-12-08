@@ -18,7 +18,7 @@ describe("detectVercel", () => {
       images: { usesNextImage: false },
       cache: { isrSignals: [], unstableCache: false },
       vendorServices: [],
-      routing: { redirects: [], headers: [] },
+      routing: { redirects: [], headers: [], rewrites: [] },
     });
     expect(vercelSchema.parse(detected)).toEqual(detected);
   });
@@ -45,6 +45,7 @@ describe("detectVercel", () => {
           headers: [{ key: "X-Frame-Options", value: "DENY" }],
         },
       ],
+      rewrites: [{ source: "/blog/:slug", destination: "/posts/:slug" }],
     });
   });
 
@@ -56,7 +57,7 @@ describe("detectVercel", () => {
     ]);
     expect(detected.vercel.crons).toEqual([{ path: "/api/cron", schedule: "0 0 * * *" }]);
     expect(detected.vercel.edge).toEqual({ edgeRoutes: [], middleware: false });
-    expect(detected.vercel.routing).toEqual({ redirects: [], headers: [] });
+    expect(detected.vercel.routing).toEqual({ redirects: [], headers: [], rewrites: [] });
     expect(vercelSchema.parse(detected)).toEqual(detected);
   });
 

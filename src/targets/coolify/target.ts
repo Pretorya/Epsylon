@@ -1,8 +1,11 @@
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
 import type {
+  CronSyncResult,
+  CronTaskStatus,
   DeploymentStatus,
   DeploymentSummary,
+  ServerHost,
   Target,
   TargetDeployInput,
   TargetDeployResult,
@@ -13,6 +16,14 @@ import {
   type CoolifyDeployment,
   CoolifyDomainConflictError,
 } from "./client.js";
+import {
+  type CronTaskSpec,
+  cronTaskSpecs,
+  cronTaskStatuses,
+  emptyCronSync,
+  syncCronTasks,
+  timezoneWarnings,
+} from "./crons.js";
 import {
   blankToUndefined,
   COOLIFY_COMPOSE_LOCATION,
@@ -46,6 +57,9 @@ function knownStatus(deploymentUuid: string, status: string): DeploymentStatus {
   return status as DeploymentStatus;
 }
 
+/** Coolify names its own machine this way; its public address is the Coolify URL's host. */
+const LOCAL_SERVER = /^(host\.docker\.internal|localhost|127\.\d+\.\d+\.\d+|::1)$/i;
+
 export interface CoolifyTargetOptions {
   fetch?: typeof fetch;
 }
@@ -67,6 +81,8 @@ interface DeployPlan {
   /** Set when the deploy-key route is used (ADR-0007). */
   privateKeyUuid: string | undefined;
   envs: readonly ServiceEnv[];
+  /** Scheduled tasks for `vercel.crons`, checked before any call (ADR-0009). */
+  cronSpecs: readonly CronTaskSpec[];
 }
 
 /**
@@ -98,9 +114,11 @@ export class CoolifyTarget implements Target {
         createApplication(plan, applicationBody(input.manifest, plan, true, true, force)),
       );
       let deployment: CoolifyDeployment;
+      let crons: CronSyncResult;
       try {
         await pushEnv(plan.client, created.uuid, plan.envs);
         deployment = await plan.client.startDeployment(created.uuid);
+        crons = await syncCrons(plan, created.uuid, deployment.deploymentUuid);
       } catch (error) {
         throw rememberApplication(error, created.uuid);
       }
@@ -111,6 +129,7 @@ export class CoolifyTarget implements Target {
         domains: [plan.publicUrl],
         deploymentUuid: deployment.deploymentUuid,
         domainConflicts: conflicts,
+        crons,
       };
     }
 
@@ -137,6 +156,7 @@ export class CoolifyTarget implements Target {
     }
     await pushEnv(plan.client, existing.uuid, plan.envs);
     const deployment = await plan.client.startDeployment(existing.uuid);
+    const crons = await syncCrons(plan, existing.uuid, deployment.deploymentUuid);
     return {
       serviceUuid: existing.uuid,
       created: false,
@@ -144,6 +164,7 @@ export class CoolifyTarget implements Target {
       domains: attachDomain ? [plan.publicUrl] : existing.domains,
       deploymentUuid: deployment.deploymentUuid,
       domainConflicts: conflicts,
+      crons,
     };
   }
 
@@ -192,7 +213,22 @@ export class CoolifyTarget implements Target {
       domains: application.domains,
       deploymentUuid: null,
       domainConflicts: [],
+      crons: emptyCronSync(),
     };
+  }
+
+  async serverHost(input: TargetDeployInput, applicationUuid: string): Promise<ServerHost> {
+    const application = await this.clientFor(input).findApplication(applicationUuid);
+    const ip = application?.serverIp ?? null;
+    if (ip !== null && !LOCAL_SERVER.test(ip)) {
+      return { host: ip, source: "server" };
+    }
+    const apiUrl = resolveApiUrl(input.manifest.target.coolify.apiUrl, input.env.COOLIFY_URL);
+    return { host: new URL(apiUrl).hostname, source: "coolify-url" };
+  }
+
+  async cronTasks(input: TargetDeployInput, applicationUuid: string): Promise<CronTaskStatus[]> {
+    return cronTaskStatuses(this.clientFor(input), applicationUuid);
   }
 
   private async prepare(input: TargetDeployInput): Promise<DeployPlan> {
@@ -202,6 +238,7 @@ export class CoolifyTarget implements Target {
     const publicUrl = requirePublicUrl(input.env);
     const envs = collectServiceEnv(input.manifest, input.env);
     const git = requireGitSource(input.env);
+    const cronSpecs = cronTaskSpecs(input.manifest, files.serviceName);
     const client = this.clientFor(input);
     const projects = await client.listProjects();
     const servers = await client.listServers();
@@ -229,6 +266,7 @@ export class CoolifyTarget implements Target {
       environmentUuid: blankToUndefined(input.env.COOLIFY_ENVIRONMENT_UUID),
       applicationUuid: input.manifest.target.coolify.applicationUuid,
       envs,
+      cronSpecs,
     };
   }
 
@@ -370,6 +408,40 @@ async function pushEnv(
 }
 
 /** The application exists even when a later call fails. The command saves this uuid. */
+/**
+ * Sync the scheduled tasks after the deployment started (ADR-0009). A failure names the
+ * deployment, which keeps running; the next `deploy` finishes the sync.
+ */
+async function syncCrons(
+  plan: DeployPlan,
+  applicationUuid: string,
+  deploymentUuid: string,
+): Promise<CronSyncResult> {
+  try {
+    const tasks = await syncCronTasks(plan.client, applicationUuid, plan.cronSpecs);
+    const warnings =
+      plan.cronSpecs.length === 0
+        ? []
+        : timezoneWarnings(await plan.client.serverTimezone(plan.serverUuid));
+    return { tasks, warnings };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "request failed";
+    const message = `Deployment ${deploymentUuid} started, but the scheduled tasks for vercel.crons were not synced: ${detail} Run epsylon deploy again to finish the sync.`;
+    if (error instanceof DeployPrerequisiteError || isForbidden(error)) {
+      throw new DeployPrerequisiteError(
+        isForbidden(error)
+          ? `${message} The Coolify token needs the deploy ability to create enabled scheduled tasks.`
+          : message,
+      );
+    }
+    throw new DeployFailedError(message);
+  }
+}
+
+function isForbidden(error: unknown): boolean {
+  return error instanceof DeployFailedError && error.message.startsWith("Coolify API 403");
+}
+
 function rememberApplication(error: unknown, uuid: string): Error {
   const message = error instanceof Error ? error.message : "deploy failed";
   const withUuid = `${message} Coolify application ${uuid} was created.`;

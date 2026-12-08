@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
+import { type EnvFileValues, mergeEnv, readEnvFile } from "../env-file.js";
 import type { ProgramIO } from "../io.js";
 import { MANIFEST_FILENAME, readManifestFile, writeApplicationUuid } from "../manifest/document.js";
 import { ManifestValidationError } from "../manifest/errors.js";
@@ -26,6 +27,8 @@ interface DeployOptions {
   /** Seconds, as typed on the command line. */
   timeout?: string;
   takeOverDomain?: boolean;
+  /** Dotenv file with values for the manifest's variables, as typed on the command line. */
+  envFile?: string;
 }
 
 export interface DeployDependencies {
@@ -45,6 +48,10 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
     .option(
       "--take-over-domain",
       "attach COOLIFY_DOMAIN even if another Coolify resource uses it (both then serve it)",
+    )
+    .option(
+      "--env-file <path>",
+      "read variable values from a dotenv file (a value set in the environment wins)",
     )
     .option(
       "--timeout <seconds>",
@@ -85,8 +92,18 @@ export async function runDeploy(
 
   try {
     const manifest = readManifestFile(manifestPath);
+    let envFile: EnvFileValues | undefined;
+    if (options.envFile !== undefined) {
+      envFile = readEnvFile(resolve(options.envFile), options.envFile, manifest);
+      writeEnvFileNotes(io, options.envFile, envFile);
+    }
     const target = new CoolifyTarget(deps.fetch === undefined ? {} : { fetch: deps.fetch });
-    const input = { cwd, manifest, env, takeOverDomain: options.takeOverDomain === true };
+    const input = {
+      cwd,
+      manifest,
+      env: envFile === undefined ? env : mergeEnv(env, envFile.values),
+      takeOverDomain: options.takeOverDomain === true,
+    };
     const result = await target.deploy(input);
     if (result.created) {
       saveCreatedUuid(manifestPath, result.serviceUuid);
@@ -122,13 +139,26 @@ export async function runDeploy(
         domains: [...result.domains],
         deploymentUuid: result.deploymentUuid,
         domainConflicts: [...result.domainConflicts],
+        crons: {
+          tasks: result.crons.tasks.map((task) => ({ ...task })),
+          warnings: [...result.crons.warnings],
+        },
       };
+      if (envFile !== undefined && options.envFile !== undefined) {
+        data.envFile = {
+          path: options.envFile,
+          used: envFile.used,
+          ignored: envFile.ignored,
+          trackedByGit: envFile.trackedByGit,
+        };
+      }
       if (waited !== undefined) {
         data.wait = {
           deploymentStatus: waited.deploymentStatus,
           probe: { url: waited.probe.url, status: waited.probe.status },
         };
       }
+      writeCronWarnings(io, result);
       writeJsonEnvelope(io, { command: "deploy", status: "success", data });
     }
     return EXIT_SUCCESS;
@@ -169,10 +199,23 @@ function writeHuman(io: ProgramIO, result: TargetDeployResult): void {
   if (result.created) {
     io.writeOut(`Saved target.coolify.applicationUuid in ${MANIFEST_FILENAME}.\n`);
   }
+  for (const task of result.crons.tasks) {
+    if (task.action !== "unchanged") {
+      const verb = task.action.charAt(0).toUpperCase() + task.action.slice(1);
+      io.writeOut(`${verb} scheduled task for cron ${task.path} (${task.schedule}).\n`);
+    }
+  }
   for (const conflict of result.domainConflicts) {
     io.writeErr(
       `Warning: ${conflict}. Coolify routes the hostname to both until you remove it there.\n`,
     );
+  }
+  writeCronWarnings(io, result);
+}
+
+function writeCronWarnings(io: ProgramIO, result: TargetDeployResult): void {
+  for (const warning of result.crons.warnings) {
+    io.writeErr(`Warning: ${warning}\n`);
   }
 }
 
@@ -223,4 +266,16 @@ function displayPath(filePath: string): string {
     return filePath;
   }
   return fromCwd.split(sep).join("/");
+}
+
+/** Names only, on stderr so `--json` stdout stays one envelope. Values are never printed. */
+function writeEnvFileNotes(io: ProgramIO, path: string, envFile: EnvFileValues): void {
+  if (envFile.ignored.length > 0) {
+    io.writeErr(`Ignored in ${path} (not in epsylon.yaml): ${envFile.ignored.join(", ")}.\n`);
+  }
+  if (envFile.trackedByGit) {
+    io.writeErr(
+      `Warning: git tracks ${path}. Its values may already be in the repository history; remove it from git and rotate the secrets.\n`,
+    );
+  }
 }

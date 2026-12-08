@@ -102,9 +102,22 @@ describe("migration runbook", () => {
     expect(runbook).toContain("`next/image` was detected. Add `sharp`");
     expect(runbook).toContain("`unstable_cache` was detected.");
     expect(runbook).toContain("- `app/page.tsx: revalidate`");
-    expect(runbook).toContain("Copy these `vercel.json` entries into `next.config`.");
-    expect(runbook).toContain(`\`\`\`json\n${JSON.stringify(redirects, null, 2)}\n\`\`\``);
-    expect(runbook).toMatch(/### Headers\n\nNone\./);
+    expect(runbook).toContain(
+      "`.epsylon/vercel-routing.mjs` holds it in Next.js format: 1 redirects, 0 headers, 0 rewrites.",
+    );
+    expect(runbook).toContain(
+      'import { headers, redirects, rewrites } from "./.epsylon/vercel-routing.mjs";',
+    );
+    expect(runbook).not.toContain("Not converted");
+
+    const skipped = generateMigration(
+      sampleManifest({ redirects: [{ source: "/x", destination: "/y", statusCode: 418 }] }),
+    );
+    expect(skipped).toContain("Not converted, to handle by hand:");
+    expect(skipped).toContain(
+      "| redirect 1 | `/x` | left out | statusCode 418 is not one Next.js accepts (301, 302, 303, 307, 308) |",
+    );
+    expect(skipped).not.toContain("vercel-routing.mjs");
   });
 });
 

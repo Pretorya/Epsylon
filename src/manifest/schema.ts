@@ -17,7 +17,7 @@ const envVarName = z
   .string()
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, { error: "environment variable name is invalid" });
 
-/** JSON object, used for vercel.json redirects and headers copied verbatim. */
+/** JSON object, used for vercel.json redirects, headers and rewrites copied verbatim. */
 const jsonObject = z.record(z.string(), z.json());
 
 const coolifyApiUrl = z.url().refine(
@@ -133,6 +133,8 @@ const vercelSchema = z.strictObject({
   routing: z.strictObject({
     redirects: z.array(jsonObject),
     headers: z.array(jsonObject),
+    /** Added in 0.3; optional so a 0.1 or 0.2 manifest stays valid with `schemaVersion` 1. */
+    rewrites: z.array(jsonObject).optional(),
   }),
 });
 
