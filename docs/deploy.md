@@ -287,6 +287,32 @@ With `--json`, `data.probe` holds `hostname`, `addresses`, `server` (`host`,
 `source`, `addresses`), `pointsToServer`, `https` (`status` and `certificate`:
 `issuer`, `validTo`, `valid`, `error`; or `error`) and `ok`.
 
+## Production cutover
+
+`MIGRATION.md` ends with a "Cutover" checklist built from the manifest. Epsylon
+never changes DNS; the steps are yours:
+
+1. Replace the blocking vendor services, if any.
+2. Lower the DNS TTL of the production records to 300 s a day ahead.
+3. Deploy on a test hostname (`COOLIFY_DOMAIN=app.<ip-with-dashes>.sslip.io`),
+   then `epsylon deploy --wait` and `epsylon status --probe`. With crons, the
+   Coolify tasks start at once: pause the ones with side effects until the
+   switch.
+4. With routing in `vercel.json`, import `.epsylon/vercel-routing.mjs` in
+   `next.config` and try it.
+5. With Postgres, freeze writes on Vercel and follow "Copy the data".
+6. Run `epsylon deploy` with `COOLIFY_DOMAIN` set to the production hostname,
+   without `--wait`: it cannot answer from Coolify before DNS moves.
+7. Point the hostname at the server (`A`, and `AAAA` if the server has IPv6)
+   and remove the Vercel records.
+8. Run `epsylon status --probe <production hostname>` until it says `ready`.
+9. Remove the Vercel crons and resume the Coolify tasks you paused.
+10. Keep Vercel running until the old TTL has passed twice, then remove the
+    domain there; raise the TTL again.
+
+To roll back, point DNS at Vercel again. With Postgres, data written on Coolify
+after the switch has to be copied back.
+
 ## `check --strict` in CI
 
 Default `check` exits 0 when every rule is `pass`, `not_applicable`, or
@@ -308,7 +334,8 @@ to copy is in [ci/github-actions.md](ci/github-actions.md).
 
 ## What this guide does not do
 
-DNS records, a GitHub App source, and Dokploy are outside this flow. Epsylon
+Changing DNS records (see "Production cutover" for the steps), a GitHub App
+source, and Dokploy are outside this flow. Epsylon
 does not copy database data either: with a detected Postgres, `MIGRATION.md`
 ("Copy the data") gives the `pg_dump` and `pg_restore` steps and a row count
 check to run yourself. TLS is the Coolify proxy

@@ -112,6 +112,21 @@ No ISR signals were detected.
 
 No redirects, headers or rewrites were copied from `vercel.json`.
 
+## Cutover
+
+Epsylon does not change DNS. Follow these steps in order; [docs/deploy.md](https://github.com/Pretorya/Epsylon/blob/main/docs/deploy.md) explains each command.
+
+1. **Lower the DNS TTL a day ahead.** Set the TTL of the production records to 300 seconds at your DNS provider, and wait for the old TTL to pass, so the switch spreads in minutes and can be undone quickly.
+2. **Test on the Coolify hostname.** Deploy with `COOLIFY_DOMAIN` set to a test hostname on the server (for example `app.<server ip with dashes>.sslip.io`), then check it: `epsylon deploy --wait` and `epsylon status --probe`. Click through the app there before going further.
+3. **Freeze writes and copy the data.** Put the Vercel app in maintenance or read-only mode, then follow "Copy the data" and check that the row counts match.
+4. **Attach the production domain in Coolify.** Run `epsylon deploy` again with `COOLIFY_DOMAIN` set to the production hostname. Leave out `--wait` this time: the hostname cannot answer from Coolify, and Coolify cannot get its certificate, until DNS points at the server. The test hostname is replaced by this one.
+5. **Switch DNS.** At your DNS provider, point the production hostname at the Coolify server: an `A` record to the server's IPv4 (and `AAAA` to its IPv6, if it has one). Remove the Vercel records: a `CNAME` to `cname.vercel-dns.com`, an `A` to Vercel's address, and any `AAAA` left behind.
+6. **Verify.** Run `epsylon status --probe <production hostname>` until it says `ready`: every address is the server's and HTTPS answers with a trusted certificate. It exits 1 with the reasons while it is not.
+7. **Keep Vercel up for a while.** Leave the Vercel deployment running until the old TTL has passed twice, since some resolvers still send traffic there. Writes that reach it after the copy are not on Coolify: keep it read-only. Then remove the domain from the Vercel project and shut it down.
+8. **Raise the TTL again.** Once the move is settled, set the TTL back to its usual value.
+
+To roll back, point DNS at Vercel again and lift the freeze there. Data written on Coolify since the switch is not on Vercel: copy it back the same way, from the Coolify service to the old database.
+
 ## Local run
 
 From the repository root, with secret values in the environment and not in the generated files:
