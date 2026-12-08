@@ -345,7 +345,7 @@ describe("CoolifyClient scheduled tasks", () => {
       {
         uuid: "t2",
         name: "bare",
-        command: "",
+        command: null,
         frequency: "",
         container: "",
         timeout: 0,

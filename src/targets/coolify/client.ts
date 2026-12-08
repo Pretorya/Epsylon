@@ -68,7 +68,12 @@ export interface CoolifyScheduledTaskBody {
   timeout: number;
 }
 
-export interface CoolifyScheduledTask extends CoolifyScheduledTaskBody {
+export interface CoolifyScheduledTask extends Omit<CoolifyScheduledTaskBody, "command"> {
+  /**
+   * `null` when Coolify leaves it out: the task list of Coolify 4.7 does not return `command`
+   * (checked live in the 0.3 dogfood, #119).
+   */
+  command: string | null;
   uuid: string;
   enabled: boolean;
   consecutiveFailures: number;
@@ -407,7 +412,7 @@ function parseScheduledTask(entry: unknown): CoolifyScheduledTask | null {
   return {
     uuid: entry.uuid,
     name: entry.name,
-    command: typeof entry.command === "string" ? entry.command : "",
+    command: typeof entry.command === "string" ? entry.command : null,
     frequency: typeof entry.frequency === "string" ? entry.frequency : "",
     container: typeof entry.container === "string" ? entry.container : "",
     timeout: typeof entry.timeout === "number" ? entry.timeout : 0,

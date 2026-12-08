@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { generateDockerFiles } from "../src/generators/docker.js";
 import { writeManifestFile } from "../src/manifest/document.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
+import { cronTaskSpecs, syncCronTasks } from "../src/targets/coolify/crons.js";
 import { CoolifyClient, CoolifyTarget } from "../src/targets/coolify/index.js";
 
 /**
@@ -100,6 +101,9 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     await expectStarted(target, manifest, cwd, update.deploymentUuid);
     expect(update.crons.tasks.map((task) => task.action)).toEqual(["updated"]);
     await expectCronTask(update.serviceUuid, "0 6 1 1 *");
+    // A second sync with nothing changed must not patch (Coolify's list hides `command`, #119).
+    const again = await syncCronTasks(client(), update.serviceUuid, cronTaskSpecs(manifest, "app"));
+    expect(again.map((task) => task.action)).toEqual(["unchanged"]);
 
     const last = await target.lastDeployment({ cwd, manifest, env: deployEnv }, update.serviceUuid);
     expect(last?.deploymentUuid).toEqual(expect.any(String));

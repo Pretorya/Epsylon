@@ -150,7 +150,9 @@ function differences(
   if (current.frequency !== wanted.frequency) {
     patch.frequency = wanted.frequency;
   }
-  if (current.command !== wanted.command) {
+  // Coolify's task list hides `command`; compare it only when it is there. The path is in the
+  // name, so a hidden command still matches the cron it was created for.
+  if (current.command !== null && current.command !== wanted.command) {
     patch.command = wanted.command;
   }
   if (current.container !== wanted.container) {
