@@ -83,3 +83,6 @@ Paste the outputs of steps 1 and 2 into #119. Then follow the 0.2 promotion
 pattern ([release 0.2.0](../release/0.2.0.md)): release prep PR into `dev`
 (version 0.3.0, CHANGELOG, `docs/release/0.3.0.md`), `dev` → `staging` →
 `main`, tag `v0.3.0`, `npm publish`, GitHub release, `main` back into `dev`.
+
+Done for 0.3.0: [report in #119](https://github.com/Pretorya/Epsylon/issues/119#issuecomment-7523918654),
+[release 0.3.0](../release/0.3.0.md).
