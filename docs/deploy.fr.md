@@ -162,6 +162,12 @@ Coolify. Avec `--json`, `data.wait` contient `deploymentStatus` et `probe`
 epsylon deploy --wait --timeout 600
 ```
 
+Les lectures sur l'API Coolify (`GET`) sont tentées jusqu'à trois fois, à 1 s
+puis 2 s d'intervalle, quand la connexion échoue ou que Coolify répond 5xx ;
+l'erreur indique alors le nombre de tentatives. Les écritures (`POST`, `PATCH`,
+`DELETE`) ne sont envoyées qu'une fois : Coolify a pu appliquer une requête
+dont la réponse s'est perdue, relancez donc `deploy`.
+
 ### Nom d'hôte déjà utilisé
 
 Quand `COOLIFY_DOMAIN` est déjà rattaché à une autre ressource Coolify, Coolify

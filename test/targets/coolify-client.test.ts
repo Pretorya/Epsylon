@@ -7,10 +7,20 @@ const API = "https://coolify.example.test";
 
 type Reply = { status: number; body: string } | Error;
 
-/** A client whose fetch answers each call with the next reply, in order. */
+/** A client whose fetch answers each call with the next reply, in order. Reads are tried once. */
 function clientWith(...replies: Reply[]): CoolifyClient {
+  return retryingClientWith(1, ...replies).client;
+}
+
+/** Like `clientWith`, with `attempts` tries per read and no delay. Records each method. */
+function retryingClientWith(
+  attempts: number,
+  ...replies: Reply[]
+): { client: CoolifyClient; methods: string[] } {
   const queue = [...replies];
-  const fetchImpl = (async () => {
+  const methods: string[] = [];
+  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+    methods.push(init?.method ?? "GET");
     const reply = queue.shift();
     if (reply === undefined) {
       throw new Error("unexpected request");
@@ -20,7 +30,13 @@ function clientWith(...replies: Reply[]): CoolifyClient {
     }
     return new Response(reply.body, { status: reply.status });
   }) as typeof fetch;
-  return new CoolifyClient({ apiUrl: API, token: TOKEN, fetch: fetchImpl });
+  const client = new CoolifyClient({
+    apiUrl: API,
+    token: TOKEN,
+    fetch: fetchImpl,
+    readRetry: { attempts, delayMs: 0 },
+  });
+  return { client, methods };
 }
 
 async function failure(promise: Promise<unknown>): Promise<Error> {
@@ -247,5 +263,48 @@ describe("CoolifyClient clone method", () => {
 
   it("still honours private_key_id when Coolify returns it", async () => {
     expect(await keyOf({ private_key_id: 3, git_repository: "acme/app" })).toBe(true);
+  });
+});
+
+describe("CoolifyClient read retries", () => {
+  it("retries a read after a network error or a 5xx, then succeeds", async () => {
+    const { client, methods } = retryingClientWith(
+      3,
+      new Error("other side closed"),
+      { status: 502, body: "Bad gateway" },
+      { status: 200, body: '[{"uuid":"p1","name":"Demo"}]' },
+    );
+    expect(await client.listProjects()).toEqual([{ uuid: "p1", name: "Demo" }]);
+    expect(methods).toEqual(["GET", "GET", "GET"]);
+  });
+
+  it("gives up after the last attempt and says how many were made", async () => {
+    const { client } = retryingClientWith(
+      2,
+      new Error(`connect failed Bearer ${TOKEN}`),
+      new Error(`connect failed Bearer ${TOKEN}`),
+    );
+    const error = await failure(client.listServers());
+    expect(error).toBeInstanceOf(DeployFailedError);
+    expect(error.message).toBe(
+      `Could not reach the Coolify API at ${API}/api/v1: connect failed Bearer [redacted] (after 2 attempts)`,
+    );
+  });
+
+  it("does not retry a 4xx read", async () => {
+    const { client, methods } = retryingClientWith(3, { status: 401, body: "" });
+    await failure(client.listProjects());
+    expect(methods).toEqual(["GET"]);
+  });
+
+  it("never retries a write, even on a 5xx or a network error", async () => {
+    const network = retryingClientWith(3, new Error("socket hang up"));
+    const lost = await failure(network.client.startDeployment("app"));
+    expect(lost.message).toBe(`Could not reach the Coolify API at ${API}/api/v1: socket hang up`);
+    expect(network.methods).toEqual(["POST"]);
+
+    const server = retryingClientWith(3, { status: 500, body: "boom" });
+    await failure(server.client.upsertEnvs("app", []));
+    expect(server.methods).toEqual(["PATCH"]);
   });
 });
