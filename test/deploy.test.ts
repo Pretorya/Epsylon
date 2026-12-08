@@ -540,6 +540,99 @@ describe("epsylon deploy", () => {
     });
   });
 
+  describe("Vercel crons as scheduled tasks (ADR-0009)", () => {
+    function cronManifest(schedule = "0 5 * * *"): ManifestV1 {
+      const manifest = sampleManifest();
+      manifest.vercel.crons = [{ path: "/api/cron", schedule }];
+      return manifest;
+    }
+
+    it("creates the task after the deployment starts and reports it", async () => {
+      const { fetch, calls } = recordedFetch(happyPath());
+      const result = await deploy(writeProject(cronManifest()), baseEnv(), fetch, true);
+      expect(result.code).toBe(0);
+      const started = calls.findIndex((call) => call.url.includes("/deploy?uuid="));
+      const created = calls.findIndex(
+        (call) => call.method === "POST" && call.url.endsWith("/scheduled-tasks"),
+      );
+      expect(started).toBeGreaterThan(-1);
+      expect(created).toBeGreaterThan(started);
+      expect(calls[created]?.url).toBe(
+        `https://manifest.example.com/api/v1/applications/${SERVICE}/scheduled-tasks`,
+      );
+      expect(calls[created]?.body).toEqual({
+        name: "epsylon cron /api/cron",
+        command: `wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0.0.1:3000/api/cron'`,
+        frequency: "0 5 * * *",
+        container: "app",
+        timeout: 300,
+      });
+      expect(JSON.parse(result.stdout).data.crons).toEqual({
+        tasks: [
+          {
+            path: "/api/cron",
+            schedule: "0 5 * * *",
+            taskUuid: "task-cron",
+            action: "created",
+          },
+        ],
+        warnings: [],
+      });
+      expect(result.stderr).toBe("");
+    });
+
+    it("prints the change and warns when the server is not on UTC", async () => {
+      const { fetch } = recordedFetch(happyPath({ timezone: "Europe/Paris" }));
+      const result = await deploy(writeProject(cronManifest()), baseEnv(), fetch);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("Created scheduled task for cron /api/cron (0 5 * * *).");
+      expect(result.stderr).toContain("Europe/Paris, not UTC");
+    });
+
+    it("stops before any call on a schedule Vercel would not accept", async () => {
+      const { fetch, calls } = recordedFetch(happyPath());
+      const result = await deploy(writeProject(cronManifest("@daily")), baseEnv(), fetch, true);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).errors[0]).toMatchObject({ code: DEPLOY_PREREQUISITE });
+      expect(calls).toHaveLength(0);
+    });
+
+    it("names the started deployment and keeps the new uuid when the sync fails", async () => {
+      const cwd = writeProject(cronManifest());
+      const { fetch } = recordedFetch((call) => {
+        if (call.method === "POST" && call.url.endsWith("/scheduled-tasks")) {
+          return { status: 500, json: { message: "Server Error" } };
+        }
+        return happyPath()(call);
+      });
+      const result = await deploy(cwd, baseEnv(), fetch, true);
+      expect(result.code).toBe(1);
+      const error = JSON.parse(result.stdout).errors[0] as { code: string; message: string };
+      expect(error.code).toBe(DEPLOY_FAILED);
+      expect(error.message).toContain(`Deployment ${DEPLOYMENT} started`);
+      expect(error.message).toContain("Run epsylon deploy again");
+      expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toContain(
+        `applicationUuid: ${SERVICE}`,
+      );
+    });
+
+    it("asks for the deploy ability on a 403", async () => {
+      const manifest = cronManifest();
+      manifest.target.coolify.applicationUuid = SERVICE;
+      const { fetch } = recordedFetch((call) => {
+        if (call.method === "POST" && call.url.endsWith("/scheduled-tasks")) {
+          return { status: 403, json: { message: "Forbidden." } };
+        }
+        return happyPath()(call);
+      });
+      const result = await deploy(writeProject(manifest), baseEnv(), fetch, true);
+      expect(result.code).toBe(1);
+      const error = JSON.parse(result.stdout).errors[0] as { code: string; message: string };
+      expect(error.code).toBe(DEPLOY_PREREQUISITE);
+      expect(error.message).toContain("deploy ability");
+    });
+  });
+
   describe("deploy key (ADR-0007)", () => {
     const KEY = "key-uuid-1";
     const SSH = "git@github.com:example/demo.git";
@@ -731,6 +824,7 @@ describe("epsylon deploy", () => {
         domains: ["https://app.example.com"],
         deploymentUuid: DEPLOYMENT,
         domainConflicts: [],
+        crons: { tasks: [], warnings: [] },
       },
     });
   });
@@ -900,6 +994,7 @@ describe("epsylon deploy", () => {
       domains: ["https://app.example.com"],
       deploymentUuid: null,
       domainConflicts: [],
+      crons: { tasks: [], warnings: [] },
     });
     expect(statusFetch.calls.some((call) => call.url.endsWith(`/applications/${SERVICE}`))).toBe(
       true,
@@ -922,6 +1017,9 @@ function happyPath(options?: {
   projects?: { uuid: string; name: string }[];
   domains?: string[];
   deployKey?: boolean;
+  /** Scheduled tasks Coolify already has (ADR-0009). */
+  tasks?: Record<string, unknown>[];
+  timezone?: string;
 }): (call: Recorded) => { status?: number; json: unknown } {
   const projects = options?.projects ?? [{ uuid: "proj-1", name: "Demo" }];
   const domains = options?.domains ?? ["https://app.example.com"];
@@ -936,6 +1034,19 @@ function happyPath(options?: {
     }
     if (call.url.endsWith("/envs/bulk")) {
       return { status: 201, json: [] };
+    }
+    if (call.url.includes("/scheduled-tasks")) {
+      if (call.method === "GET") {
+        return { json: options?.tasks ?? [] };
+      }
+      if (call.method === "POST") {
+        const name = (call.body as { name?: string } | undefined)?.name ?? "";
+        return { status: 201, json: { uuid: `task-${name.split("/").pop()}` } };
+      }
+      return { json: { message: "ok" } };
+    }
+    if (call.method === "GET" && /\/servers\/[^/]+$/.test(call.url)) {
+      return { json: { uuid: "srv-1", settings: { server_timezone: options?.timezone ?? "UTC" } } };
     }
     if (call.method === "GET" && call.url.includes("/deployments/")) {
       return { json: { deployment_uuid: DEPLOYMENT, status: "finished" } };

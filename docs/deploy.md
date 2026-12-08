@@ -66,7 +66,7 @@ Set these in the process environment. None of them are written to
 
 | Variable | Required | Role |
 | --- | --- | --- |
-| `COOLIFY_TOKEN` | yes | API token (`Authorization: Bearer`). Never copied onto the application. |
+| `COOLIFY_TOKEN` | yes | API token (`Authorization: Bearer`) with the **read, write and deploy** abilities. Never copied onto the application. |
 | `COOLIFY_URL` | when `target.coolify.apiUrl` is null | Coolify origin, for example `https://coolify.example.com`. The client appends `/api/v1`. |
 | `COOLIFY_DOMAIN` | yes | Public hostname. A bare hostname becomes `https://`. A path is rejected. |
 | `EPSYLON_GIT_REPOSITORY` | yes | Git URL Coolify clones. With a deploy key, the SSH form (a github.com HTTPS URL is converted). |
@@ -200,6 +200,37 @@ old service.
 Coolify v4 may return a lowercase alphanumeric application id or an RFC UUID.
 Both forms are saved in `target.coolify.applicationUuid`.
 
+## Vercel crons (scheduled tasks)
+
+For each entry of `vercel.crons`, `deploy` keeps one Coolify scheduled task on
+the application ([ADR-0009](adr/0009-vercel-crons-as-coolify-scheduled-tasks.md)).
+Each run calls the path inside the `app` container, as Vercel does:
+
+```text
+wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0.0.1:3000/api/cron'
+```
+
+- The task is named `epsylon cron <path>` and keeps the Vercel schedule. A
+  failed request (4xx, 5xx) marks the run failed in Coolify.
+- `deploy` syncs the tasks after it starts the deployment: it creates the
+  missing ones, updates a changed schedule, and deletes its tasks whose path
+  left `vercel.json`. It never touches tasks created by hand, and never
+  re-enables a task you paused or Coolify disabled.
+- `init` declares `CRON_SECRET` as an optional secret when there are crons.
+  Set it (in the shell or with `--env-file`) if the routes check the header.
+- Coolify runs the schedules in the server's time zone; Vercel uses UTC.
+  `deploy` warns when the server is not on UTC.
+- A schedule that is not five fields, a path with a quote, a backslash or a
+  space, or a path longer than about 165 characters stops `deploy` before any
+  call.
+- If the sync fails after the deployment started, `deploy` exits 1 and names
+  the deployment; run it again to finish the sync.
+- The runs need `wget` in the image. The generated `node:22-alpine` image has
+  it; keep it if you replace the Dockerfile.
+
+With `--json`, `data.crons` holds `tasks` (`path`, `schedule`, `taskUuid`,
+`action`: `created`, `updated`, `unchanged` or `deleted`) and `warnings`.
+
 ## `status`
 
 `epsylon status` reads the application saved in
@@ -211,10 +242,13 @@ Both forms are saved in `target.coolify.applicationUuid`.
 Coolify application svg06wty5jjopcsdtjactbcn.
 Domains: https://app.example.com
 Last deployment: gbobed72wcfngzg2l8lptaik (finished, 2026-12-07T14:20:00Z)
+Cron /api/cron (0 5 * * *): enabled, last run success
 ```
 
-With `--json`, `data` holds `applicationUuid`, `domains`, and `lastDeployment`
-(`deploymentUuid`, `status`, `createdAt`, or `null` before the first deployment).
+With `--json`, `data` holds `applicationUuid`, `domains`, `lastDeployment`
+(`deploymentUuid`, `status`, `createdAt`, or `null` before the first deployment),
+and `crons`: Epsylon's scheduled tasks with `enabled`, `consecutiveFailures`,
+`disabledReason` and `lastRun`.
 Without a saved uuid the command stops with `DEPLOY_PREREQUISITE`; an
 application Coolify no longer has is `DEPLOY_FAILED`.
 

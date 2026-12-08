@@ -308,3 +308,93 @@ describe("CoolifyClient read retries", () => {
     expect(server.methods).toEqual(["PATCH"]);
   });
 });
+
+describe("CoolifyClient scheduled tasks", () => {
+  it("reads only the task fields of a list that embeds the application", async () => {
+    const tasks = await clientWith({
+      status: 200,
+      body: JSON.stringify([
+        {
+          uuid: "t1",
+          name: "epsylon cron /a",
+          command: "wget x",
+          frequency: "0 5 * * *",
+          container: "app",
+          timeout: 300,
+          enabled: false,
+          consecutive_failures: 2,
+          disabled_reason: "paused",
+          application: { uuid: "app", manual_webhook_secret_github: "s3cret" },
+        },
+        { name: "no uuid" },
+        { uuid: "t2", name: "bare" },
+      ]),
+    }).listScheduledTasks("app");
+    expect(tasks).toEqual([
+      {
+        uuid: "t1",
+        name: "epsylon cron /a",
+        command: "wget x",
+        frequency: "0 5 * * *",
+        container: "app",
+        timeout: 300,
+        enabled: false,
+        consecutiveFailures: 2,
+        disabledReason: "paused",
+      },
+      {
+        uuid: "t2",
+        name: "bare",
+        command: "",
+        frequency: "",
+        container: "",
+        timeout: 0,
+        enabled: true,
+        consecutiveFailures: 0,
+        disabledReason: null,
+      },
+    ]);
+    expect(JSON.stringify(tasks)).not.toContain("s3cret");
+  });
+
+  it("rejects a non-list and a create without uuid", async () => {
+    expect(
+      (await failure(clientWith({ status: 200, body: "{}" }).listScheduledTasks("app"))).message,
+    ).toBe("Coolify returned no scheduled task list for app.");
+    const body = {
+      name: "n",
+      command: "c",
+      frequency: "0 5 * * *",
+      container: "app",
+      timeout: 300,
+    };
+    expect(
+      (await failure(clientWith({ status: 201, body: "{}" }).createScheduledTask("app", body)))
+        .message,
+    ).toBe("Coolify did not return a scheduled task uuid.");
+  });
+
+  it("reads the newest run, in either order, and null without runs", async () => {
+    const runs = JSON.stringify([
+      { status: "success", created_at: "2026-12-07T05:00:00Z" },
+      { status: "failed", created_at: "2026-12-08T05:00:00Z" },
+    ]);
+    expect(await clientWith({ status: 200, body: runs }).lastScheduledTaskRun("app", "t1")).toBe(
+      "failed",
+    );
+    expect(
+      await clientWith({ status: 200, body: "[]" }).lastScheduledTaskRun("app", "t1"),
+    ).toBeNull();
+    expect(
+      await clientWith({ status: 200, body: "{}" }).lastScheduledTaskRun("app", "t1"),
+    ).toBeNull();
+  });
+
+  it("reads the server time zone, or null when Coolify has none", async () => {
+    const paris = JSON.stringify({ settings: { server_timezone: "Europe/Paris" } });
+    expect(await clientWith({ status: 200, body: paris }).serverTimezone("srv")).toBe(
+      "Europe/Paris",
+    );
+    expect(await clientWith({ status: 200, body: "{}" }).serverTimezone("srv")).toBeNull();
+  });
+});

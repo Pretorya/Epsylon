@@ -8,7 +8,7 @@ import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { CoolifyTarget } from "../targets/coolify/index.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
-import type { DeploymentSummary } from "../targets/target.js";
+import type { CronTaskStatus, DeploymentSummary } from "../targets/target.js";
 import { MANIFEST_MISSING } from "./plan.js";
 import { stepByName } from "./steps.js";
 
@@ -66,6 +66,7 @@ export async function runStatus(
     const input = { cwd, manifest, env };
     const application = await target.status(input);
     const last = await target.lastDeployment(input, application.serviceUuid);
+    const crons = await target.cronTasks(input, application.serviceUuid);
 
     if (json) {
       const data: JsonObject = {
@@ -79,6 +80,7 @@ export async function runStatus(
                 status: last.status,
                 createdAt: last.createdAt,
               },
+        crons: crons.map((task) => ({ ...task })),
       };
       writeJsonEnvelope(io, { command: "status", status: "success", data });
     } else {
@@ -87,6 +89,9 @@ export async function runStatus(
         `Domains: ${application.domains.length === 0 ? "none" : application.domains.join(", ")}\n`,
       );
       io.writeOut(`Last deployment: ${describe(last)}\n`);
+      for (const task of crons) {
+        io.writeOut(`Cron ${task.path} (${task.schedule}): ${describeCron(task)}\n`);
+      }
     }
     return EXIT_SUCCESS;
   } catch (error) {
@@ -112,6 +117,15 @@ function describe(last: DeploymentSummary | null): string {
   }
   const when = last.createdAt === null ? "" : `, ${last.createdAt}`;
   return `${last.deploymentUuid} (${last.status}${when})`;
+}
+
+function describeCron(task: CronTaskStatus): string {
+  const state = task.enabled
+    ? "enabled"
+    : `disabled${task.disabledReason === null ? "" : ` (${task.disabledReason})`}`;
+  const failures =
+    task.consecutiveFailures > 0 ? `, ${task.consecutiveFailures} failed runs in a row` : "";
+  return `${state}, last run ${task.lastRun ?? "never"}${failures}`;
 }
 
 function fail(io: ProgramIO, json: boolean, code: string, message: string): number {

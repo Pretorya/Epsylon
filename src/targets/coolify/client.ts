@@ -57,6 +57,22 @@ export interface CoolifyApplication {
   clonesWithDeployKey: boolean;
 }
 
+/** Fields Epsylon sends for a scheduled task (ADR-0009). */
+export interface CoolifyScheduledTaskBody {
+  name: string;
+  command: string;
+  frequency: string;
+  container: string;
+  timeout: number;
+}
+
+export interface CoolifyScheduledTask extends CoolifyScheduledTaskBody {
+  uuid: string;
+  enabled: boolean;
+  consecutiveFailures: number;
+  disabledReason: string | null;
+}
+
 export interface CoolifyClientOptions {
   apiUrl: string;
   token: string;
@@ -205,6 +221,74 @@ export class CoolifyClient {
     return body.status;
   }
 
+  /**
+   * `GET /applications/{uuid}/scheduled-tasks`. Each entry embeds the whole application, so only
+   * the task fields are read; the body is never logged.
+   */
+  async listScheduledTasks(applicationUuid: string): Promise<CoolifyScheduledTask[]> {
+    const body = await this.send("GET", `${applicationPath(applicationUuid)}/scheduled-tasks`);
+    if (!Array.isArray(body)) {
+      throw new DeployFailedError(
+        `Coolify returned no scheduled task list for ${applicationUuid}.`,
+      );
+    }
+    return body.flatMap((entry) => {
+      const task = parseScheduledTask(entry);
+      return task === null ? [] : [task];
+    });
+  }
+
+  async createScheduledTask(
+    applicationUuid: string,
+    task: CoolifyScheduledTaskBody,
+  ): Promise<{ uuid: string }> {
+    const body = await this.send(
+      "POST",
+      `${applicationPath(applicationUuid)}/scheduled-tasks`,
+      task,
+    );
+    if (!isRecord(body) || typeof body.uuid !== "string" || body.uuid === "") {
+      throw new DeployFailedError("Coolify did not return a scheduled task uuid.");
+    }
+    return { uuid: body.uuid };
+  }
+
+  async updateScheduledTask(
+    applicationUuid: string,
+    taskUuid: string,
+    task: Partial<CoolifyScheduledTaskBody>,
+  ): Promise<void> {
+    await this.send("PATCH", scheduledTaskPath(applicationUuid, taskUuid), task);
+  }
+
+  async deleteScheduledTask(applicationUuid: string, taskUuid: string): Promise<void> {
+    await this.send("DELETE", scheduledTaskPath(applicationUuid, taskUuid));
+  }
+
+  /** Status of the newest run (`success`, `failed`, `running`, `skipped`), or `null` without runs. */
+  async lastScheduledTaskRun(applicationUuid: string, taskUuid: string): Promise<string | null> {
+    const body = await this.send(
+      "GET",
+      `${scheduledTaskPath(applicationUuid, taskUuid)}/executions`,
+    );
+    const list = Array.isArray(body) ? body : isRecord(body) ? body.executions : undefined;
+    if (!Array.isArray(list)) {
+      return null;
+    }
+    const newest = list
+      .filter(isRecord)
+      .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0];
+    return typeof newest?.status === "string" ? newest.status : null;
+  }
+
+  /** `settings.server_timezone` of a server, or `null` when Coolify does not report one. */
+  async serverTimezone(serverUuid: string): Promise<string | null> {
+    const body = await this.send("GET", `/servers/${encodeURIComponent(serverUuid)}`);
+    const settings = isRecord(body) ? body.settings : undefined;
+    const timezone = isRecord(settings) ? settings.server_timezone : undefined;
+    return typeof timezone === "string" && timezone !== "" ? timezone : null;
+  }
+
   /** `null` when this uuid is not an application. A service uuid from an older deploy is that case. */
   async findApplication(uuid: string): Promise<CoolifyApplication | null> {
     try {
@@ -308,6 +392,28 @@ class TransientApiError extends Error {}
 
 function delay(ms: number): Promise<void> {
   return ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function scheduledTaskPath(applicationUuid: string, taskUuid: string): string {
+  return `${applicationPath(applicationUuid)}/scheduled-tasks/${encodeURIComponent(taskUuid)}`;
+}
+
+function parseScheduledTask(entry: unknown): CoolifyScheduledTask | null {
+  if (!isRecord(entry) || typeof entry.uuid !== "string" || typeof entry.name !== "string") {
+    return null;
+  }
+  return {
+    uuid: entry.uuid,
+    name: entry.name,
+    command: typeof entry.command === "string" ? entry.command : "",
+    frequency: typeof entry.frequency === "string" ? entry.frequency : "",
+    container: typeof entry.container === "string" ? entry.container : "",
+    timeout: typeof entry.timeout === "number" ? entry.timeout : 0,
+    enabled: entry.enabled !== false,
+    consecutiveFailures:
+      typeof entry.consecutive_failures === "number" ? entry.consecutive_failures : 0,
+    disabledReason: typeof entry.disabled_reason === "string" ? entry.disabled_reason : null,
+  };
 }
 
 function applicationPath(uuid: string): string {

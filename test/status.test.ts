@@ -28,6 +28,9 @@ function fetchWith(handler: Handler): { fetch: typeof fetch; urls: string[]; met
 }
 
 const coolify: Handler = (url) => {
+  if (url.endsWith(`/applications/${APP}/scheduled-tasks`)) {
+    return { json: [] };
+  }
   if (url.endsWith(`/applications/${APP}`)) {
     return { json: { uuid: APP, fqdn: "https://app.example.com", private_key_id: null } };
   }
@@ -110,6 +113,7 @@ describe("epsylon status", () => {
           status: "finished",
           createdAt: "2026-12-07T14:20:00Z",
         },
+        crons: [],
       },
     });
   });
@@ -162,5 +166,54 @@ describe("epsylon status", () => {
     expect(human.stderr.length).toBeGreaterThan(0);
     const json = await status(cwd, fetchWith(coolify).fetch, true);
     expect(JSON.parse(json.stdout).errors[0].code).toBe("MANIFEST_INVALID");
+  });
+
+  it("lists Epsylon's scheduled tasks with their last run, and ignores others", async () => {
+    const { fetch } = fetchWith((url) => {
+      if (url.endsWith(`/applications/${APP}/scheduled-tasks`)) {
+        return {
+          json: [
+            {
+              uuid: "t1",
+              name: "epsylon cron /api/cron",
+              frequency: "0 5 * * *",
+              enabled: false,
+              consecutive_failures: 3,
+              disabled_reason: "Too many failures",
+              application: { uuid: APP, secret_field: "never read" },
+            },
+            { uuid: "t2", name: "backup", frequency: "0 1 * * *", enabled: true },
+          ],
+        };
+      }
+      if (url.endsWith("/scheduled-tasks/t1/executions")) {
+        return {
+          json: [
+            { status: "success", created_at: "2026-12-07T05:00:00Z" },
+            { status: "failed", created_at: "2026-12-08T05:00:00Z" },
+          ],
+        };
+      }
+      return coolify(url);
+    });
+    const human = await status(project(APP), fetch);
+    expect(human.stdout).toContain(
+      "Cron /api/cron (0 5 * * *): disabled (Too many failures), last run failed, 3 failed runs in a row",
+    );
+    expect(human.stdout).not.toContain("backup");
+    expect(human.stdout).not.toContain("never read");
+
+    const json = await status(project(APP), fetch, true);
+    expect(JSON.parse(json.stdout).data.crons).toEqual([
+      {
+        path: "/api/cron",
+        schedule: "0 5 * * *",
+        taskUuid: "t1",
+        enabled: false,
+        consecutiveFailures: 3,
+        disabledReason: "Too many failures",
+        lastRun: "failed",
+      },
+    ]);
   });
 });
