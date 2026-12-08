@@ -73,6 +73,9 @@ pattern ([release 0.1.1](../release/0.1.1.md)): release prep PR into `dev`
 (version 0.2.0, CHANGELOG, `docs/release/0.2.0.md`), `dev` → `staging` →
 `main`, tag `v0.2.0`, `npm publish`, GitHub release.
 
+Done for 0.2.0: [report in #72](https://github.com/Pretorya/Epsylon/issues/72#issuecomment-7511210555),
+[release 0.2.0](../release/0.2.0.md).
+
 ## Older release
 
 `run --cli "npx --yes epsylon@0.1.1"` runs only what that release supports
