@@ -98,6 +98,13 @@ export function databaseNotPublic(rule: RuleDefinition, input: EvaluationInput):
     isDatabaseService(name, service.image),
   );
   if (databases.length === 0) {
+    if (input.manifest.database.postgres.detected) {
+      return ruleResult(
+        rule,
+        "pass",
+        "Postgres runs as a standalone Coolify database that epsylon deploy creates with is_public false (ADR-0011).",
+      );
+    }
     return ruleResult(rule, "not_applicable", "No database service in the Compose file.");
   }
 

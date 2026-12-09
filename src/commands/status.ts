@@ -85,6 +85,7 @@ export async function runStatus(
     const application = await target.status(input);
     const last = await target.lastDeployment(input, application.serviceUuid);
     const crons = await target.cronTasks(input, application.serviceUuid);
+    const database = await target.database(input);
     let probe: ProbeResult | undefined;
     if (options.probe !== undefined && options.probe !== false) {
       const hostname =
@@ -117,6 +118,7 @@ export async function runStatus(
                 createdAt: last.createdAt,
               },
         crons: crons.map((task) => ({ ...task })),
+        database: database === null ? null : { ...database },
       };
       if (probe !== undefined) {
         data.probe = JSON.parse(JSON.stringify(probe)) as JsonObject;
@@ -137,6 +139,12 @@ export async function runStatus(
       io.writeOut(`Last deployment: ${describe(last)}\n`);
       for (const task of crons) {
         io.writeOut(`Cron ${task.path} (${task.schedule}): ${describeCron(task)}\n`);
+      }
+      if (database !== null) {
+        const visibility = database.isPublic ? ", PUBLIC" : "";
+        io.writeOut(
+          `Database ${database.uuid} (${database.name}): ${database.status ?? "status unknown"}${visibility}\n`,
+        );
       }
       if (probe !== undefined) {
         io.writeOut(`${describeProbe(probe).join("\n")}\n`);

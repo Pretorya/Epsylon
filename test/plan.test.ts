@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 describe("epsylon plan", () => {
-  it("writes three files for the minimal fixture and lists them in JSON", async () => {
+  it("writes four files for the minimal fixture and lists them in JSON", async () => {
     const cwd = copyFixture("next-postgres-vercel-minimal");
     await run("init", "--cwd", cwd);
 
@@ -39,7 +39,7 @@ describe("epsylon plan", () => {
     expect(human.stderr).toBe("");
     const manifest = readManifestFile(join(cwd, "epsylon.yaml"));
     const expected = generatePlanFiles(manifest);
-    expect(expected).toHaveLength(3);
+    expect(expected).toHaveLength(4);
     for (const file of expected) {
       const written = readFileSync(join(cwd, file.relativePath), "utf8");
       expect(written).toBe(file.contents);
@@ -47,6 +47,7 @@ describe("epsylon plan", () => {
     }
     expect(existsSync(join(cwd, ".epsylon/Dockerfile"))).toBe(true);
     expect(existsSync(join(cwd, ".epsylon/docker-compose.yml"))).toBe(true);
+    expect(existsSync(join(cwd, ".epsylon/docker-compose.local.yml"))).toBe(true);
     expect(existsSync(join(cwd, ".epsylon/MIGRATION.md"))).toBe(true);
 
     const json = await run("plan", "--cwd", cwd, "--json");
@@ -59,10 +60,11 @@ describe("epsylon plan", () => {
       data: { outputs: string[] };
     };
     expect(envelope).toMatchObject({ schemaVersion: 1, command: "plan", status: "success" });
-    expect(envelope.data.outputs).toHaveLength(3);
+    expect(envelope.data.outputs).toHaveLength(4);
     expect(envelope.data.outputs.map((output) => output.split("/").at(-1))).toEqual([
       "Dockerfile",
       "docker-compose.yml",
+      "docker-compose.local.yml",
       "MIGRATION.md",
     ]);
   });

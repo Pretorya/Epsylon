@@ -39,6 +39,34 @@ export interface CoolifyApplicationBody {
   autogenerate_domain?: false;
   docker_compose_domains?: readonly CoolifyComposeDomain[];
   force_domain_override?: boolean;
+  /** Joins the destination network, where the standalone database answers on its uuid (ADR-0011). */
+  connect_to_docker_network?: boolean;
+}
+
+/**
+ * Body for `POST /api/v1/databases/postgresql` (ADR-0011). It carries the generated password:
+ * never log it, and never put it in an error message.
+ */
+export interface CoolifyPostgresBody {
+  name: string;
+  project_uuid: string;
+  server_uuid: string;
+  environment_name?: string;
+  environment_uuid?: string;
+  image: string;
+  postgres_user: string;
+  postgres_password: string;
+  postgres_db: string;
+  is_public: false;
+  instant_deploy: true;
+}
+
+export interface CoolifyDatabase {
+  uuid: string;
+  name: string;
+  /** Coolify's `status`, such as `running:healthy`, or `null` when absent. */
+  status: string | null;
+  isPublic: boolean;
 }
 
 export interface CoolifyDeployment {
@@ -190,6 +218,48 @@ export class CoolifyClient {
       const createdAt = typeof entry.created_at === "string" ? entry.created_at : null;
       return [{ deploymentUuid: entry.deployment_uuid, status: entry.status, createdAt }];
     });
+  }
+
+  /** `POST /api/v1/databases/postgresql`. The response holds the uuid only. */
+  async createPostgresDatabase(body: CoolifyPostgresBody): Promise<{ uuid: string }> {
+    const response = await this.send("POST", "/databases/postgresql", body);
+    if (!isRecord(response) || typeof response.uuid !== "string" || response.uuid === "") {
+      throw new DeployFailedError("Coolify did not return a database uuid.");
+    }
+    return { uuid: response.uuid };
+  }
+
+  /** `GET /api/v1/databases/{uuid}`, or `null` when Coolify answers 404. */
+  async findDatabase(uuid: string): Promise<CoolifyDatabase | null> {
+    let body: unknown;
+    try {
+      body = await this.send("GET", databasePath(uuid));
+    } catch (error) {
+      if (error instanceof DeployFailedError && error.message.startsWith("Coolify API 404")) {
+        return null;
+      }
+      throw error;
+    }
+    if (!isRecord(body) || typeof body.uuid !== "string" || body.uuid === "") {
+      throw new DeployFailedError(`Coolify returned no database for ${uuid}.`);
+    }
+    return {
+      uuid: body.uuid,
+      name: typeof body.name === "string" ? body.name : body.uuid,
+      status: typeof body.status === "string" && body.status !== "" ? body.status : null,
+      isPublic: body.is_public === true,
+    };
+  }
+
+  /** `DELETE /api/v1/databases/{uuid}` with its volumes. Integration test cleanup only. */
+  async deleteDatabase(uuid: string): Promise<void> {
+    const query = [
+      "delete_configurations=true",
+      "delete_volumes=true",
+      "delete_connected_networks=true",
+      "docker_cleanup=true",
+    ].join("&");
+    await this.send("DELETE", `${databasePath(uuid)}?${query}`);
   }
 
   /** `GET /api/v1/applications/{uuid}/envs`: names and, when Coolify returns them, values. */
@@ -421,6 +491,10 @@ function parseScheduledTask(entry: unknown): CoolifyScheduledTask | null {
       typeof entry.consecutive_failures === "number" ? entry.consecutive_failures : 0,
     disabledReason: typeof entry.disabled_reason === "string" ? entry.disabled_reason : null,
   };
+}
+
+function databasePath(uuid: string): string {
+  return `/databases/${encodeURIComponent(uuid)}`;
 }
 
 function applicationPath(uuid: string): string {

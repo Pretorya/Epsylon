@@ -152,6 +152,13 @@ const targetSchema = z.strictObject({
     }),
     teamSlug: z.string().min(1).nullable(),
     applicationUuid: coolifyApplicationUuidSchema.nullable(),
+    /**
+     * Standalone Coolify Postgres kept by `deploy` (ADR-0011). Added in 0.4 and written by
+     * `deploy`; optional so earlier manifests stay valid with `schemaVersion` 1.
+     */
+    databaseUuid: coolifyApplicationUuidSchema.nullable().optional().meta({
+      description: "Coolify database uuid saved by deploy after it creates the Postgres database.",
+    }),
   }),
 });
 

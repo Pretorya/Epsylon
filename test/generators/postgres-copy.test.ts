@@ -86,14 +86,14 @@ describe("postgresCopySection", () => {
     expect(section).toContain("read -rsp");
   });
 
-  it("names the saved application in the container filter", () => {
-    expect(
-      postgresCopySection(
-        manifest({ names: ["DATABASE_URL"], applicationUuid: "ndrsba3nwxlorqdryd1vqu10" }),
-      ),
-    ).toContain("docker ps --filter 'name=postgres-ndrsba3nwxlorqdryd1vqu10'");
-    expect(postgresCopySection(manifest({ names: ["DATABASE_URL"] }))).toContain(
-      "name=postgres-<application uuid>",
-    );
+  it("imports into the Coolify database through the UI or the API, with no shell", () => {
+    const section = postgresCopySection(manifest({ names: ["DATABASE_URL"] }));
+    expect(section).toContain("standalone Coolify Postgres");
+    expect(section).toContain("Import backup");
+    expect(section).toContain("DB_UUID=<target.coolify.databaseUuid>");
+    expect(section).toContain("/imports/uploads");
+    expect(section).toContain('\\"source\\":\\"upload\\"');
+    expect(section).not.toMatch(/\bscp\b|\bssh\b|docker exec/);
+    expect(section).not.toMatch(/Bearer [^$]/);
   });
 });

@@ -3,7 +3,12 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
 import { type EnvFileValues, mergeEnv, readEnvFile } from "../env-file.js";
 import type { ProgramIO } from "../io.js";
-import { MANIFEST_FILENAME, readManifestFile, writeApplicationUuid } from "../manifest/document.js";
+import {
+  MANIFEST_FILENAME,
+  readManifestFile,
+  writeApplicationUuid,
+  writeDatabaseUuid,
+} from "../manifest/document.js";
 import { ManifestValidationError } from "../manifest/errors.js";
 import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
@@ -29,6 +34,8 @@ interface DeployOptions {
   takeOverDomain?: boolean;
   /** Dotenv file with values for the manifest's variables, as typed on the command line. */
   envFile?: string;
+  /** Create the standalone Postgres for an application deployed before 0.4 (ADR-0011). */
+  createDatabase?: boolean;
 }
 
 export interface DeployDependencies {
@@ -52,6 +59,10 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
     .option(
       "--env-file <path>",
       "read variable values from a dotenv file (a value set in the environment wins)",
+    )
+    .option(
+      "--create-database",
+      "create the Coolify Postgres for an application whose data is still in its Compose volume (see MIGRATION.md)",
     )
     .option(
       "--timeout <seconds>",
@@ -103,10 +114,17 @@ export async function runDeploy(
       manifest,
       env: envFile === undefined ? env : mergeEnv(env, envFile.values),
       takeOverDomain: options.takeOverDomain === true,
+      createDatabase: options.createDatabase === true,
     };
     const result = await target.deploy(input);
-    if (result.created) {
-      saveCreatedUuid(manifestPath, result.serviceUuid);
+    try {
+      if (result.database?.action === "created") {
+        saveDatabaseUuid(manifestPath, result.database.uuid);
+      }
+    } finally {
+      if (result.created) {
+        saveCreatedUuid(manifestPath, result.serviceUuid);
+      }
     }
     if (!json) {
       writeHuman(io, result);
@@ -143,12 +161,14 @@ export async function runDeploy(
           tasks: result.crons.tasks.map((task) => ({ ...task })),
           warnings: [...result.crons.warnings],
         },
+        database: result.database === null ? null : { ...result.database },
       };
       if (envFile !== undefined && options.envFile !== undefined) {
         data.envFile = {
           path: options.envFile,
           used: envFile.used,
           ignored: envFile.ignored,
+          setByDeploy: envFile.setByDeploy,
           trackedByGit: envFile.trackedByGit,
         };
       }
@@ -188,6 +208,10 @@ function parseTimeout(value: string | undefined): number | undefined {
 }
 
 function writeHuman(io: ProgramIO, result: TargetDeployResult): void {
+  if (result.database?.action === "created") {
+    io.writeOut(`Created Coolify database ${result.database.uuid}.\n`);
+    io.writeOut(`Saved target.coolify.databaseUuid in ${MANIFEST_FILENAME}.\n`);
+  }
   const verb = result.created ? "Created" : "Updated";
   io.writeOut(`${verb} Coolify application ${result.serviceUuid}.\n`);
   if (result.deploymentUuid !== null) {
@@ -230,21 +254,50 @@ function saveCreatedUuid(manifestPath: string, serviceUuid: string): void {
   }
 }
 
+function saveDatabaseUuid(manifestPath: string, databaseUuid: string): void {
+  try {
+    writeDatabaseUuid(manifestPath, databaseUuid);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "could not save the database uuid";
+    throw new DeployFailedError(
+      `Coolify database ${databaseUuid} was created but target.coolify.databaseUuid was not saved: set it by hand before the next deploy. ${detail}`,
+    );
+  }
+}
+
 function savedUuidMessage(
   manifestPath: string,
   error: DeployPrerequisiteError | DeployFailedError,
 ): string {
+  let message = error.message;
+  if (error.databaseUuid !== undefined) {
+    try {
+      writeDatabaseUuid(manifestPath, error.databaseUuid);
+      message = `${message} Saved target.coolify.databaseUuid in ${MANIFEST_FILENAME}.`;
+    } catch (saveError) {
+      const detail = saveError instanceof Error ? saveError.message : "could not save it";
+      message = `${message} target.coolify.databaseUuid was not saved: set it to ${error.databaseUuid} by hand. ${detail}`;
+    }
+  }
+  return savedApplicationMessage(manifestPath, error, message);
+}
+
+function savedApplicationMessage(
+  manifestPath: string,
+  error: DeployPrerequisiteError | DeployFailedError,
+  message: string,
+): string {
   if (error.serviceUuid === undefined) {
-    return error.message;
+    return message;
   }
   try {
     writeApplicationUuid(manifestPath, error.serviceUuid);
   } catch (saveError) {
     const detail =
       saveError instanceof Error ? saveError.message : "could not save the application uuid";
-    return `${error.message} ${detail}`;
+    return `${message} ${detail}`;
   }
-  return `${error.message} Saved target.coolify.applicationUuid in ${MANIFEST_FILENAME}.`;
+  return `${message} Saved target.coolify.applicationUuid in ${MANIFEST_FILENAME}.`;
 }
 
 function fail(io: ProgramIO, json: boolean, code: string, message: string): number {
@@ -272,6 +325,11 @@ function displayPath(filePath: string): string {
 function writeEnvFileNotes(io: ProgramIO, path: string, envFile: EnvFileValues): void {
   if (envFile.ignored.length > 0) {
     io.writeErr(`Ignored in ${path} (not in epsylon.yaml): ${envFile.ignored.join(", ")}.\n`);
+  }
+  if (envFile.setByDeploy.length > 0) {
+    io.writeErr(
+      `Ignored in ${path} (deploy sets them for the Coolify Postgres): ${envFile.setByDeploy.join(", ")}.\n`,
+    );
   }
   if (envFile.trackedByGit) {
     io.writeErr(

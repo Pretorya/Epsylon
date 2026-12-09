@@ -52,6 +52,7 @@ describe.skipIf(!(optedIn && hasApi))("Coolify API integration", () => {
 
 describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", () => {
   const created: string[] = [];
+  const createdDatabases: string[] = [];
 
   afterAll(async () => {
     for (const uuid of created) {
@@ -60,6 +61,13 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
       } catch (error) {
         // Leave a trace without failing the run twice; the uuid is not a secret.
         console.error(`Could not delete Coolify application ${uuid}: ${String(error)}`);
+      }
+    }
+    for (const uuid of createdDatabases) {
+      try {
+        await client().deleteDatabase(uuid);
+      } catch (error) {
+        console.error(`Could not delete Coolify database ${uuid}: ${String(error)}`);
       }
     }
   });
@@ -112,6 +120,34 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     created.length = 0;
     // Coolify deletes in a queued job: poll for up to a minute.
     expect(await gone(create.serviceUuid, 60_000)).toBe(true);
+  });
+
+  it("creates and keeps a standalone Postgres (ADR-0011)", { timeout: 180_000 }, async () => {
+    await expectDeletePermission();
+    const cwd = projectDirectory();
+    const manifest = lifecycleManifest();
+    manifest.database.postgres.detected = true;
+    manifest.database.postgres.hints.envVarNames = ["DATABASE_URL"];
+    const target = new CoolifyTarget();
+    const env = { ...deployEnv, [CHECK_VARIABLE]: `db-${Date.now()}` };
+
+    const create = await target.deploy({ cwd, manifest, env });
+    created.push(create.serviceUuid);
+    const databaseUuid = create.database?.uuid;
+    expect(create.database?.action).toBe("created");
+    if (databaseUuid === undefined) {
+      throw new Error("deploy did not create a database");
+    }
+    createdDatabases.push(databaseUuid);
+    const database = await client().findDatabase(databaseUuid);
+    expect(database?.isPublic).toBe(false);
+    const keys = (await client().listEnvs(create.serviceUuid)).map((entry) => entry.key);
+    expect(keys).toContain("DATABASE_URL");
+
+    manifest.target.coolify.applicationUuid = create.serviceUuid;
+    manifest.target.coolify.databaseUuid = databaseUuid;
+    const update = await target.deploy({ cwd, manifest, env });
+    expect(update.database).toEqual({ uuid: databaseUuid, action: "unchanged" });
   });
 
   async function expectDeletePermission(): Promise<void> {

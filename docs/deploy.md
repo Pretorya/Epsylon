@@ -29,10 +29,10 @@ epsylon deploy
 | Command | Result |
 | --- | --- |
 | `init` | Writes `epsylon.yaml`. Refuses a repository that is not Next.js. `--update` refreshes an existing manifest from the repository and keeps `target`, `compliance`, the project name and your variables (`--dry-run` prints the changes only). `--force` replaces it from scratch, `applicationUuid` included. |
-| `plan` | Writes `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, and `.epsylon/MIGRATION.md`, plus `.epsylon/vercel-routing.mjs` when `vercel.json` has redirects, headers or rewrites (import it in `next.config`, see `MIGRATION.md`). Secret values are not written. |
+| `plan` | Writes `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, and `.epsylon/MIGRATION.md`, `.epsylon/docker-compose.local.yml` when Postgres was detected, plus `.epsylon/vercel-routing.mjs` when `vercel.json` has redirects, headers or rewrites (import it in `next.config`, see `MIGRATION.md`). Secret values are not written. |
 | `check` | Evaluates the bundled rules and prints a report. `--report` also writes `.epsylon/COMPLIANCE.md`. |
-| `deploy` | Creates or updates one Coolify application and saves its uuid. |
-| `status` | Reads the saved application and its last deployment. Changes nothing. |
+| `deploy` | Creates or updates one Coolify application, and with Postgres one Coolify database, and saves their uuids. |
+| `status` | Reads the saved application, its last deployment and its database. Changes nothing. |
 
 Every command accepts `--json` (one JSON object on stdout, no human prose) and
 `--cwd <path>`.
@@ -41,8 +41,10 @@ Every command accepts `--json` (one JSON object on stdout, no human prose) and
 
 `deploy` does not upload the Compose file. It creates a Coolify application
 with build pack `dockercompose`. Coolify clones the git repository (public, or
-private with a deploy key: see below) and reads `/.epsylon/docker-compose.yml` from that clone. Postgres stays in the
-same file when `plan` detected it.
+private with a deploy key: see below) and reads `/.epsylon/docker-compose.yml` from that clone. That file has the
+application only: a detected Postgres runs as a standalone Coolify database
+(see "Postgres" below), and `.epsylon/docker-compose.local.yml` adds it for a
+local run.
 
 Commit and push `.epsylon/` on the branch you name below before the first
 `deploy`. Coolify cannot build a file that is only on your machine.
@@ -83,9 +85,10 @@ one visible project and one visible server, the uuid overrides are optional.
 Values for `environment.variables` in the manifest are read from the process
 environment at deploy time and sent to the application. A `secret: true` name
 is locked in Coolify (`is_shown_once`). The lock is permanent. `COOLIFY_TOKEN`
-is skipped even if the manifest lists it. A detected Postgres database also
-needs `POSTGRES_PASSWORD`. A missing required value stops the command before
-any create call.
+is skipped even if the manifest lists it. A missing required value stops the
+command before any create call. With Postgres, the connection variables are
+`deploy`'s to set (see "Postgres" below): a value for one of them in the shell
+stops the command.
 
 ### Values from a file (`--env-file`)
 
@@ -97,9 +100,12 @@ vercel env pull .env.production --environment=production
 epsylon deploy --env-file .env.production --wait
 ```
 
-- Only the names in `environment.variables` (and `POSTGRES_PASSWORD` with a
-  detected Postgres) are read. Other names, `COOLIFY_*` included, are ignored
-  and listed on stderr by name; the API settings still come from the shell.
+- Only the names in `environment.variables` are read. Other names,
+  `COOLIFY_*` included, are ignored and listed on stderr by name; the API
+  settings still come from the shell.
+- With Postgres, the connection variables in the file (`DATABASE_URL`, and
+  the others listed under "Postgres") are dropped too, and listed: the file
+  holds the old database's URL, and `deploy` sets its own.
 - A non-empty value already set in the shell wins over the file.
 - The file uses `KEY=value`, optional `export`, `#` comments, single quotes
   (literal) and double quotes (`\n` escapes, several lines). A malformed line
@@ -108,8 +114,8 @@ epsylon deploy --env-file .env.production --wait
 - The path is relative to the current directory, not to `--cwd`.
 - **Keep the file out of git.** `deploy` warns when git tracks it: the values
   are then in the repository history, so rotate them.
-- With `--json`, `data.envFile` lists `used` and `ignored` names and
-  `trackedByGit`.
+- With `--json`, `data.envFile` lists `used`, `ignored` and `setByDeploy`
+  names and `trackedByGit`.
 
 ## Private repository (deploy key)
 
@@ -231,6 +237,39 @@ wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0
 With `--json`, `data.crons` holds `tasks` (`path`, `schedule`, `taskUuid`,
 `action`: `created`, `updated`, `unchanged` or `deleted`) and `warnings`.
 
+## Postgres
+
+When `init` detected Postgres, `deploy` keeps a standalone Coolify Postgres
+beside the application ([ADR-0011](adr/0011-postgres-standalone-database-and-backups.md)),
+so Coolify can back it up and restore it.
+
+- The first `deploy` creates it before the application: `<project.name>-postgres`,
+  `postgres:16-alpine`, user and database `epsylon`, **not public**, in the
+  same project, environment and server. It saves its uuid in
+  `target.coolify.databaseUuid`, adding the line after `applicationUuid` when
+  the manifest has none. A database created before a later step fails is
+  saved too.
+- `deploy` generates the password and builds the connection URL; it never
+  prints or stores them. It sets them once on the application, locked
+  (`is_shown_once`): `DATABASE_URL`, every detected name that holds a URL
+  (`POSTGRES_URL`, `POSTGRES_PRISMA_URL`…), and the detected `PG*` and
+  `POSTGRES_HOST`/`USER`/`PASSWORD`/`DATABASE` names. Do not set them
+  yourself.
+- The application joins the destination's Docker network
+  (`connect_to_docker_network`) and reaches the database on its uuid.
+- Later deploys check the database and leave it alone. They stop with
+  `DEPLOY_PREREQUISITE` when the uuid is not found, the database became
+  public, or `DATABASE_URL` is missing from the application.
+- They are two Coolify resources: deleting the application keeps the database
+  and its data. Coolify shows the password on the database page.
+- `deploy --json` adds `data.database` (`uuid`, `action`: `created` or
+  `unchanged`); `status` shows the database and its state.
+
+**Applications deployed with Epsylon 0.3 or earlier** have Postgres inside
+their Compose file, with the data in its volume. `deploy` stops on them until
+you move the data: follow "Move Postgres out of the Compose file" in
+`MIGRATION.md`, which ends with `epsylon deploy --create-database`.
+
 ## `status`
 
 `epsylon status` reads the application saved in
@@ -337,7 +376,7 @@ to copy is in [ci/github-actions.md](ci/github-actions.md).
 Changing DNS records (see "Production cutover" for the steps), a GitHub App
 source, and Dokploy are outside this flow. Epsylon
 does not copy database data either: with a detected Postgres, `MIGRATION.md`
-("Copy the data") gives the `pg_dump` and `pg_restore` steps and a row count
-check to run yourself. TLS is the Coolify proxy
+("Copy the data") gives the `pg_dump` and import steps and a row count check
+to run yourself. TLS is the Coolify proxy
 terminating `https://` for `COOLIFY_DOMAIN`. Epsylon does not provision that
 proxy.

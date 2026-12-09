@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import type { ManifestV1 } from "./manifest/schema.js";
+import { connectionVariableNames } from "./targets/coolify/database.js";
 import { DeployPrerequisiteError } from "./targets/errors.js";
 
 const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -106,13 +107,19 @@ export interface EnvFileValues {
   used: string[];
   /** Names in the file that `deploy` does not send, sorted. Their values are dropped. */
   ignored: string[];
+  /**
+   * Connection variables in the file, which `deploy` sets itself for the Coolify Postgres
+   * (ADR-0011), sorted. Their values (usually the old database's) are dropped.
+   */
+  setByDeploy: string[];
   /** True when git tracks the file, so its values may already be in the repository. */
   trackedByGit: boolean;
 }
 
 /**
- * Read `--env-file`. Only the manifest's variables (and `POSTGRES_PASSWORD` when Postgres is
- * detected) are kept; everything else, `COOLIFY_*` included, is ignored.
+ * Read `--env-file`. Only the manifest's variables are kept; everything else, `COOLIFY_*`
+ * included, is ignored. With Postgres, the connection variables are dropped too: a file from
+ * `vercel env pull` holds the old database's URL, and `deploy` sets its own (ADR-0011).
  */
 export function readEnvFile(
   path: string,
@@ -132,21 +139,30 @@ export function readEnvFile(
       .map((variable) => variable.name)
       .filter((name) => name !== "COOLIFY_TOKEN"),
   );
-  if (manifest.database.postgres.detected) {
-    allowed.add("POSTGRES_PASSWORD");
-  }
+  const managed = new Set(
+    manifest.database.postgres.detected ? connectionVariableNames(manifest) : [],
+  );
   const values: Record<string, string> = {};
   const used: string[] = [];
   const ignored: string[] = [];
+  const setByDeploy: string[] = [];
   for (const [name, value] of parsed) {
-    if (allowed.has(name)) {
+    if (managed.has(name)) {
+      setByDeploy.push(name);
+    } else if (allowed.has(name)) {
       values[name] = value;
       used.push(name);
     } else {
       ignored.push(name);
     }
   }
-  return { values, used: used.sort(), ignored: ignored.sort(), trackedByGit: isTrackedByGit(path) };
+  return {
+    values,
+    used: used.sort(),
+    ignored: ignored.sort(),
+    setByDeploy: setByDeploy.sort(),
+    trackedByGit: isTrackedByGit(path),
+  };
 }
 
 /**

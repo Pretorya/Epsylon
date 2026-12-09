@@ -500,6 +500,7 @@ describe("epsylon deploy", () => {
         path,
         used: ["API_TOKEN", "NEXT_PUBLIC_SITE"],
         ignored: ["COOLIFY_URL", "UNRELATED"],
+        setByDeploy: [],
         trackedByGit: false,
       });
       expect(result.stderr).toContain("COOLIFY_URL, UNRELATED");
@@ -825,6 +826,7 @@ describe("epsylon deploy", () => {
         deploymentUuid: DEPLOYMENT,
         domainConflicts: [],
         crons: { tasks: [], warnings: [] },
+        database: null,
       },
     });
   });
@@ -995,6 +997,7 @@ describe("epsylon deploy", () => {
       deploymentUuid: null,
       domainConflicts: [],
       crons: { tasks: [], warnings: [] },
+      database: null,
     });
     expect(statusFetch.calls.some((call) => call.url.endsWith(`/applications/${SERVICE}`))).toBe(
       true,

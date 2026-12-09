@@ -2,7 +2,11 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { COMPOSE_RELATIVE_PATH, DOCKERFILE_RELATIVE_PATH } from "../../src/generators/docker.js";
+import {
+  COMPOSE_RELATIVE_PATH,
+  DOCKERFILE_RELATIVE_PATH,
+  LOCAL_COMPOSE_RELATIVE_PATH,
+} from "../../src/generators/docker.js";
 import {
   generateMigration,
   generatePlanFiles,
@@ -13,12 +17,13 @@ import { type ManifestV1, manifestV1Schema } from "../../src/manifest/schema.js"
 const snapshots = join(dirname(fileURLToPath(import.meta.url)), "snapshots");
 
 describe("migration runbook", () => {
-  it("matches the minimal snapshot and lists three plan files", () => {
+  it("matches the minimal snapshot and lists four plan files", () => {
     const manifest = sampleManifest();
     const files = generatePlanFiles(manifest);
     expect(files.map((file) => file.relativePath)).toEqual([
       DOCKERFILE_RELATIVE_PATH,
       COMPOSE_RELATIVE_PATH,
+      LOCAL_COMPOSE_RELATIVE_PATH,
       MIGRATION_RELATIVE_PATH,
     ]);
     expect(generateMigration(manifest)).toBe(
@@ -66,7 +71,7 @@ describe("migration runbook", () => {
       }),
     );
     expect(runbook).toContain("S3-compatible object storage");
-    expect(runbook).toContain("Point the app at the Compose Postgres service");
+    expect(runbook).toContain("Point the app at `DATABASE_URL`, which `epsylon deploy` sets");
     expect(runbook).toContain("No specific replacement is recorded.");
     expect(runbook).toContain("Advisory only. Deploy can proceed.");
   });
