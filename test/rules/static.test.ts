@@ -95,7 +95,12 @@ describe("static evaluators", () => {
     expect(databaseNotPublic(rule("database-not-public"), evaluation(local)).outcome).toBe("pass");
 
     const none = composeTree("services:\n  app:\n    image: node:22-alpine\n");
-    expect(databaseNotPublic(rule("database-not-public"), evaluation(none))).toMatchObject({
+    // Postgres detected but not in the Compose file: the standalone Coolify database (ADR-0011).
+    const managed = databaseNotPublic(rule("database-not-public"), evaluation(none));
+    expect(managed).toMatchObject({ outcome: "pass", evidence: "static" });
+    expect(managed.message).toContain("standalone Coolify database");
+    const withoutPostgres = { cwd: none, manifest: withoutPostgresManifest() };
+    expect(databaseNotPublic(rule("database-not-public"), withoutPostgres)).toMatchObject({
       outcome: "not_applicable",
       evidence: "static",
     });
@@ -143,6 +148,13 @@ describe("static evaluators", () => {
     expect(results.every((result) => result.evidence === "static")).toBe(true);
   });
 });
+
+function withoutPostgresManifest(): ManifestV1 {
+  const manifest = sampleManifest();
+  manifest.database.postgres.detected = false;
+  manifest.database.postgres.hints.envVarNames = [];
+  return manifest;
+}
 
 function evaluation(cwd: string): EvaluationInput {
   return { cwd, manifest: sampleManifest() };

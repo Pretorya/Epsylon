@@ -34,16 +34,16 @@ Set these names in Coolify or in the shell before `docker compose up`. This file
 
 Read at build time: `NEXT_PUBLIC_APP_URL`. Next.js inlines `NEXT_PUBLIC_*` values during `next build`, so Compose passes them as build arguments. Set them before the build; changing one needs a new deployment, not only a restart.
 
-Compose Postgres uses the user `epsylon`, the database `epsylon`, and `POSTGRES_PASSWORD` from the environment. Point `DATABASE_URL` at host `postgres` port `5432` on the Compose network. Do not publish the database port.
+On Coolify, `epsylon deploy` creates the Postgres database and sets `DATABASE_URL` (and the other connection names it detected) on the application: do not set them yourself. For a local run, see "Local run".
 
 ## Copy the data
 
-Source: the database in `DATABASE_URL`. The target is the Compose `postgres` service (Postgres 16, user `epsylon`, database `epsylon`), which is not published outside the Coolify server. Epsylon does not copy data; run these steps yourself.
+Source: the database in `DATABASE_URL`. The target is the standalone Coolify Postgres that `epsylon deploy` creates (`demo-postgres`, Postgres 16, user `epsylon`, database `epsylon`), which is not published outside the Coolify server. Epsylon does not copy data; run these steps yourself.
 
 ### Before the copy
 
 - **Freeze writes.** Put the app in maintenance or read-only mode on Vercel, or rows written after the dump are lost.
-- **Versions.** `pg_dump` must be at least the source server's version, and `pg_restore` refuses a dump from a newer major than 16. Check the source with `psql "$SOURCE_DATABASE_URL" -c 'SHOW server_version'`; if it is newer than 16, change the `postgres` image in `.epsylon/docker-compose.yml` to that major before the first deploy.
+- **Versions.** `pg_dump` must be at least the source server's version, and `pg_restore` refuses a dump from a newer major than 16. Check the source with `psql "$SOURCE_DATABASE_URL" -c 'SHOW server_version'`; if it is newer than 16, change the image of the Coolify database to that major (database, Configuration) before the import.
 - **Extensions.** List them with `psql "$SOURCE_DATABASE_URL" -c 'SELECT extname FROM pg_extension'`. `postgres:16-alpine` has the contrib extensions, not `pgvector` or `postgis`: use an image that ships them.
 - **Direct connection.** Use the non-pooled URL: `pg_dump` does not work through a transaction pooler (Neon `-pooler` hosts, Supabase port `6543`).
 
@@ -56,18 +56,21 @@ read -rsp 'Source database URL (direct connection): ' SOURCE_DATABASE_URL && ech
 pg_dump --format=custom --no-owner --no-privileges --dbname="$SOURCE_DATABASE_URL" --file=epsylon.dump
 ```
 
-### 2. Restore into the Coolify service
+### 2. Import into the Coolify database
 
-Deploy once first so the `postgres` service exists and is healthy. Then copy the dump to the Coolify server and restore it inside the container:
+Deploy once first: `epsylon deploy` creates the database and saves `target.coolify.databaseUuid`. Then either:
+
+- in Coolify, open the database `demo-postgres`, then Import backup, and upload `epsylon.dump` (large files upload in chunks there); or
+- through the API, with `COOLIFY_URL` and a `COOLIFY_TOKEN` that has the deploy ability:
 
 ```bash
-scp epsylon.dump root@<coolify server>:/tmp/epsylon.dump
-ssh root@<coolify server>
-container=$(docker ps --filter 'name=postgres-<application uuid>' --format '{{.Names}}' | head -n 1)
-docker cp /tmp/epsylon.dump "$container":/tmp/epsylon.dump
-docker exec "$container" pg_restore --no-owner --no-privileges --clean --if-exists --exit-on-error -U epsylon -d epsylon /tmp/epsylon.dump
-docker exec "$container" rm /tmp/epsylon.dump && rm /tmp/epsylon.dump
+DB_UUID=<target.coolify.databaseUuid>
+UPLOAD_ID=$(node -e 'console.log(crypto.randomUUID())')
+curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" -F "upload_id=$UPLOAD_ID" -F "file=@epsylon.dump" "$COOLIFY_URL/api/v1/databases/$DB_UUID/imports/uploads"
+curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" -H "Content-Type: application/json" -d "{\"source\":\"upload\",\"upload_id\":\"$UPLOAD_ID\",\"replace_existing\":true}" "$COOLIFY_URL/api/v1/databases/$DB_UUID/imports"
 ```
+
+The second call answers with a `status_url`; `GET` it until `status` is `finished` with `exit_code` 0.
 
 ### 3. Check the row counts
 
@@ -78,14 +81,13 @@ COUNT_ROWS="SELECT table_schema || '.' || table_name || ' ' || (xpath('/row/c/te
 psql "$SOURCE_DATABASE_URL" -At -c "$COUNT_ROWS" > source-counts.txt
 ```
 
-On the Coolify server, in the session of step 2, against the target:
+Against the target, in the Terminal of the database in Coolify (container `<target.coolify.databaseUuid>`):
 
 ```bash
-COUNT_ROWS="SELECT table_schema || '.' || table_name || ' ' || (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1"
-docker exec "$container" psql -U epsylon -d epsylon -At -c "$COUNT_ROWS" > /tmp/target-counts.txt
+psql -U epsylon -d epsylon -At -c "SELECT table_schema || '.' || table_name || ' ' || (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1"
 ```
 
-Copy `/tmp/target-counts.txt` back and compare: `diff source-counts.txt target-counts.txt` prints nothing when every table matches.
+Paste the output into `target-counts.txt` and compare: `diff source-counts.txt target-counts.txt` prints nothing when every table matches.
 
 Delete your local `epsylon.dump` once the counts match: it holds all the data.
 
@@ -125,12 +127,14 @@ Epsylon does not change DNS. Follow these steps in order; [docs/deploy.md](https
 7. **Keep Vercel up for a while.** Leave the Vercel deployment running until the old TTL has passed twice, since some resolvers still send traffic there. Writes that reach it after the copy are not on Coolify: keep it read-only. Then remove the domain from the Vercel project and shut it down.
 8. **Raise the TTL again.** Once the move is settled, set the TTL back to its usual value.
 
-To roll back, point DNS at Vercel again and lift the freeze there. Data written on Coolify since the switch is not on Vercel: copy it back the same way, from the Coolify service to the old database.
+To roll back, point DNS at Vercel again and lift the freeze there. Data written on Coolify since the switch is not on Vercel: copy it back the same way, from the Coolify database to the old one.
 
 ## Local run
 
-From the repository root, with secret values in the environment and not in the generated files:
+From the repository root, with secret values in the environment and not in the generated files. `.epsylon/docker-compose.local.yml` adds the Postgres service that Coolify runs as a standalone database:
 
 ```bash
-docker compose --project-directory . -f .epsylon/docker-compose.yml up --build
+read -rsp 'Local Postgres password: ' POSTGRES_PASSWORD && echo && export POSTGRES_PASSWORD
+printf -v DATABASE_URL 'postgres://epsylon%s@postgres:5432/epsylon' ":$POSTGRES_PASSWORD" && export DATABASE_URL
+docker compose --project-directory . -f .epsylon/docker-compose.yml -f .epsylon/docker-compose.local.yml up --build
 ```

@@ -77,7 +77,7 @@ export function cutoverSection(manifest: ManifestV1): string {
   step("Raise the TTL again.", "Once the move is settled, set the TTL back to its usual value.");
 
   const rollback = postgres
-    ? "To roll back, point DNS at Vercel again and lift the freeze there. Data written on Coolify since the switch is not on Vercel: copy it back the same way, from the Coolify service to the old database."
+    ? "To roll back, point DNS at Vercel again and lift the freeze there. Data written on Coolify since the switch is not on Vercel: copy it back the same way, from the Coolify database to the old one."
     : "To roll back, point DNS at Vercel again; the Vercel deployment is still there until the last step.";
 
   return `Epsylon does not change DNS. Follow these steps in order; [docs/deploy.md](https://github.com/Pretorya/Epsylon/blob/main/docs/deploy.md) explains each command.\n\n${steps.join("\n")}\n\n${rollback}\n`;

@@ -4,6 +4,7 @@ import { parse } from "yaml";
 import { COMPOSE_RELATIVE_PATH, DOCKERFILE_RELATIVE_PATH } from "../../generators/docker.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployPrerequisiteError } from "../errors.js";
+import { connectionVariableNames, rejectSuppliedConnectionValues } from "./database.js";
 
 /** Sent to Coolify as the application URL. Never written to the manifest. */
 export const COOLIFY_DOMAIN = "COOLIFY_DOMAIN";
@@ -264,15 +265,22 @@ export function readDeployFiles(cwd: string): DeployFiles {
 /**
  * Values come from the process environment. Secret names are marked `is_shown_once`.
  * `COOLIFY_TOKEN` is the API credential and is never copied onto the service.
- * Postgres compose files need `POSTGRES_PASSWORD` even when the manifest omitted it.
+ * With Postgres, the connection variables are `deploy`'s to set (ADR-0011): they are left out
+ * here, and a value for one of them in the environment stops the deploy.
  */
 export function collectServiceEnv(manifest: ManifestV1, env: NodeJS.ProcessEnv): ServiceEnv[] {
   const missing: string[] = [];
   const items: ServiceEnv[] = [];
-  const seen = new Set<string>();
+  const managed = new Set<string>();
+  if (manifest.database.postgres.detected) {
+    rejectSuppliedConnectionValues(manifest, env);
+    for (const name of connectionVariableNames(manifest)) {
+      managed.add(name);
+    }
+  }
 
   for (const variable of manifest.environment.variables) {
-    if (variable.name === "COOLIFY_TOKEN") {
+    if (variable.name === "COOLIFY_TOKEN" || managed.has(variable.name)) {
       continue;
     }
     const value = env[variable.name];
@@ -283,16 +291,6 @@ export function collectServiceEnv(manifest: ManifestV1, env: NodeJS.ProcessEnv):
       continue;
     }
     items.push({ key: variable.name, value, is_shown_once: variable.secret });
-    seen.add(variable.name);
-  }
-
-  if (manifest.database.postgres.detected && !seen.has("POSTGRES_PASSWORD")) {
-    const password = env.POSTGRES_PASSWORD;
-    if (password === undefined || password === "") {
-      missing.push("POSTGRES_PASSWORD");
-    } else {
-      items.push({ key: "POSTGRES_PASSWORD", value: password, is_shown_once: true });
-    }
   }
 
   if (missing.length > 0) {

@@ -87,16 +87,22 @@ On create, `deploy` sets these application variables, then forgets the
 password (it is never printed, logged, or written to disk):
 
 - `DATABASE_URL`;
-- each name in `database.postgres.hints.envVarNames` that ends in `_URL`
-  (`POSTGRES_URL`, `POSTGRES_PRISMA_URL`…): the same URL;
-- `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` when hinted: the
+- each name in `database.postgres.hints.envVarNames` that contains `URL`
+  (`POSTGRES_URL`, `POSTGRES_PRISMA_URL`, `POSTGRES_URL_NON_POOLING`…): the
+  same URL;
+- `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`
+  (`disable`: the internal network has no TLS) and Vercel's `POSTGRES_HOST`,
+  `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DATABASE`, when hinted: the
   matching part.
 
 On later deploys these variables are not sent again. `deploy` stops with
 `DEPLOY_PREREQUISITE` when:
 
-- a value for one of them comes from the shell or `--env-file` (the database
-  is Epsylon's; an external database is out of scope);
+- a value for one of them comes from the shell (the database is Epsylon's; an
+  external database is out of scope). In an `--env-file`, they are dropped and
+  listed instead (`data.envFile.setByDeploy`): a file from `vercel env pull`
+  holds the old database's URL, and refusing it would break the usual
+  migration path;
 - `DATABASE_URL` is missing from the application in Coolify (deleted by
   hand): the message says to set it again or to delete the database and let
   `deploy` create a new one.

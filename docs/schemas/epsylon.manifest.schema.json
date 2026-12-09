@@ -433,6 +433,20 @@
                   "type": "null"
                 }
               ]
+            },
+            "databaseUuid": {
+              "description": "Coolify database uuid saved by deploy after it creates the Postgres database.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 8,
+                  "maxLength": 64,
+                  "pattern": "^[a-z0-9-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [

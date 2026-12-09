@@ -182,10 +182,15 @@ describe("declared evaluators", () => {
     );
     expect(bind).toMatchObject({ outcome: "fail", evidence: "mixed" });
 
-    const appOnly = dataVolumesIdentified(
-      definition,
-      input(sampleManifest(), compose("services:\n  app:\n    image: node:22-alpine\n")),
-    );
+    const appOnlyCompose = compose("services:\n  app:\n    image: node:22-alpine\n");
+    // Postgres detected, not in the Compose file: its data is in the Coolify database (ADR-0011).
+    const managed = dataVolumesIdentified(definition, input(sampleManifest(), appOnlyCompose));
+    expect(managed).toMatchObject({ outcome: "pass", evidence: "mixed" });
+    expect(managed.message).toContain("standalone Coolify database");
+
+    const withoutPostgres = sampleManifest();
+    withoutPostgres.database.postgres.detected = false;
+    const appOnly = dataVolumesIdentified(definition, input(withoutPostgres, appOnlyCompose));
     expect(appOnly).toMatchObject({ outcome: "not_applicable", evidence: "mixed" });
   });
 

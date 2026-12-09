@@ -1,7 +1,7 @@
 import type { ManifestV1 } from "../manifest/schema.js";
 import { cutoverSection } from "./cutover.js";
 import { buildTimeVariables, type GeneratedFile, generateDockerFiles } from "./docker.js";
-import { postgresCopySection } from "./postgres-copy.js";
+import { importSteps, postgresCopySection } from "./postgres-copy.js";
 import {
   convertRouting,
   generateRoutingFile,
@@ -72,7 +72,7 @@ ${environmentSection(manifest)}
 ## Copy the data
 
 ${postgresCopySection(manifest)}
-## Cron jobs
+${moveDatabaseSection(manifest)}## Cron jobs
 
 ${cronSection(manifest)}
 ## Edge and middleware
@@ -92,10 +92,62 @@ ${routingSection(manifest)}
 ${cutoverSection(manifest)}
 ## Local run
 
-From the repository root, with secret values in the environment and not in the generated files:
+${localRunSection(manifest)}`;
+}
+
+/**
+ * For an application deployed before 0.4 with Postgres in its Compose file (ADR-0011): `deploy`
+ * stops until this is done. Empty otherwise.
+ */
+function moveDatabaseSection(manifest: ManifestV1): string {
+  const coolify = manifest.target.coolify;
+  if (
+    !manifest.database.postgres.detected ||
+    coolify.applicationUuid === null ||
+    (coolify.databaseUuid ?? null) !== null
+  ) {
+    return "";
+  }
+  const uuid = coolify.applicationUuid;
+  return `## Move Postgres out of the Compose file
+
+Coolify application \`${uuid}\` was deployed by epsylon 0.3 or earlier, with Postgres inside its Compose file. Since 0.4, Postgres is a standalone Coolify database that Coolify can back up and restore (ADR-0011), and \`epsylon deploy\` stops until you move the data. Steps 3 and 4 are a maintenance window: the app runs on an empty database in between.
+
+1. **Dump the running database.** In Coolify, open the application, then Terminal, and choose the \`postgres\` container:
+
+   \`\`\`bash
+   pg_dump -U ${"epsylon"} -d ${"epsylon"} --format=custom --no-owner --no-privileges --file=/tmp/epsylon.dump
+   \`\`\`
+
+   Copying it off the server takes a shell there, because Coolify's terminal cannot download files: \`docker cp "$(docker ps -q --filter name=postgres-${uuid})":/tmp/epsylon.dump .\`, then \`scp\` it to your machine.
+2. **Generate and push.** \`epsylon plan\`, commit \`.epsylon/\`, push. The Compose file no longer has Postgres.
+3. **Create the database.** \`epsylon deploy --create-database --wait\` creates it, sets \`DATABASE_URL\` on the application and saves \`target.coolify.databaseUuid\`. Rerun \`epsylon plan\` so this file shows the uuid.
+4. **Import the dump.**
+
+${importSteps(manifest, { afterDeploy: true })
+  .map((line) => (line === "" ? "" : `   ${line}`))
+  .join("\n")}
+
+5. **Check, then clean up.** Compare row counts as in "Copy the data", step 3. Once the app works, delete the old \`postgres-data\` volume of the application in Coolify (Persistent Storage).
+
+`;
+}
+
+function localRunSection(manifest: ManifestV1): string {
+  if (!manifest.database.postgres.detected) {
+    return `From the repository root, with secret values in the environment and not in the generated files:
 
 \`\`\`bash
 docker compose --project-directory . -f .epsylon/docker-compose.yml up --build
+\`\`\`
+`;
+  }
+  return `From the repository root, with secret values in the environment and not in the generated files. \`.epsylon/docker-compose.local.yml\` adds the Postgres service that Coolify runs as a standalone database:
+
+\`\`\`bash
+read -rsp 'Local Postgres password: ' POSTGRES_PASSWORD && echo && export POSTGRES_PASSWORD
+printf -v DATABASE_URL 'postgres://epsylon%s@postgres:5432/epsylon' ":$POSTGRES_PASSWORD" && export DATABASE_URL
+docker compose --project-directory . -f .epsylon/docker-compose.yml -f .epsylon/docker-compose.local.yml up --build
 \`\`\`
 `;
 }
@@ -126,7 +178,7 @@ function blockingGuidance(packageName: string): string {
     case "@vercel/blob":
       return "Replace it with S3-compatible object storage. Remove the package before deploy.";
     case "@vercel/postgres":
-      return "Point the app at the Compose Postgres service or another Postgres URL. Remove the package before deploy.";
+      return "Point the app at `DATABASE_URL`, which `epsylon deploy` sets for the Coolify Postgres it creates. Remove the package before deploy.";
     default:
       return "Replace this package before deploy. No specific replacement is recorded.";
   }
@@ -182,7 +234,7 @@ function environmentSection(manifest: ManifestV1): string {
   if (manifest.database.postgres.detected) {
     lines.push(
       "",
-      "Compose Postgres uses the user `epsylon`, the database `epsylon`, and `POSTGRES_PASSWORD` from the environment. Point `DATABASE_URL` at host `postgres` port `5432` on the Compose network. Do not publish the database port.",
+      'On Coolify, `epsylon deploy` creates the Postgres database and sets `DATABASE_URL` (and the other connection names it detected) on the application: do not set them yourself. For a local run, see "Local run".',
     );
   }
   return `${lines.join("\n")}\n`;

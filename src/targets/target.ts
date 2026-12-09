@@ -13,6 +13,25 @@ export interface TargetDeployInput {
    * it to both until it is removed from the other one. Off by default.
    */
   takeOverDomain?: boolean;
+  /**
+   * Create the standalone Postgres for an application deployed before 0.4, whose data is still
+   * in the Compose volume (ADR-0011). Off by default: `deploy` stops instead.
+   */
+  createDatabase?: boolean;
+}
+
+export interface DatabaseChange {
+  /** Saved in `target.coolify.databaseUuid`. */
+  uuid: string;
+  action: "created" | "unchanged";
+}
+
+export interface DatabaseStatus {
+  uuid: string;
+  name: string;
+  /** Coolify's status, such as `running:healthy`, or `null`. */
+  status: string | null;
+  isPublic: boolean;
 }
 
 export interface TargetDeployResult {
@@ -35,6 +54,8 @@ export interface TargetDeployResult {
   domainConflicts: readonly string[];
   /** Scheduled tasks synced from `vercel.crons` (ADR-0009). Empty from `status`. */
   crons: CronSyncResult;
+  /** The standalone Postgres (ADR-0011), or `null` when Postgres was not detected or from `status`. */
+  database: DatabaseChange | null;
 }
 
 export interface ServerHost {
@@ -100,6 +121,8 @@ export interface Target {
   serverHost(input: TargetDeployInput, applicationUuid: string): Promise<ServerHost>;
   /** Epsylon's scheduled tasks on the application, with their last run. */
   cronTasks(input: TargetDeployInput, applicationUuid: string): Promise<CronTaskStatus[]>;
+  /** The database in `target.coolify.databaseUuid`, or `null` when it is not set. */
+  database(input: TargetDeployInput): Promise<DatabaseStatus | null>;
   /** Read the state of one deployment started by `deploy`. */
   deploymentStatus(input: TargetDeployInput, deploymentUuid: string): Promise<DeploymentStatus>;
 }

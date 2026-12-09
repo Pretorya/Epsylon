@@ -131,7 +131,15 @@ export function dataVolumesIdentified(rule: RuleDefinition, input: EvaluationInp
   if (compose.status !== "ok") {
     return ruleResult(rule, "unverifiable", compose.message, PLAN_REMEDIATION);
   }
+  const managedPostgres = input.manifest.database.postgres.detected;
   if (compose.databases.length === 0 && compose.namedVolumes.length === 0) {
+    if (managedPostgres) {
+      return ruleResult(
+        rule,
+        "pass",
+        "Postgres data is in the volume of the standalone Coolify database kept by epsylon deploy (ADR-0011).",
+      );
+    }
     return ruleResult(rule, "not_applicable", "No data service or named volume to identify.");
   }
   const unnamed = compose.databases.filter((service) => !service.hasNamedVolume);
@@ -140,7 +148,11 @@ export function dataVolumesIdentified(rule: RuleDefinition, input: EvaluationInp
     return ruleResult(rule, "fail", `Database service without a named volume: ${names}.`);
   }
   const listed = compose.namedVolumes.join(", ");
-  return ruleResult(rule, "pass", `Named data volume: ${listed}.`);
+  const postgresNote =
+    managedPostgres && compose.databases.length === 0
+      ? " Postgres data is in the standalone Coolify database volume."
+      : "";
+  return ruleResult(rule, "pass", `Named data volume: ${listed}.${postgresNote}`);
 }
 
 function isEuDestination(value: string): boolean {

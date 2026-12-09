@@ -97,22 +97,29 @@ function manifest(postgres: boolean): ManifestV1 {
 }
 
 describe("readEnvFile", () => {
-  it("keeps the manifest's names, POSTGRES_PASSWORD with Postgres, and never COOLIFY_TOKEN", () => {
+  it("keeps the manifest's names and never COOLIFY_TOKEN", () => {
     const dir = mkdtempSync(join(tmpdir(), "epsylon-envfile-"));
     const path = join(dir, ".env");
     writeFileSync(path, "API_TOKEN=a\nCOOLIFY_TOKEN=t\nPOSTGRES_PASSWORD=p\nOTHER=o\n");
 
-    const withPostgres = readEnvFile(path, ".env", manifest(true));
-    expect(withPostgres.values).toEqual({ API_TOKEN: "a", POSTGRES_PASSWORD: "p" });
-    expect(withPostgres.used).toEqual(["API_TOKEN", "POSTGRES_PASSWORD"]);
-    expect(withPostgres.ignored).toEqual(["COOLIFY_TOKEN", "OTHER"]);
-    expect(withPostgres.trackedByGit).toBe(false);
+    const result = readEnvFile(path, ".env", manifest(false));
+    expect(result.values).toEqual({ API_TOKEN: "a" });
+    expect(result.used).toEqual(["API_TOKEN"]);
+    expect(result.ignored).toEqual(["COOLIFY_TOKEN", "OTHER", "POSTGRES_PASSWORD"]);
+    expect(result.setByDeploy).toEqual([]);
+    expect(result.trackedByGit).toBe(false);
+  });
 
-    expect(readEnvFile(path, ".env", manifest(false)).ignored).toEqual([
-      "COOLIFY_TOKEN",
-      "OTHER",
-      "POSTGRES_PASSWORD",
-    ]);
+  it("drops the connection variables deploy sets for the Coolify Postgres (ADR-0011)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "epsylon-envfile-"));
+    const path = join(dir, ".env");
+    // As from `vercel env pull`: the old database's URL.
+    writeFileSync(path, "API_TOKEN=a\nDATABASE_URL=postgres://old\nPOSTGRES_PASSWORD=p\n");
+
+    const withPostgres = readEnvFile(path, ".env", manifest(true));
+    expect(withPostgres.values).toEqual({ API_TOKEN: "a" });
+    expect(withPostgres.setByDeploy).toEqual(["DATABASE_URL"]);
+    expect(withPostgres.ignored).toEqual(["POSTGRES_PASSWORD"]);
   });
 
   it("says when git tracks the file", () => {

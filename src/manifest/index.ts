@@ -4,6 +4,7 @@ export {
   readManifestFile,
   serializeManifestYaml,
   writeApplicationUuid,
+  writeDatabaseUuid,
   writeManifestFile,
 } from "./document.js";
 export type { ManifestError } from "./errors.js";
