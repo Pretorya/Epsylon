@@ -22,6 +22,7 @@ the French docs when behaviour is implemented.
 | [0008](./0008-encryption-at-rest-manifest-field.md) | Encryption-at-rest field in the manifest | Accepted |
 | [0009](./0009-vercel-crons-as-coolify-scheduled-tasks.md) | Vercel crons as Coolify scheduled tasks | Accepted |
 | [0010](./0010-init-update-manifest-merge.md) | `init --update` and manifest merge rules | Accepted |
+| [0011](./0011-postgres-standalone-database-and-backups.md) | Postgres as a standalone Coolify database, backed up to S3 | Accepted |
 
 ## Implementation tracking
 
@@ -61,5 +62,5 @@ Each ADR uses:
 - **Consequences** — Trade-offs and follow-ups
 
 ```bash
-# Next number: 0011
+# Next number: 0012
 ```
