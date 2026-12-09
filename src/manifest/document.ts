@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { parse, stringify, YAMLParseError } from "yaml";
+import { parse, parseDocument, stringify, YAMLParseError } from "yaml";
 import { MANIFEST_INVALID, ManifestValidationError, manifestIssuesToErrors } from "./errors.js";
 import { coolifyApplicationUuidSchema, type ManifestV1, manifestV1Schema } from "./schema.js";
 
@@ -32,6 +32,28 @@ export function readManifestFile(filePath: string): ManifestV1 {
 export function writeManifestFile(filePath: string, manifest: ManifestV1): void {
   const yaml = serializeManifestYaml(manifest);
   writeFileSync(filePath, yaml, "utf8");
+}
+
+/**
+ * Writes `manifest` over the YAML text `source` by replacing only the fields at `paths`
+ * (ADR-0010). Comments and key order elsewhere stay as they were. The result must parse back to
+ * `manifest`; otherwise nothing is written.
+ */
+export function writeManifestFields(
+  filePath: string,
+  source: string,
+  manifest: ManifestV1,
+  paths: readonly (readonly string[])[],
+): void {
+  const document = parseDocument(source, { uniqueKeys: true });
+  for (const path of paths) {
+    document.setIn(path, valueAt(manifest, path));
+  }
+  const next = document.toString({ lineWidth: 100 });
+  if (!sameManifest(parseManifestYaml(next), manifest)) {
+    throw new Error("epsylon.yaml could not be updated without changing other fields");
+  }
+  writeFileSync(filePath, next, "utf8");
 }
 
 /**
@@ -95,6 +117,14 @@ function parseManifestValue(value: unknown): ManifestV1 {
     throw new ManifestValidationError(manifestIssuesToErrors(result.error.issues));
   }
   return result.data;
+}
+
+function valueAt(manifest: ManifestV1, path: readonly string[]): unknown {
+  let current: unknown = manifest;
+  for (const segment of path) {
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
 }
 
 function sameManifest(left: ManifestV1, right: ManifestV1): boolean {

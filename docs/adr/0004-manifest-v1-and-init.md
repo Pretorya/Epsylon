@@ -34,6 +34,7 @@ the Epsylon repo.
 | No `epsylon.yaml` | Run detectors, validate, write file | `0` / JSON success |
 | `epsylon.yaml` already exists | **Refuse**; print path and hint to use `--force` | `1` / JSON error |
 | `epsylon init --force` | Replace file entirely from fresh detection (no merge) | `0` or `1` |
+| `epsylon init --update` | Merge fresh detection into the existing file ([ADR-0010](./0010-init-update-manifest-merge.md)) | `0` or `1` |
 | Repo is not Next.js (MVP scope) | Do not write; `UNSUPPORTED_STACK` | `1` |
 
 Detectors do **not** perform partial merges on re-init in MVP; user edits are

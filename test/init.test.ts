@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -166,6 +166,169 @@ describe("epsylon init and crons (ADR-0009)", () => {
       (variable) => variable.name,
     );
     expect(names).not.toContain("CRON_SECRET");
+  });
+});
+
+describe("epsylon init --update", () => {
+  function editManifest(cwd: string, edit: (text: string) => string): string {
+    const manifestPath = join(cwd, "epsylon.yaml");
+    writeFileSync(manifestPath, edit(readFileSync(manifestPath, "utf8")), "utf8");
+    return manifestPath;
+  }
+
+  async function migrated(): Promise<string> {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    await run("init", "--cwd", cwd);
+    editManifest(cwd, (text) =>
+      `# kept comment\n${text}`
+        .replace("applicationUuid: null", "applicationUuid: abc123def456")
+        .replace("region: null", "region: FR # Paris")
+        .replace(
+          "    - name: POSTGRES_URL\n      required: false\n",
+          "    - name: LEGACY_TOKEN\n      required: false\n      secret: true\n    - name: POSTGRES_URL\n      required: true\n",
+        )
+        .replace("    rewrites: []\n", ""),
+    );
+    return cwd;
+  }
+
+  it("adds new detection and keeps target, compliance, edits and comments", async () => {
+    const cwd = await migrated();
+    writeFileSync(
+      join(cwd, "vercel.json"),
+      JSON.stringify({
+        crons: [{ path: "/api/cron", schedule: "0 5 * * *" }],
+        redirects: [{ source: "/old", destination: "/new" }],
+      }),
+      "utf8",
+    );
+
+    const { stdout, stderr, exitCode } = await run("init", "--update", "--cwd", cwd);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("Updated");
+    expect(stdout).toContain("+ /vercel/crons /api/cron");
+    expect(stdout).toContain("+ /environment/variables CRON_SECRET");
+    expect(stderr).toContain("LEGACY_TOKEN is no longer detected");
+
+    const text = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+    expect(text).toContain("# kept comment");
+    expect(text).toContain("# Paris");
+    expect(text).not.toContain("rewrites");
+    const manifest = readManifestFile(join(cwd, "epsylon.yaml"));
+    expect(manifest.target.coolify.applicationUuid).toBe("abc123def456");
+    expect(manifest.compliance.hosting.region).toBe("FR");
+    expect(manifest.vercel.crons).toEqual([{ path: "/api/cron", schedule: "0 5 * * *" }]);
+    const variables = Object.fromEntries(manifest.environment.variables.map((v) => [v.name, v]));
+    expect(variables.LEGACY_TOKEN).toEqual({ name: "LEGACY_TOKEN", required: false, secret: true });
+    expect(variables.POSTGRES_URL?.required).toBe(true);
+    expect(variables.CRON_SECRET).toEqual({ name: "CRON_SECRET", required: false, secret: true });
+
+    const again = await run("init", "--update", "--cwd", cwd);
+    expect(again.stdout).toContain("is up to date");
+  });
+
+  it("removes a cron gone from vercel.json and reports it", async () => {
+    const cwd = await migrated();
+    writeFileSync(
+      join(cwd, "vercel.json"),
+      JSON.stringify({ crons: [{ path: "/api/cron", schedule: "0 5 * * *" }] }),
+      "utf8",
+    );
+    await run("init", "--update", "--cwd", cwd);
+    writeFileSync(join(cwd, "vercel.json"), JSON.stringify({ crons: [] }), "utf8");
+
+    const { stdout } = await run("init", "--update", "--cwd", cwd);
+    expect(stdout).toContain("- /vercel/crons /api/cron");
+    expect(readManifestFile(join(cwd, "epsylon.yaml")).vercel.crons).toEqual([]);
+  });
+
+  it("keeps crons and routing when vercel.json is gone", async () => {
+    const cwd = await migrated();
+    writeFileSync(
+      join(cwd, "vercel.json"),
+      JSON.stringify({ crons: [{ path: "/api/cron", schedule: "0 5 * * *" }] }),
+      "utf8",
+    );
+    await run("init", "--update", "--cwd", cwd);
+    rmSync(join(cwd, "vercel.json"));
+
+    const { stderr, exitCode } = await run("init", "--update", "--cwd", cwd);
+    expect(exitCode).toBe(0);
+    expect(stderr).toContain("vercel.json is missing");
+    expect(stderr).not.toContain("CRON_SECRET is no longer detected");
+    expect(readManifestFile(join(cwd, "epsylon.yaml")).vercel.crons).toHaveLength(1);
+  });
+
+  it("does not erase a value detection cannot find", async () => {
+    const cwd = await migrated();
+    editManifest(cwd, (text) => text.replace("packageManager: pnpm", "packageManager: yarn"));
+    rmSync(join(cwd, "pnpm-lock.yaml"));
+    const packageJson = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
+    delete packageJson.packageManager;
+    writeFileSync(join(cwd, "package.json"), JSON.stringify(packageJson), "utf8");
+
+    await run("init", "--update", "--cwd", cwd);
+    expect(readManifestFile(join(cwd, "epsylon.yaml")).stack.packageManager).toBe("yarn");
+  });
+
+  it("--dry-run prints the changes as JSON and writes nothing", async () => {
+    const cwd = await migrated();
+    writeFileSync(
+      join(cwd, "vercel.json"),
+      JSON.stringify({ crons: [{ path: "/api/cron", schedule: "0 5 * * *" }] }),
+      "utf8",
+    );
+    const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
+
+    const { stdout, exitCode } = await run("init", "--update", "--dry-run", "--json", "--cwd", cwd);
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout)).toMatchObject({
+      command: "init",
+      status: "success",
+      data: {
+        updated: false,
+        dryRun: true,
+        changes: expect.arrayContaining([
+          { path: "/vercel/crons", action: "added", item: "/api/cron" },
+          { path: "/environment/variables", action: "added", item: "CRON_SECRET" },
+        ]),
+        kept: [{ path: "/environment/variables", item: "LEGACY_TOKEN" }],
+      },
+    });
+    expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe(before);
+  });
+
+  it("refuses without a manifest, with --force, and --dry-run alone", async () => {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    const missing = await run("init", "--update", "--json", "--cwd", cwd);
+    expect(missing.exitCode).toBe(1);
+    expect(JSON.parse(missing.stdout)).toMatchObject({ errors: [{ code: "MANIFEST_MISSING" }] });
+    expect(existsSync(join(cwd, "epsylon.yaml"))).toBe(false);
+
+    const both = await run("init", "--update", "--force", "--cwd", cwd);
+    expect(both.exitCode).toBe(1);
+    expect(both.stderr).toContain("cannot be used together");
+
+    const dryRun = await run("init", "--dry-run", "--cwd", cwd);
+    expect(dryRun.exitCode).toBe(1);
+    expect(dryRun.stderr).toContain("--update");
+    expect(existsSync(join(cwd, "epsylon.yaml"))).toBe(false);
+  });
+
+  it("leaves an invalid manifest untouched", async () => {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    writeFileSync(join(cwd, "epsylon.yaml"), "tampered: true\n", "utf8");
+    const { exitCode, stderr } = await run("init", "--update", "--cwd", cwd);
+    expect(exitCode).toBe(1);
+    expect(stderr).not.toBe("");
+    expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe("tampered: true\n");
+  });
+
+  it("points to --update when the manifest exists", async () => {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    await run("init", "--cwd", cwd);
+    const { stderr } = await run("init", "--cwd", cwd);
+    expect(stderr).toContain("--update");
   });
 });
 

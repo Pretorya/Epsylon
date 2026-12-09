@@ -28,7 +28,7 @@ epsylon deploy
 
 | Commande | Résultat |
 | --- | --- |
-| `init` | Écrit `epsylon.yaml`. Refuse un dépôt qui n'est pas en Next.js. `--force` remplace un manifeste existant. |
+| `init` | Écrit `epsylon.yaml`. Refuse un dépôt qui n'est pas en Next.js. `--update` met à jour un manifeste existant à partir du dépôt et garde `target`, `compliance`, le nom du projet et vos variables (`--dry-run` affiche seulement les changements). `--force` le remplace entièrement, `applicationUuid` compris. |
 | `plan` | Écrit `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml` et `.epsylon/MIGRATION.md`, ainsi que `.epsylon/vercel-routing.mjs` quand `vercel.json` a des redirections, en-têtes ou réécritures (à importer dans `next.config`, voir `MIGRATION.md`). Aucune valeur secrète n'y est écrite. |
 | `check` | Évalue les règles fournies et affiche un rapport. `--report` écrit aussi `.epsylon/COMPLIANCE.md`. |
 | `deploy` | Crée ou met à jour une application Coolify et enregistre son identifiant. |

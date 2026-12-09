@@ -69,6 +69,11 @@ function repoRelative(cwd: string, file: string): string {
   return relative(cwd, file).split(sep).join("/");
 }
 
+/** True when `vercel.json` exists and is a JSON object, so crons and routing were really read. */
+export function vercelConfigReadable(cwd: string): boolean {
+  return readVercelConfig(cwd).value !== undefined;
+}
+
 function readVercelConfig(cwd: string): {
   exists: boolean;
   value: Record<string, unknown> | undefined;
