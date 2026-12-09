@@ -1,0 +1,225 @@
+import type { ManifestV1 } from "./schema.js";
+
+/**
+ * Merge rules for `epsylon init --update` (ADR-0010). Pure: takes the manifest on disk and a
+ * fresh detection, returns the merged manifest and what changed. The caller validates and writes.
+ */
+
+export type ManifestChangeAction = "added" | "removed" | "changed";
+
+export interface ManifestChange {
+  /** JSON Pointer of the field, like `/vercel/crons`. */
+  path: string;
+  action: ManifestChangeAction;
+  /** List entry the change is about (a variable name, a cron path, a redirect source). */
+  item?: string;
+  /** Replaced scalar, before and after. */
+  from?: string | boolean | null;
+  to?: string | boolean | null;
+}
+
+/** A list entry no longer detected but kept in the manifest. */
+export interface ManifestKept {
+  path: string;
+  item: string;
+}
+
+export interface ManifestUpdate {
+  manifest: ManifestV1;
+  changes: ManifestChange[];
+  kept: ManifestKept[];
+  /** Field paths whose value differs from the existing manifest, for the YAML writer. */
+  changedPaths: string[][];
+}
+
+export interface UpdateOptions {
+  /**
+   * `false` when `vercel.json` is missing or unreadable. `vercel.crons` and `vercel.routing.*`
+   * are then kept, so a deleted `vercel.json` does not remove every cron task.
+   */
+  vercelConfigReadable: boolean;
+}
+
+type Scalar = string | boolean | null;
+
+/** Detected scalars. A value in `empty` means "not found" and never replaces an existing one. */
+const SCALARS: readonly { path: string[]; empty: readonly Scalar[] }[] = [
+  { path: ["stack", "framework"], empty: [] },
+  { path: ["stack", "nextVersion"], empty: [null] },
+  { path: ["stack", "packageManager"], empty: ["unknown"] },
+  { path: ["database", "postgres", "detected"], empty: [] },
+  { path: ["vercel", "projectDetected"], empty: [] },
+  { path: ["vercel", "edge", "middleware"], empty: [] },
+  { path: ["vercel", "images", "usesNextImage"], empty: [] },
+  { path: ["vercel", "cache", "unstableCache"], empty: [] },
+];
+
+/** Lists copied from a source the user edits elsewhere: the repository wins. */
+const MIRRORS: readonly { path: string[]; key: (item: unknown) => string; vercelJson: boolean }[] =
+  [
+    { path: ["vercel", "crons"], key: field("path"), vercelJson: true },
+    { path: ["vercel", "routing", "redirects"], key: field("source"), vercelJson: true },
+    { path: ["vercel", "routing", "headers"], key: field("source"), vercelJson: true },
+    { path: ["vercel", "routing", "rewrites"], key: field("source"), vercelJson: true },
+    { path: ["vercel", "vendorServices"], key: field("package"), vercelJson: false },
+    { path: ["vercel", "edge", "edgeRoutes"], key: String, vercelJson: false },
+    { path: ["vercel", "cache", "isrSignals"], key: String, vercelJson: false },
+    { path: ["database", "postgres", "hints", "envVarNames"], key: String, vercelJson: false },
+  ];
+
+const VARIABLES_PATH = ["environment", "variables"];
+
+export function updateManifest(
+  existing: ManifestV1,
+  detected: ManifestV1,
+  options: UpdateOptions,
+): ManifestUpdate {
+  const manifest = structuredClone(existing);
+  const changes: ManifestChange[] = [];
+  const kept: ManifestKept[] = [];
+  const changedPaths: string[][] = [];
+
+  for (const { path, empty } of SCALARS) {
+    const before = getIn(existing, path) as Scalar;
+    const after = getIn(detected, path) as Scalar;
+    if (after === before || empty.includes(after)) {
+      continue;
+    }
+    setIn(manifest, path, after);
+    changes.push({ path: pointer(path), action: "changed", from: before, to: after });
+    changedPaths.push(path);
+  }
+
+  for (const { path, key, vercelJson } of MIRRORS) {
+    if (vercelJson && !options.vercelConfigReadable) {
+      continue;
+    }
+    const before = getIn(existing, path) as unknown[] | undefined;
+    const after = getIn(detected, path) as unknown[];
+    // `rewrites` is optional (0.3): leave it out rather than write an empty list.
+    if (before === undefined && after.length === 0) {
+      continue;
+    }
+    if (sameJson(before ?? [], after)) {
+      continue;
+    }
+    setIn(manifest, path, after);
+    changes.push(...diffList(pointer(path), before ?? [], after, key));
+    changedPaths.push(path);
+  }
+
+  const variables = mergeVariables(existing, detected, manifest.vercel.crons.length > 0);
+  if (!sameJson(existing.environment.variables, variables.list)) {
+    manifest.environment.variables = variables.list;
+    changedPaths.push(VARIABLES_PATH);
+  }
+  const variablesPath = pointer(VARIABLES_PATH);
+  for (const name of variables.added) {
+    changes.push({ path: variablesPath, action: "added", item: name });
+  }
+  for (const name of variables.notDetected) {
+    kept.push({ path: variablesPath, item: name });
+  }
+
+  return { manifest, changes, kept, changedPaths };
+}
+
+/**
+ * Existing entries stay as written; new names are added with the detected flags. `CRON_SECRET`
+ * counts as detected while the merged manifest has crons, even if `vercel.json` was not read.
+ */
+function mergeVariables(existing: ManifestV1, detected: ManifestV1, hasCrons: boolean) {
+  const current = existing.environment.variables;
+  const known = new Set(current.map((variable) => variable.name));
+  const found = new Set(detected.environment.variables.map((variable) => variable.name));
+  if (hasCrons) {
+    found.add("CRON_SECRET");
+  }
+  const additions = detected.environment.variables.filter((variable) => !known.has(variable.name));
+  const list = [...current, ...additions].sort((a, b) => compare(a.name, b.name));
+  return {
+    list,
+    added: additions.map((variable) => variable.name),
+    notDetected: current.filter((variable) => !found.has(variable.name)).map((v) => v.name),
+  };
+}
+
+function diffList(
+  path: string,
+  before: readonly unknown[],
+  after: readonly unknown[],
+  key: (item: unknown) => string,
+): ManifestChange[] {
+  const oldByKey = byKey(before, key);
+  const newByKey = byKey(after, key);
+  const changes: ManifestChange[] = [];
+  for (const [item, value] of newByKey) {
+    const previous = oldByKey.get(item);
+    if (previous === undefined) {
+      changes.push({ path, action: "added", item });
+    } else if (!sameJson(previous, value)) {
+      changes.push({ path, action: "changed", item });
+    }
+  }
+  for (const item of oldByKey.keys()) {
+    if (!newByKey.has(item)) {
+      changes.push({ path, action: "removed", item });
+    }
+  }
+  // Same entries, other order or duplicates: still a change to the list.
+  return changes.length > 0 ? changes : [{ path, action: "changed" }];
+}
+
+function byKey(items: readonly unknown[], key: (item: unknown) => string): Map<string, unknown> {
+  const map = new Map<string, unknown>();
+  for (const item of items) {
+    const name = key(item);
+    if (!map.has(name)) {
+      map.set(name, item);
+    }
+  }
+  return map;
+}
+
+function field(name: string): (item: unknown) => string {
+  return (item) => {
+    if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+      const value = (item as Record<string, unknown>)[name];
+      if (typeof value === "string") {
+        return value;
+      }
+    }
+    return JSON.stringify(item);
+  };
+}
+
+function getIn(value: unknown, path: readonly string[]): unknown {
+  let current = value;
+  for (const segment of path) {
+    if (typeof current !== "object" || current === null) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
+}
+
+function setIn(value: unknown, path: readonly string[], next: unknown): void {
+  let current = value as Record<string, unknown>;
+  for (const segment of path.slice(0, -1)) {
+    current = current[segment] as Record<string, unknown>;
+  }
+  current[path[path.length - 1] as string] = structuredClone(next);
+}
+
+function pointer(path: readonly string[]): string {
+  return `/${path.join("/")}`;
+}
+
+function sameJson(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}

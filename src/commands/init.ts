@@ -1,17 +1,24 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
 import { detectDatabase } from "../detectors/database.js";
 import { detectEnvironment } from "../detectors/environment.js";
 import { mergeFragments } from "../detectors/merge.js";
 import { detectStack, UNSUPPORTED_STACK, UnsupportedStackError } from "../detectors/stack.js";
-import { detectVercel } from "../detectors/vercel.js";
+import { detectVercel, vercelConfigReadable } from "../detectors/vercel.js";
 import type { ProgramIO } from "../io.js";
-import { MANIFEST_FILENAME, writeManifestFile } from "../manifest/document.js";
+import {
+  MANIFEST_FILENAME,
+  parseManifestYaml,
+  writeManifestFields,
+  writeManifestFile,
+} from "../manifest/document.js";
 import { ManifestValidationError, manifestIssuesToErrors } from "../manifest/errors.js";
 import { MANIFEST_SCHEMA_VERSION, type ManifestV1, manifestV1Schema } from "../manifest/schema.js";
+import { type ManifestChange, type ManifestKept, updateManifest } from "../manifest/update.js";
 import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
+import { MANIFEST_MISSING } from "./plan.js";
 import { stepByName } from "./steps.js";
 
 /** JSON envelope code when `epsylon.yaml` is already present and `--force` was not passed. */
@@ -20,6 +27,8 @@ export const MANIFEST_EXISTS = "MANIFEST_EXISTS";
 interface InitOptions {
   json?: boolean;
   force?: boolean;
+  update?: boolean;
+  dryRun?: boolean;
   cwd?: string;
 }
 
@@ -29,21 +38,36 @@ export function registerInit(program: Command, io: ProgramIO): void {
     .description(stepByName("init").description)
     .option("--json", "print machine-readable JSON output")
     .option("--force", "overwrite an existing epsylon.yaml")
+    .option("--update", "refresh an existing epsylon.yaml from the repository, keeping your edits")
+    .option("--dry-run", "with --update, print the changes without writing them")
     .option("--cwd <path>", "analyse another directory", process.cwd())
     .action((options: InitOptions) => {
       process.exitCode = runInit(options, io);
     });
 }
 
-/** Detect the repo, validate, and write `epsylon.yaml`. An existing file is left untouched without `--force`. */
+/**
+ * Detect the repo, validate, and write `epsylon.yaml`. An existing file is left untouched without
+ * `--force`, or merged with `--update` (ADR-0010).
+ */
 export function runInit(options: InitOptions, io: ProgramIO): number {
   const cwd = resolve(options.cwd ?? process.cwd());
   const filePath = join(cwd, MANIFEST_FILENAME);
   const manifestPath = displayPath(filePath);
   const json = options.json === true;
 
+  if (options.dryRun === true && options.update !== true) {
+    return fail(io, json, "INIT_FAILED", "--dry-run only works with --update.");
+  }
+  if (options.update === true && options.force === true) {
+    return fail(io, json, "INIT_FAILED", "--update and --force cannot be used together.");
+  }
+  if (options.update === true) {
+    return runUpdate(cwd, filePath, manifestPath, options.dryRun === true, json, io);
+  }
+
   if (existsSync(filePath) && options.force !== true) {
-    const message = `${manifestPath} already exists. Re-run with --force to replace it.`;
+    const message = `${manifestPath} already exists. Re-run with --update to refresh it, or --force to replace it.`;
     return fail(io, json, MANIFEST_EXISTS, message);
   }
 
@@ -65,20 +89,132 @@ export function runInit(options: InitOptions, io: ProgramIO): number {
     }
     return EXIT_SUCCESS;
   } catch (error) {
-    if (error instanceof UnsupportedStackError) {
-      return fail(io, json, UNSUPPORTED_STACK, error.message, error.detectedFramework);
-    }
-    if (error instanceof ManifestValidationError) {
-      if (json) {
-        writeJsonEnvelope(io, { command: "init", status: "error", errors: error.errors });
-      } else {
-        io.writeErr(`${error.errors.map((item) => item.message).join("\n")}\n`);
-      }
-      return EXIT_ERROR;
-    }
-    const message = error instanceof Error ? error.message : "init failed";
-    return fail(io, json, "INIT_FAILED", message);
+    return failWith(io, json, error);
   }
+}
+
+/** `init --update`: merge fresh detection into the existing manifest (ADR-0010). */
+function runUpdate(
+  cwd: string,
+  filePath: string,
+  manifestPath: string,
+  dryRun: boolean,
+  json: boolean,
+  io: ProgramIO,
+): number {
+  if (!existsSync(filePath)) {
+    const message = `${manifestPath} was not found. Run epsylon init first.`;
+    return fail(io, json, MANIFEST_MISSING, message);
+  }
+
+  try {
+    const source = readFileSync(filePath, "utf8");
+    const existing = parseManifestYaml(source);
+    const readable = vercelConfigReadable(cwd);
+    const update = updateManifest(existing, buildManifest(cwd), { vercelConfigReadable: readable });
+    const parsed = manifestV1Schema.safeParse(update.manifest);
+    if (!parsed.success) {
+      throw new ManifestValidationError(manifestIssuesToErrors(parsed.error.issues));
+    }
+    const pending = update.changedPaths.length > 0;
+    if (pending && !dryRun) {
+      writeManifestFields(filePath, source, parsed.data, update.changedPaths);
+    }
+
+    const warnings = detectionWarnings(
+      parsed.data.stack.packageManager,
+      parsed.data.stack.nextVersion,
+    );
+    if (!readable && hasVercelJsonData(existing)) {
+      warnings.push(
+        "vercel.json is missing or not valid JSON; vercel.crons and vercel.routing were kept as they are.",
+      );
+    }
+    for (const item of update.kept) {
+      warnings.push(`${item.path} ${item.item} is no longer detected; kept in ${manifestPath}.`);
+    }
+
+    if (json) {
+      const data: JsonObject = {
+        manifestPath,
+        updated: pending && !dryRun,
+        dryRun,
+        changes: update.changes.map(changeToJson),
+        kept: update.kept.map((item: ManifestKept) => ({ path: item.path, item: item.item })),
+      };
+      if (warnings.length > 0) {
+        data.warnings = warnings;
+      }
+      writeJsonEnvelope(io, { command: "init", status: "success", data });
+    } else {
+      const heading = !pending
+        ? `${manifestPath} is up to date`
+        : dryRun
+          ? `Would update ${manifestPath}`
+          : `Updated ${manifestPath}`;
+      io.writeOut(`${heading}\n`);
+      for (const change of update.changes) {
+        io.writeOut(`  ${formatChange(change)}\n`);
+      }
+      for (const warning of warnings) {
+        io.writeErr(`warning: ${warning}\n`);
+      }
+    }
+    return EXIT_SUCCESS;
+  } catch (error) {
+    return failWith(io, json, error);
+  }
+}
+
+function hasVercelJsonData(manifest: ManifestV1): boolean {
+  const { crons, routing } = manifest.vercel;
+  return (
+    crons.length > 0 ||
+    routing.redirects.length > 0 ||
+    routing.headers.length > 0 ||
+    (routing.rewrites?.length ?? 0) > 0
+  );
+}
+
+function changeToJson(change: ManifestChange): JsonObject {
+  const data: JsonObject = { path: change.path, action: change.action };
+  if (change.item !== undefined) {
+    data.item = change.item;
+  }
+  if (change.from !== undefined) {
+    data.from = change.from;
+  }
+  if (change.to !== undefined) {
+    data.to = change.to;
+  }
+  return data;
+}
+
+function formatChange(change: ManifestChange): string {
+  const symbol = change.action === "added" ? "+" : change.action === "removed" ? "-" : "~";
+  if (change.item !== undefined) {
+    return `${symbol} ${change.path} ${change.item}`;
+  }
+  if (change.from !== undefined || change.to !== undefined) {
+    return `${symbol} ${change.path} ${String(change.from)} -> ${String(change.to)}`;
+  }
+  return `${symbol} ${change.path}`;
+}
+
+function failWith(io: ProgramIO, json: boolean, error: unknown): number {
+  if (error instanceof UnsupportedStackError) {
+    return fail(io, json, UNSUPPORTED_STACK, error.message, error.detectedFramework);
+  }
+  if (error instanceof ManifestValidationError) {
+    if (json) {
+      writeJsonEnvelope(io, { command: "init", status: "error", errors: error.errors });
+    } else {
+      io.writeErr(`${error.errors.map((item) => item.message).join("\n")}\n`);
+    }
+    return EXIT_ERROR;
+  }
+  const message = error instanceof Error ? error.message : "init failed";
+  return fail(io, json, "INIT_FAILED", message);
 }
 
 function buildManifest(cwd: string) {

@@ -21,6 +21,7 @@ the French docs when behaviour is implemented.
 | [0007](./0007-private-git-source.md) | Private git source for `deploy` (deploy key) | Accepted |
 | [0008](./0008-encryption-at-rest-manifest-field.md) | Encryption-at-rest field in the manifest | Accepted |
 | [0009](./0009-vercel-crons-as-coolify-scheduled-tasks.md) | Vercel crons as Coolify scheduled tasks | Accepted |
+| [0010](./0010-init-update-manifest-merge.md) | `init --update` and manifest merge rules | Accepted |
 
 ## Implementation tracking
 
@@ -60,5 +61,5 @@ Each ADR uses:
 - **Consequences** — Trade-offs and follow-ups
 
 ```bash
-# Next number: 0010
+# Next number: 0011
 ```
