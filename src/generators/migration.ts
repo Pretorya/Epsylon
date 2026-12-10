@@ -80,7 +80,7 @@ ${environmentSection(manifest)}
 ## Copy the data
 
 ${postgresCopySection(manifest)}
-${moveDatabaseSection(manifest)}${restoreSection(manifest)}## Cron jobs
+${moveDatabaseSection(manifest)}${restoreSection(manifest)}${objectStorageSection(manifest)}## Cron jobs
 
 ${cronSection(manifest)}
 ## Edge and middleware
@@ -186,6 +186,112 @@ The call answers with a \`status_url\`; \`GET\` it until \`status\` is \`finishe
 `;
 }
 
+/** `@vercel/blob` to an S3-compatible bucket in the EU (#142). Empty without the package. */
+function objectStorageSection(manifest: ManifestV1): string {
+  if (!manifest.vercel.vendorServices.some((service) => service.package === "@vercel/blob")) {
+    return "";
+  }
+  const region = manifest.compliance.objectStorage?.region ?? null;
+  const declared =
+    region === null
+      ? "Set `compliance.objectStorage.region` in `epsylon.yaml` to the bucket's region (`FR`, `fr-par`, `eu-west-3`…): `check` reports it under `third-party-data-eu`, and fails a region outside the EU."
+      : `\`compliance.objectStorage.region\` says the bucket is in \`${region}\`; \`check\` reports it under \`third-party-data-eu\`.`;
+  return `## Object storage
+
+\`@vercel/blob\` stores files on Vercel's infrastructure, outside your EU hosting. Move them to an S3-compatible bucket at an EU provider (Scaleway, OVHcloud, Exoscale, Hetzner…). Epsylon does not create the bucket or copy the files.
+
+### Variables
+
+\`epsylon init\` declared these names; set them in Coolify or pass them with \`--env-file\`:
+
+| Name | Value | Secret |
+| --- | --- | --- |
+| \`S3_ENDPOINT\` | The provider's S3 endpoint, such as \`https://s3.fr-par.scw.cloud\` | no |
+| \`S3_REGION\` | The bucket's region, such as \`fr-par\` | no |
+| \`S3_BUCKET\` | The bucket name | no |
+| \`S3_PUBLIC_URL\` | Base URL of public files: the bucket URL or a CDN in front of it | no |
+| \`S3_ACCESS_KEY_ID\` | An access key limited to this bucket | yes |
+| \`S3_SECRET_ACCESS_KEY\` | Its secret | yes |
+
+${declared} Remove \`BLOB_READ_WRITE_TOKEN\` from \`epsylon.yaml\` once the code no longer reads it.
+
+### Replace the calls
+
+With \`@aws-sdk/client-s3\` (and \`@aws-sdk/s3-request-presigner\` for private files):
+
+| \`@vercel/blob\` | S3 |
+| --- | --- |
+| \`put(pathname, body, { access: "public" })\` | \`PutObjectCommand\` with \`Key\`, \`Body\`, \`ContentType\`; the public URL is \`\${S3_PUBLIC_URL}/\${key}\` |
+| \`del(url)\` | \`DeleteObjectCommand\` with the key (the URL's path without the leading \`/\`) |
+| \`list({ prefix, cursor })\` | \`ListObjectsV2Command\` with \`Prefix\` and \`ContinuationToken\` |
+| \`head(url)\` | \`HeadObjectCommand\` |
+| \`addRandomSuffix\` (default) | Add the suffix to the key yourself, or overwrites replace files |
+| Public URLs | A bucket policy that allows public reads on the prefix, or \`getSignedUrl\` for private files |
+
+\`\`\`ts
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+
+const s3 = new S3Client({
+  endpoint: process.env.S3_ENDPOINT,
+  region: process.env.S3_REGION,
+  credentials: {
+    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "",
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "",
+  },
+});
+
+export async function put(key: string, body: Buffer, contentType: string): Promise<string> {
+  await s3.send(
+    new PutObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key, Body: body, ContentType: contentType }),
+  );
+  return \`\${process.env.S3_PUBLIC_URL}/\${key}\`;
+}
+\`\`\`
+
+Remove \`@vercel/blob\` from \`package.json\` when the code no longer imports it.
+
+### Copy the files
+
+From a machine with the Vercel token and the new keys, list the blobs and copy each one, keeping its pathname as the key:
+
+\`\`\`ts
+// copy-blobs.mts: run with BLOB_READ_WRITE_TOKEN and the S3_* variables set.
+import { list } from "@vercel/blob";
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+
+const s3 = new S3Client({
+  endpoint: process.env.S3_ENDPOINT,
+  region: process.env.S3_REGION,
+  credentials: {
+    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "",
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "",
+  },
+});
+let cursor: string | undefined;
+do {
+  const page = await list({ cursor, limit: 1000 });
+  for (const blob of page.blobs) {
+    const response = await fetch(blob.downloadUrl);
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: process.env.S3_BUCKET,
+        Key: blob.pathname,
+        Body: Buffer.from(await response.arrayBuffer()),
+        ContentType: response.headers.get("content-type") ?? undefined,
+      }),
+    );
+  }
+  cursor = page.hasMore ? page.cursor : undefined;
+} while (cursor !== undefined);
+\`\`\`
+
+Freeze uploads first, as for the database, and copy again what changed before the cutover.
+
+**Stored URLs.** Rows that keep a blob URL (\`https://<store>.public.blob.vercel-storage.com/...\`) still point at Vercel. Rewrite them to \`S3_PUBLIC_URL\` once the files are copied, for example with an \`UPDATE ... SET url = replace(url, '<old base>', '<new base>')\` per column.
+
+`;
+}
+
 function localRunSection(manifest: ManifestV1): string {
   if (!manifest.database.postgres.detected) {
     return `From the repository root, with secret values in the environment and not in the generated files:
@@ -229,7 +335,7 @@ function blockingGuidance(packageName: string, manifest: ManifestV1): string {
     case "@vercel/kv":
       return kvGuidance(manifest);
     case "@vercel/blob":
-      return "Replace it with S3-compatible object storage. Remove the package before deploy.";
+      return 'Replace it with S3-compatible object storage in the EU: see "Object storage" below.';
     case "@vercel/postgres":
       return "Point the app at `DATABASE_URL`, which `epsylon deploy` sets for the Coolify Postgres it creates. Remove the package before deploy.";
     default:

@@ -14,6 +14,7 @@ Package manager comes from the lockfile. `next` version comes from
 | `next-postgres-vercel-minimal` | 15.1.0 | pnpm | In-scope stack: Next.js, Postgres, env names, empty Vercel project |
 | `next-edge-middleware` | 15.2.0 | npm | Edge route, middleware, `next/image`, ISR, redirects, headers and rewrites |
 | `next-vercel-kv-blocking` | 15.0.0 | yarn | `@vercel/kv` (blocking) and `@vercel/analytics` (advisory), plus a cron |
+| `next-vercel-blob` | 15.1.0 | npm | `@vercel/blob` (blocking), to move to S3-compatible object storage |
 
 There is no non-Next.js fixture. Unsupported-stack cases belong with the stack detector.
 
@@ -53,3 +54,14 @@ Vendor services that the runbook must treat differently (ADR-0006).
 - No Postgres, no middleware, no edge runtime, no redirects or headers
 
 Intended signals: `vendorServices` contains `@vercel/kv` with `impact: blocking` and `@vercel/analytics` with `impact: advisory`, and the cron above. `projectDetected` may be true from `vercel.json` even when a tree has no `@vercel/*` dependency; this fixture has both.
+
+## next-vercel-blob
+
+Object storage on Vercel, to move to an S3-compatible bucket in the EU (#142).
+
+- `@vercel/blob`, called with `put` in `app/api/upload/route.ts`, which reads `process.env.BLOB_READ_WRITE_TOKEN`
+- `.env.example`: `BLOB_READ_WRITE_TOKEN`
+- `vercel.json` is `{}`; `package-lock.json` selects npm
+- No Postgres, no cron, no middleware
+
+Intended signals: `vendorServices` contains `@vercel/blob` with `impact: blocking`; `init` then declares the `S3_*` variables and `compliance.objectStorage.region: null`.

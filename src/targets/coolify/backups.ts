@@ -46,7 +46,7 @@ export function backupSpec(manifest: ManifestV1): BackupSpec | null {
   const region = manifest.compliance.backup?.destinationRegion ?? null;
   if (region === null || region === "") {
     throw new DeployPrerequisiteError(
-      "target.coolify.backup is set, but compliance.backup.destinationRegion is not. Declare where the bucket is (an EU country code such as FR, or an eu-* region): deploy only sends backups to the EU.",
+      "target.coolify.backup is set, but compliance.backup.destinationRegion is not. Declare where the bucket is (an EU country code such as FR, or a region such as eu-west-3 or fr-par): deploy only sends backups to the EU.",
     );
   }
   if (!isEuDestination(region)) {

@@ -233,7 +233,7 @@ function buildManifest(cwd: string) {
   if (!parsed.success) {
     throw new ManifestValidationError(manifestIssuesToErrors(parsed.error.issues));
   }
-  return withCronSecret(parsed.data);
+  return withObjectStorage(withCronSecret(parsed.data));
 }
 
 /**
@@ -252,6 +252,41 @@ function withCronSecret(manifest: ManifestV1): ManifestV1 {
     (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
   );
   return { ...manifest, environment: { ...manifest.environment, variables: withSecret } };
+}
+
+/** S3 settings the app reads once `@vercel/blob` is replaced (#142). Keys are secrets. */
+export const OBJECT_STORAGE_VARIABLES = [
+  { name: "S3_ACCESS_KEY_ID", required: false, secret: true },
+  { name: "S3_BUCKET", required: false, secret: false },
+  { name: "S3_ENDPOINT", required: false, secret: false },
+  { name: "S3_PUBLIC_URL", required: false, secret: false },
+  { name: "S3_REGION", required: false, secret: false },
+  { name: "S3_SECRET_ACCESS_KEY", required: false, secret: true },
+] as const;
+
+/**
+ * With `@vercel/blob`, declare the S3 variables of its replacement and ask where the bucket is
+ * (`compliance.objectStorage.region`, null until the user sets it). Existing names are kept.
+ */
+function withObjectStorage(manifest: ManifestV1): ManifestV1 {
+  if (!manifest.vercel.vendorServices.some((service) => service.package === "@vercel/blob")) {
+    return manifest;
+  }
+  const known = new Set(manifest.environment.variables.map((variable) => variable.name));
+  const variables = [
+    ...manifest.environment.variables,
+    ...OBJECT_STORAGE_VARIABLES.filter((variable) => !known.has(variable.name)).map((v) => ({
+      ...v,
+    })),
+  ].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return {
+    ...manifest,
+    environment: { ...manifest.environment, variables },
+    compliance: {
+      ...manifest.compliance,
+      objectStorage: manifest.compliance.objectStorage ?? { region: null },
+    },
+  };
 }
 
 function detectionWarnings(packageManager: string, nextVersion: string | null): string[] {

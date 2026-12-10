@@ -83,6 +83,15 @@ const complianceSchema = z.strictObject({
       retentionDays: z.number().int().nonnegative().nullable(),
     })
     .optional(),
+  /** Where the S3 bucket that replaces `@vercel/blob` is (#142). Added in 0.4. */
+  objectStorage: z
+    .strictObject({
+      region: z.string().min(1).nullable().meta({
+        description:
+          "Region of the bucket: an EU country code such as FR, or a provider region such as eu-west-3 or fr-par. null until the user sets it.",
+      }),
+    })
+    .optional(),
   encryption: z
     .strictObject({
       atRest: z
