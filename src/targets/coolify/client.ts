@@ -61,6 +61,44 @@ export interface CoolifyPostgresBody {
   instant_deploy: true;
 }
 
+/** A team storage from `GET /s3-storages`. Coolify never returns the secret. */
+export interface CoolifyS3Storage {
+  uuid: string;
+  name: string;
+  /** Free text set by whoever created the storage. */
+  region: string | null;
+  isUsable: boolean;
+}
+
+/** Fields Epsylon sends for a database backup schedule (ADR-0011). */
+export interface CoolifyBackupBody {
+  frequency: string;
+  save_s3: true;
+  s3_storage_uuid: string;
+  disable_local_backup: true;
+  dump_all: false;
+  database_backup_retention_days_s3: number;
+  enabled?: true;
+}
+
+export interface CoolifyBackupSchedule {
+  uuid: string;
+  frequency: string;
+  enabled: boolean;
+  saveS3: boolean;
+  /** Every S3 destination of the schedule. */
+  storageUuids: readonly string[];
+  retentionDaysS3: number | null;
+}
+
+export interface CoolifyBackupExecution {
+  status: string;
+  size: number | null;
+  createdAt: string | null;
+  /** Path of the dump on the server; the S3 key is the same without its leading `/`. */
+  filename: string | null;
+}
+
 export interface CoolifyDatabase {
   uuid: string;
   name: string;
@@ -248,6 +286,86 @@ export class CoolifyClient {
       name: typeof body.name === "string" ? body.name : body.uuid,
       status: typeof body.status === "string" && body.status !== "" ? body.status : null,
       isPublic: body.is_public === true,
+    };
+  }
+
+  /** `GET /api/v1/s3-storages`: the team's backup storages. */
+  async listS3Storages(): Promise<CoolifyS3Storage[]> {
+    const body = await this.send("GET", "/s3-storages");
+    if (!Array.isArray(body)) {
+      throw new DeployFailedError("Coolify returned no S3 storage list.");
+    }
+    return body.flatMap((entry) =>
+      isRecord(entry) && typeof entry.uuid === "string" && entry.uuid !== ""
+        ? [
+            {
+              uuid: entry.uuid,
+              name: typeof entry.name === "string" ? entry.name : entry.uuid,
+              region: typeof entry.region === "string" && entry.region !== "" ? entry.region : null,
+              isUsable: entry.is_usable === true,
+            },
+          ]
+        : [],
+    );
+  }
+
+  /** `GET /api/v1/databases/{uuid}/backups`. */
+  async listDatabaseBackups(databaseUuid: string): Promise<CoolifyBackupSchedule[]> {
+    const body = await this.send("GET", `${databasePath(databaseUuid)}/backups`);
+    if (!Array.isArray(body)) {
+      throw new DeployFailedError(`Coolify returned no backup list for database ${databaseUuid}.`);
+    }
+    return body.flatMap((entry) => {
+      const schedule = parseBackupSchedule(entry);
+      return schedule === null ? [] : [schedule];
+    });
+  }
+
+  async createDatabaseBackup(
+    databaseUuid: string,
+    backup: CoolifyBackupBody,
+  ): Promise<{ uuid: string }> {
+    const body = await this.send("POST", `${databasePath(databaseUuid)}/backups`, backup);
+    if (!isRecord(body) || typeof body.uuid !== "string" || body.uuid === "") {
+      throw new DeployFailedError("Coolify did not return a backup schedule uuid.");
+    }
+    return { uuid: body.uuid };
+  }
+
+  async updateDatabaseBackup(
+    databaseUuid: string,
+    backupUuid: string,
+    backup: Partial<CoolifyBackupBody>,
+  ): Promise<void> {
+    await this.send("PATCH", backupPath(databaseUuid, backupUuid), backup);
+  }
+
+  /** Deletes the schedule and its executions. Dumps already in S3 stay there. */
+  async deleteDatabaseBackup(databaseUuid: string, backupUuid: string): Promise<void> {
+    await this.send("DELETE", backupPath(databaseUuid, backupUuid));
+  }
+
+  /** Newest execution of a schedule, or `null` when it never ran. */
+  async lastBackupExecution(
+    databaseUuid: string,
+    backupUuid: string,
+  ): Promise<CoolifyBackupExecution | null> {
+    const body = await this.send("GET", `${backupPath(databaseUuid, backupUuid)}/executions`);
+    const list = Array.isArray(body) ? body : isRecord(body) ? body.executions : undefined;
+    if (!Array.isArray(list)) {
+      return null;
+    }
+    const newest = list
+      .filter(isRecord)
+      .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0];
+    if (newest === undefined || typeof newest.status !== "string") {
+      return null;
+    }
+    return {
+      status: newest.status,
+      size: typeof newest.size === "number" ? newest.size : null,
+      createdAt: typeof newest.created_at === "string" ? newest.created_at : null,
+      filename: typeof newest.filename === "string" ? newest.filename : null,
     };
   }
 
@@ -495,6 +613,38 @@ function parseScheduledTask(entry: unknown): CoolifyScheduledTask | null {
 
 function databasePath(uuid: string): string {
   return `/databases/${encodeURIComponent(uuid)}`;
+}
+
+function backupPath(databaseUuid: string, backupUuid: string): string {
+  return `${databasePath(databaseUuid)}/backups/${encodeURIComponent(backupUuid)}`;
+}
+
+function parseBackupSchedule(entry: unknown): CoolifyBackupSchedule | null {
+  if (!isRecord(entry) || typeof entry.uuid !== "string" || entry.uuid === "") {
+    return null;
+  }
+  const storages = new Set<string>();
+  if (Array.isArray(entry.s3_storage_uuids)) {
+    for (const uuid of entry.s3_storage_uuids) {
+      if (typeof uuid === "string" && uuid !== "") {
+        storages.add(uuid);
+      }
+    }
+  }
+  if (typeof entry.s3_storage_uuid === "string" && entry.s3_storage_uuid !== "") {
+    storages.add(entry.s3_storage_uuid);
+  }
+  return {
+    uuid: entry.uuid,
+    frequency: typeof entry.frequency === "string" ? entry.frequency : "",
+    enabled: entry.enabled !== false,
+    saveS3: entry.save_s3 === true,
+    storageUuids: [...storages],
+    retentionDaysS3:
+      typeof entry.database_backup_retention_days_s3 === "number"
+        ? entry.database_backup_retention_days_s3
+        : null,
+  };
 }
 
 function applicationPath(uuid: string): string {

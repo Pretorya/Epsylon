@@ -827,6 +827,7 @@ describe("epsylon deploy", () => {
         domainConflicts: [],
         crons: { tasks: [], warnings: [] },
         database: null,
+        backup: null,
       },
     });
   });
@@ -998,6 +999,7 @@ describe("epsylon deploy", () => {
       domainConflicts: [],
       crons: { tasks: [], warnings: [] },
       database: null,
+      backup: null,
     });
     expect(statusFetch.calls.some((call) => call.url.endsWith(`/applications/${SERVICE}`))).toBe(
       true,

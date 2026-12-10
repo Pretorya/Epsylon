@@ -26,6 +26,33 @@ export interface DatabaseChange {
   action: "created" | "unchanged";
 }
 
+export interface BackupChange {
+  /** The schedule Epsylon keeps (ADR-0011). */
+  uuid: string;
+  /** Uuid of the Coolify S3 storage it uploads to. */
+  storage: string;
+  schedule: string;
+  action: "created" | "updated" | "unchanged";
+  /** Uuids of second schedules to the same storage, deleted by this run. */
+  deleted: readonly string[];
+}
+
+export interface BackupStatus {
+  /** `null` when the storage or the schedule is not found in Coolify. */
+  uuid: string | null;
+  storage: string;
+  schedule: string | null;
+  enabled: boolean | null;
+  /** Newest execution, or `null` when it never ran. */
+  lastRun: {
+    status: string;
+    size: number | null;
+    createdAt: string | null;
+    /** S3 object key of the dump: the server path without its leading `/`, for a restore. */
+    key: string | null;
+  } | null;
+}
+
 export interface DatabaseStatus {
   uuid: string;
   name: string;
@@ -56,6 +83,8 @@ export interface TargetDeployResult {
   crons: CronSyncResult;
   /** The standalone Postgres (ADR-0011), or `null` when Postgres was not detected or from `status`. */
   database: DatabaseChange | null;
+  /** The backup schedule (ADR-0011), or `null` without `target.coolify.backup` or from `status`. */
+  backup: BackupChange | null;
 }
 
 export interface ServerHost {
@@ -123,6 +152,8 @@ export interface Target {
   cronTasks(input: TargetDeployInput, applicationUuid: string): Promise<CronTaskStatus[]>;
   /** The database in `target.coolify.databaseUuid`, or `null` when it is not set. */
   database(input: TargetDeployInput): Promise<DatabaseStatus | null>;
+  /** Epsylon's backup schedule and its newest run, or `null` without a backup block or database. */
+  backup(input: TargetDeployInput): Promise<BackupStatus | null>;
   /** Read the state of one deployment started by `deploy`. */
   deploymentStatus(input: TargetDeployInput, deploymentUuid: string): Promise<DeploymentStatus>;
 }

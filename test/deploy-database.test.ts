@@ -42,7 +42,22 @@ interface FakeOptions {
   envKeys?: string[];
   /** Status for `POST /applications/public`. */
   createApplicationStatus?: number;
+  /** `GET /s3-storages`. */
+  storages?: Record<string, unknown>[];
+  /** `GET /databases/{uuid}/backups`. */
+  backups?: Record<string, unknown>[];
+  /** `GET /databases/{uuid}/backups/{uuid}/executions`. */
+  executions?: Record<string, unknown>[];
+  /** Status for `POST /databases/{uuid}/backups`. */
+  createBackupStatus?: number;
 }
+
+const STORAGE = {
+  uuid: "s3store0000000000000000001",
+  name: "scw-fr",
+  region: "fr-par",
+  is_usable: true,
+};
 
 afterEach(() => {
   process.exitCode = undefined;
@@ -225,6 +240,244 @@ describe("deploy with a standalone Coolify Postgres", () => {
   });
 });
 
+describe("deploy with a backup schedule (ADR-0011, #139)", () => {
+  function withBackup(): ManifestV1 {
+    const manifest = postgresManifest();
+    manifest.target.coolify.backup = {
+      storage: "scw-fr",
+      schedule: "0 3 * * *",
+      retentionDays: 30,
+    };
+    manifest.compliance.backup = { destinationRegion: "FR" };
+    return manifest;
+  }
+
+  it("resolves the storage before any write and creates the schedule after the deployment", async () => {
+    const cwd = writeProject(withBackup());
+    const { fetch, calls } = fakeCoolify();
+    const result = await deploy(cwd, fetch, { json: true });
+
+    expect(result.code).toBe(0);
+    const routes = calls.map(route);
+    expect(routes.indexOf("GET /s3-storages")).toBeLessThan(
+      routes.indexOf("POST /databases/postgresql"),
+    );
+    expect(routes.indexOf(`POST /databases/${DB}/backups`)).toBeGreaterThan(
+      routes.indexOf("POST /deploy"),
+    );
+    const create = calls.find((call) => route(call) === `POST /databases/${DB}/backups`);
+    expect(create?.body).toEqual({
+      frequency: "0 3 * * *",
+      save_s3: true,
+      s3_storage_uuid: STORAGE.uuid,
+      disable_local_backup: true,
+      dump_all: false,
+      database_backup_retention_days_s3: 30,
+      enabled: true,
+    });
+    expect(JSON.parse(result.stdout).data.backup).toEqual({
+      uuid: "bk-new",
+      storage: STORAGE.uuid,
+      schedule: "0 3 * * *",
+      action: "created",
+      deleted: [],
+    });
+  });
+
+  it.each([
+    [
+      (m: ManifestV1) => {
+        if (m.target.coolify.backup) m.target.coolify.backup.schedule = "@daily";
+      },
+      "five cron fields",
+    ],
+    [
+      (m: ManifestV1) => {
+        if (m.target.coolify.backup) m.target.coolify.backup.retentionDays = 0;
+      },
+      "above 0",
+    ],
+    [
+      (m: ManifestV1) => {
+        m.compliance.backup = undefined;
+      },
+      "destinationRegion is not",
+    ],
+    [
+      (m: ManifestV1) => {
+        m.compliance.backup = { destinationRegion: "US" };
+      },
+      "is not in the EU",
+    ],
+    [
+      (m: ManifestV1) => {
+        m.database.postgres.detected = false;
+        m.database.postgres.hints.envVarNames = [];
+      },
+      "no Postgres was detected",
+    ],
+  ] as [(m: ManifestV1) => unknown, string][])(
+    "stops before any call on an invalid block (%#)",
+    async (edit, text) => {
+      const manifest = withBackup();
+      edit(manifest);
+      const cwd = writeProject(manifest);
+      const { fetch, calls } = fakeCoolify();
+      const result = await deploy(cwd, fetch, {
+        json: true,
+        env: manifest.database.postgres.detected ? {} : { DATABASE_URL: "postgres://x" },
+      });
+      expect(result.code).toBe(1);
+      const error = JSON.parse(result.stdout).errors[0];
+      expect(error.code).toBe(DEPLOY_PREREQUISITE);
+      expect(error.message).toContain(text);
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    [[], "No Coolify S3 storage is named"],
+    [[{ ...STORAGE, is_usable: false }], "is not usable"],
+    [
+      [STORAGE, { ...STORAGE, uuid: "s3store0000000000000000002" }],
+      "2 Coolify S3 storages are named",
+    ],
+  ] as [Record<string, unknown>[], string][])(
+    "stops before any write on a storage it cannot use (%#)",
+    async (storages, text) => {
+      const cwd = writeProject(withBackup());
+      const { fetch, calls } = fakeCoolify({ storages });
+      const result = await deploy(cwd, fetch, { json: true });
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).errors[0]).toMatchObject({ code: DEPLOY_PREREQUISITE });
+      expect(JSON.parse(result.stdout).errors[0].message).toContain(text);
+      expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+    },
+  );
+
+  it("finds the storage by uuid too", async () => {
+    const manifest = withBackup();
+    if (manifest.target.coolify.backup) manifest.target.coolify.backup.storage = STORAGE.uuid;
+    const cwd = writeProject(manifest);
+    const { fetch } = fakeCoolify();
+    expect((await deploy(cwd, fetch)).code).toBe(0);
+  });
+
+  it("updates its schedule, deletes a duplicate and leaves other storages alone", async () => {
+    const manifest = withBackup();
+    manifest.target.coolify.applicationUuid = APP;
+    manifest.target.coolify.databaseUuid = DB;
+    const cwd = writeProject(manifest);
+    const { fetch, calls } = fakeCoolify({
+      backups: [
+        {
+          uuid: "bk-other",
+          frequency: "0 1 * * *",
+          save_s3: true,
+          s3_storage_uuids: ["s3-elsewhere"],
+        },
+        { uuid: "bk-local", frequency: "0 2 * * *", save_s3: false, s3_storage_uuids: [] },
+        {
+          uuid: "bk-1",
+          frequency: "0 4 * * *",
+          enabled: false,
+          save_s3: true,
+          s3_storage_uuid: STORAGE.uuid,
+          s3_storage_uuids: [STORAGE.uuid],
+          database_backup_retention_days_s3: 30,
+        },
+        { uuid: "bk-2", frequency: "0 3 * * *", save_s3: true, s3_storage_uuids: [STORAGE.uuid] },
+      ],
+    });
+    const result = await deploy(cwd, fetch, { json: true });
+
+    expect(result.code).toBe(0);
+    const writes = calls
+      .filter((call) => call.method !== "GET" && call.url.includes("/backups"))
+      .map((call) => ({ route: route(call), body: call.body }));
+    expect(writes).toEqual([
+      { route: `DELETE /databases/${DB}/backups/bk-2`, body: undefined },
+      { route: `PATCH /databases/${DB}/backups/bk-1`, body: { frequency: "0 3 * * *" } },
+    ]);
+    expect(JSON.parse(result.stdout).data.backup).toMatchObject({
+      uuid: "bk-1",
+      action: "updated",
+      deleted: ["bk-2"],
+    });
+  });
+
+  it("leaves an up-to-date schedule alone", async () => {
+    const manifest = withBackup();
+    manifest.target.coolify.applicationUuid = APP;
+    manifest.target.coolify.databaseUuid = DB;
+    const cwd = writeProject(manifest);
+    const { fetch, calls } = fakeCoolify({
+      backups: [
+        {
+          uuid: "bk-1",
+          frequency: "0 3 * * *",
+          save_s3: true,
+          s3_storage_uuids: [STORAGE.uuid],
+          database_backup_retention_days_s3: 30,
+        },
+      ],
+    });
+    const result = await deploy(cwd, fetch, { json: true });
+    expect(JSON.parse(result.stdout).data.backup).toMatchObject({ action: "unchanged" });
+    expect(calls.some((call) => call.method !== "GET" && call.url.includes("/backups"))).toBe(
+      false,
+    );
+  });
+
+  it("names the deployment when the sync fails after it started", async () => {
+    const cwd = writeProject(withBackup());
+    const { fetch } = fakeCoolify({ createBackupStatus: 422 });
+    const result = await deploy(cwd, fetch, { json: true });
+    expect(result.code).toBe(1);
+    const error = JSON.parse(result.stdout).errors[0];
+    expect(error.code).toBe(DEPLOY_FAILED);
+    expect(error.message).toContain(`Deployment ${DEPLOYMENT} started, but the backup schedule`);
+    expect(readManifestFile(join(cwd, "epsylon.yaml")).target.coolify.databaseUuid).toBe(DB);
+  });
+
+  it("shows the last run in status, with the S3 key to restore", async () => {
+    const manifest = withBackup();
+    manifest.target.coolify.applicationUuid = APP;
+    manifest.target.coolify.databaseUuid = DB;
+    const cwd = writeProject(manifest);
+    const { fetch } = fakeCoolify({
+      backups: [
+        { uuid: "bk-1", frequency: "0 3 * * *", save_s3: true, s3_storage_uuids: [STORAGE.uuid] },
+      ],
+      executions: [
+        { status: "failed", size: 0, created_at: "2026-12-08T03:00:00Z", filename: "/data/a.dmp" },
+        {
+          status: "success",
+          size: 1776,
+          created_at: "2026-12-09T03:00:00Z",
+          filename: "/data/b.dmp",
+        },
+      ],
+    });
+    const json = await status(cwd, fetch, true);
+    expect(JSON.parse(json.stdout).data.backup).toEqual({
+      uuid: "bk-1",
+      storage: STORAGE.uuid,
+      schedule: "0 3 * * *",
+      enabled: true,
+      lastRun: {
+        status: "success",
+        size: 1776,
+        createdAt: "2026-12-09T03:00:00Z",
+        key: "data/b.dmp",
+      },
+    });
+    const human = await status(cwd, fetch, false);
+    expect(human.stdout).toContain("Backup bk-1 (0 3 * * *) to S3 storage");
+    expect(human.stdout).toContain("last run success at 2026-12-09T03:00:00Z, 1776 bytes");
+  });
+});
+
 describe("status with a standalone Coolify Postgres", () => {
   it("shows the database", async () => {
     const manifest = postgresManifest();
@@ -287,6 +540,18 @@ function fakeCoolify(options: FakeOptions = {}): {
     if (path === "/servers") return { json: [{ uuid: "srv-1", name: "eu" }] };
     if (call.method === "POST" && path === "/databases/postgresql") {
       return { status: 201, json: { uuid: DB } };
+    }
+    if (path === "/s3-storages") return { json: options.storages ?? [STORAGE] };
+    if (path === `/databases/${DB}/backups`) {
+      if (call.method === "GET") return { json: options.backups ?? [] };
+      if (options.createBackupStatus !== undefined) {
+        return { status: options.createBackupStatus, json: { message: "Validation failed." } };
+      }
+      return { status: 201, json: { uuid: "bk-new", message: "created" } };
+    }
+    if (path.startsWith(`/databases/${DB}/backups/`)) {
+      if (path.endsWith("/executions")) return { json: options.executions ?? [] };
+      return { json: { message: "ok" } };
     }
     if (call.method === "GET" && path === `/databases/${DB}`) {
       if (options.database === null) return { status: 404, json: { message: "Not found." } };

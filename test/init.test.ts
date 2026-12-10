@@ -324,6 +324,26 @@ describe("epsylon init --update", () => {
     expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toBe("tampered: true\n");
   });
 
+  it("keeps databaseUuid and the backup block (ADR-0011)", async () => {
+    const cwd = await migrated();
+    editManifest(cwd, (text) =>
+      text.replace(
+        "applicationUuid: abc123def456",
+        "applicationUuid: abc123def456\n    databaseUuid: db123def456\n    backup:\n      storage: scw-fr\n      schedule: 0 3 * * *\n      retentionDays: 30",
+      ),
+    );
+    writeFileSync(
+      join(cwd, "vercel.json"),
+      JSON.stringify({ crons: [{ path: "/api/cron", schedule: "0 5 * * *" }] }),
+      "utf8",
+    );
+    const { exitCode } = await run("init", "--update", "--cwd", cwd);
+    expect(exitCode).toBe(0);
+    const coolify = readManifestFile(join(cwd, "epsylon.yaml")).target.coolify;
+    expect(coolify.databaseUuid).toBe("db123def456");
+    expect(coolify.backup).toEqual({ storage: "scw-fr", schedule: "0 3 * * *", retentionDays: 30 });
+  });
+
   it("points to --update when the manifest exists", async () => {
     const cwd = copyFixture("next-postgres-vercel-minimal");
     await run("init", "--cwd", cwd);

@@ -32,7 +32,7 @@ epsylon deploy
 | `plan` | Writes `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, and `.epsylon/MIGRATION.md`, `.epsylon/docker-compose.local.yml` when Postgres was detected, plus `.epsylon/vercel-routing.mjs` when `vercel.json` has redirects, headers or rewrites (import it in `next.config`, see `MIGRATION.md`). Secret values are not written. |
 | `check` | Evaluates the bundled rules and prints a report. `--report` also writes `.epsylon/COMPLIANCE.md`. |
 | `deploy` | Creates or updates one Coolify application, and with Postgres one Coolify database, and saves their uuids. |
-| `status` | Reads the saved application, its last deployment and its database. Changes nothing. |
+| `status` | Reads the saved application, its last deployment, its database and its backup. Changes nothing. |
 
 Every command accepts `--json` (one JSON object on stdout, no human prose) and
 `--cwd <path>`.
@@ -264,6 +264,39 @@ so Coolify can back it up and restore it.
   and its data. Coolify shows the password on the database page.
 - `deploy --json` adds `data.database` (`uuid`, `action`: `created` or
   `unchanged`); `status` shows the database and its state.
+
+### Backups
+
+With a `target.coolify.backup` block, `deploy` also keeps a Coolify backup
+schedule on that database. Create the S3 storage in Coolify first (Storages):
+Epsylon never creates one and never sees its keys.
+
+```yaml
+target:
+  coolify:
+    backup:
+      storage: scw-fr-par   # Coolify S3 storage, by name or uuid
+      schedule: "0 3 * * *" # five fields, the Coolify server's time zone
+      retentionDays: 30     # how long Coolify keeps the dumps in S3
+compliance:
+  backup:
+    destinationRegion: FR   # where the bucket is; must be in the EU
+```
+
+- Before any call, `deploy` stops with `DEPLOY_PREREQUISITE` when the
+  schedule is not five fields, `retentionDays` is not above 0, Postgres was
+  not detected, or `compliance.backup.destinationRegion` is missing or not in
+  the EU. Before any write, it stops when no storage, or more than one, has
+  that name or uuid, or when Coolify marks it unusable.
+- The schedule belongs to Epsylon when it uploads to that storage. After the
+  deployment started, `deploy` creates it (`save_s3`, `disable_local_backup`,
+  one dump of the `epsylon` database), updates its schedule and S3 retention
+  when they differ, and deletes a second schedule to the same storage. It
+  never pauses or resumes one. Schedules to other storages are left alone.
+- `deploy --json` adds `data.backup` (`uuid`, `storage`, `schedule`,
+  `action`, `deleted`). `status` shows the last run, with the S3 key that
+  `MIGRATION.md` ("Restore a backup") uses to restore it.
+- The token needs no new ability. Restoring through the API needs `deploy`.
 
 **Applications deployed with Epsylon 0.3 or earlier** have Postgres inside
 their Compose file, with the data in its volume. `deploy` stops on them until

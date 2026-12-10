@@ -91,6 +91,38 @@ Paste the output into `target-counts.txt` and compare: `diff source-counts.txt t
 
 Delete your local `epsylon.dump` once the counts match: it holds all the data.
 
+## Restore a backup
+
+No backup is configured. Add a `target.coolify.backup` block to `epsylon.yaml` and `epsylon deploy` keeps a Coolify backup schedule that dumps the database to an S3 storage in the EU:
+
+```yaml
+target:
+  coolify:
+    backup:
+      storage: <name or uuid of a Coolify S3 storage>
+      schedule: "0 3 * * *"
+      retentionDays: 30
+compliance:
+  backup:
+    destinationRegion: FR
+```
+
+Create the storage in Coolify first (Storages): Epsylon never sees its keys. The schedule runs in the Coolify server's time zone.
+
+To restore, pick a dump: `epsylon status --json` gives the newest in `data.backup.lastRun.key`, and Coolify lists the others under the database's backups. Restoring replaces the current data. Then either:
+
+- in Coolify, open the database, then Import backup, choose S3, the storage and the file; or
+- through the API, with `COOLIFY_URL` and a `COOLIFY_TOKEN` that has the deploy ability:
+
+```bash
+DB_UUID=<target.coolify.databaseUuid>
+STORAGE_UUID=<uuid of the S3 storage>
+DUMP_PATH=<data.backup.lastRun.key>
+curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" -H "Content-Type: application/json" -d "{\"source\":\"s3\",\"s3_storage_uuid\":\"$STORAGE_UUID\",\"path\":\"$DUMP_PATH\",\"replace_existing\":true}" "$COOLIFY_URL/api/v1/databases/$DB_UUID/imports"
+```
+
+The call answers with a `status_url`; `GET` it until `status` is `finished` with `exit_code` 0.
+
 ## Cron jobs
 
 No Vercel crons were detected.
