@@ -173,9 +173,10 @@ server.
 
 - `deploy --json` adds `data.database` (`uuid`, `action`: `created` or
   `unchanged`) and `data.backup` (`uuid`, `storage`, `schedule`, `action`:
-  `created`, `updated`, `unchanged` or `deleted` for a duplicate).
+  `created`, `updated` or `unchanged`, and `deleted`: the uuids of duplicates
+  removed by this run).
 - `status` shows the database status and, for Epsylon's schedule, the last
-  execution: `status`, `size`, `created_at`.
+  execution: `status`, `size`, `created_at`, and the S3 `key` to restore it.
 - `MIGRATION.md` gains "Restore a backup": `POST …/imports` with
   `source: s3`, the storage, and the object key (the execution's `filename`
   without its leading `/`), `replace_existing: true`; or the Coolify UI.
@@ -222,7 +223,8 @@ server.
 - A local `docker compose` run needs `-f .epsylon/docker-compose.yml -f
   .epsylon/docker-compose.local.yml`; `MIGRATION.md` and the CI check use
   both.
-- Schedules run in the server's time zone, as for cron tasks; `deploy` warns
-  when it is not UTC (ADR-0009).
+- Schedules run in the server's time zone. Unlike cron tasks, there is no
+  Vercel schedule to match, so `deploy` does not warn; `MIGRATION.md` and
+  `docs/deploy.md` say so.
 - #139 implements the layout, the database and the backup; #140 the
   `backups-eu` change.

@@ -72,7 +72,7 @@ ${environmentSection(manifest)}
 ## Copy the data
 
 ${postgresCopySection(manifest)}
-${moveDatabaseSection(manifest)}## Cron jobs
+${moveDatabaseSection(manifest)}${restoreSection(manifest)}## Cron jobs
 
 ${cronSection(manifest)}
 ## Edge and middleware
@@ -129,6 +129,51 @@ ${importSteps(manifest, { afterDeploy: true })
   .join("\n")}
 
 5. **Check, then clean up.** Compare row counts as in "Copy the data", step 3. Once the app works, delete the old \`postgres-data\` volume of the application in Coolify (Persistent Storage).
+
+`;
+}
+
+/** "Restore a backup" (ADR-0011), with Postgres only. */
+function restoreSection(manifest: ManifestV1): string {
+  if (!manifest.database.postgres.detected) {
+    return "";
+  }
+  const backup = manifest.target.coolify.backup;
+  const schedule =
+    backup === undefined
+      ? `No backup is configured. Add a \`target.coolify.backup\` block to \`epsylon.yaml\` and \`epsylon deploy\` keeps a Coolify backup schedule that dumps the database to an S3 storage in the EU:
+
+\`\`\`yaml
+target:
+  coolify:
+    backup:
+      storage: <name or uuid of a Coolify S3 storage>
+      schedule: "0 3 * * *"
+      retentionDays: 30
+compliance:
+  backup:
+    destinationRegion: FR
+\`\`\`
+
+Create the storage in Coolify first (Storages): Epsylon never sees its keys. The schedule runs in the Coolify server's time zone.`
+      : `\`epsylon deploy\` keeps a Coolify backup schedule (\`${backup.schedule}\`) that dumps the database to the S3 storage \`${backup.storage}\` and keeps the dumps ${backup.retentionDays} days. \`epsylon status\` shows the last run.`;
+  return `## Restore a backup
+
+${schedule}
+
+To restore, pick a dump: \`epsylon status --json\` gives the newest in \`data.backup.lastRun.key\`, and Coolify lists the others under the database's backups. Restoring replaces the current data. Then either:
+
+- in Coolify, open the database, then Import backup, choose S3, the storage and the file; or
+- through the API, with \`COOLIFY_URL\` and a \`COOLIFY_TOKEN\` that has the deploy ability:
+
+\`\`\`bash
+DB_UUID=${manifest.target.coolify.databaseUuid ?? "<target.coolify.databaseUuid>"}
+STORAGE_UUID=<uuid of the S3 storage>
+DUMP_PATH=<data.backup.lastRun.key>
+curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" -H "Content-Type: application/json" -d "{\\"source\\":\\"s3\\",\\"s3_storage_uuid\\":\\"$STORAGE_UUID\\",\\"path\\":\\"$DUMP_PATH\\",\\"replace_existing\\":true}" "$COOLIFY_URL/api/v1/databases/$DB_UUID/imports"
+\`\`\`
+
+The call answers with a \`status_url\`; \`GET\` it until \`status\` is \`finished\` with \`exit_code\` 0.
 
 `;
 }

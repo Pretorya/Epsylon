@@ -53,6 +53,7 @@ describe.skipIf(!(optedIn && hasApi))("Coolify API integration", () => {
 describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", () => {
   const created: string[] = [];
   const createdDatabases: string[] = [];
+  const createdStorages: string[] = [];
 
   afterAll(async () => {
     for (const uuid of created) {
@@ -68,6 +69,12 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
         await client().deleteDatabase(uuid);
       } catch (error) {
         console.error(`Could not delete Coolify database ${uuid}: ${String(error)}`);
+      }
+    }
+    for (const uuid of createdStorages) {
+      const response = await coolifyApi("DELETE", `/s3-storages/${uuid}`);
+      if (!response.ok) {
+        console.error(`Could not delete Coolify S3 storage ${uuid}: HTTP ${response.status}`);
       }
     }
   });
@@ -148,6 +155,30 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     manifest.target.coolify.databaseUuid = databaseUuid;
     const update = await target.deploy({ cwd, manifest, env });
     expect(update.database).toEqual({ uuid: databaseUuid, action: "unchanged" });
+
+    // One backup schedule (#139). The storage is a throwaway with a dummy endpoint, marked usable
+    // so Coolify accepts the schedule; the schedule never runs before the cleanup.
+    const storage = await createThrowawayStorage();
+    createdStorages.push(storage.uuid);
+    manifest.target.coolify.backup = {
+      storage: storage.name,
+      schedule: "0 3 1 1 *",
+      retentionDays: 7,
+    };
+    manifest.compliance.backup = { destinationRegion: "FR" };
+    const withBackup = await target.deploy({ cwd, manifest, env });
+    expect(withBackup.backup).toMatchObject({ action: "created", storage: storage.uuid });
+    const [schedule, ...others] = (await client().listDatabaseBackups(databaseUuid)).filter(
+      (item) => item.storageUuids.includes(storage.uuid),
+    );
+    expect(others).toEqual([]);
+    expect(schedule).toMatchObject({ frequency: "0 3 1 1 *", saveS3: true, retentionDaysS3: 7 });
+
+    if (manifest.target.coolify.backup) manifest.target.coolify.backup.schedule = "0 4 1 1 *";
+    const changed = await target.deploy({ cwd, manifest, env });
+    expect(changed.backup).toMatchObject({ action: "updated", uuid: schedule?.uuid });
+    const again = await target.deploy({ cwd, manifest, env });
+    expect(again.backup).toMatchObject({ action: "unchanged" });
   });
 
   async function expectDeletePermission(): Promise<void> {
@@ -209,6 +240,40 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     expect(STARTED).toContain(status);
   }
 });
+
+/** Raw API call for what Epsylon itself never does, such as creating an S3 storage. */
+function coolifyApi(method: string, path: string, body?: unknown): Promise<Response> {
+  const root = (env.COOLIFY_URL ?? "").replace(/\/+$/, "");
+  return fetch(`${root}/api/v1${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${env.COOLIFY_TOKEN ?? ""}`,
+      Accept: "application/json",
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+async function createThrowawayStorage(): Promise<{ uuid: string; name: string }> {
+  const name = `epsylon-itest-${Date.now()}`;
+  const response = await coolifyApi("POST", "/s3-storages", {
+    type: "s3",
+    name,
+    // Coolify checks that the host resolves; example.com is reserved and never written to here.
+    endpoint: "https://example.com",
+    bucket: "epsylon-itest",
+    region: "eu-west-3",
+    key: "itest",
+    secret: "itest-not-a-secret",
+    is_usable: true,
+  });
+  const body = (await response.json()) as { uuid?: string };
+  if (!response.ok || body.uuid === undefined) {
+    throw new Error(`Could not create a throwaway S3 storage: HTTP ${response.status}`);
+  }
+  return { uuid: body.uuid, name };
+}
 
 function lifecycleManifest(): ManifestV1 {
   return manifestV1Schema.parse({

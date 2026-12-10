@@ -447,6 +447,33 @@
                   "type": "null"
                 }
               ]
+            },
+            "backup": {
+              "type": "object",
+              "properties": {
+                "storage": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "A Coolify S3 storage, by name or uuid. Create it in Coolify; Epsylon never sees its secret."
+                },
+                "schedule": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Five-field cron expression, in the Coolify server's time zone."
+                },
+                "retentionDays": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "How many days Coolify keeps the dumps in S3."
+                }
+              },
+              "required": [
+                "storage",
+                "schedule",
+                "retentionDays"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

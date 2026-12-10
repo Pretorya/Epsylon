@@ -159,6 +159,21 @@ const targetSchema = z.strictObject({
     databaseUuid: coolifyApplicationUuidSchema.nullable().optional().meta({
       description: "Coolify database uuid saved by deploy after it creates the Postgres database.",
     }),
+    /** Backup schedule `deploy` keeps on the Coolify Postgres (ADR-0011). Added in 0.4. */
+    backup: z
+      .strictObject({
+        storage: z.string().min(1).meta({
+          description:
+            "A Coolify S3 storage, by name or uuid. Create it in Coolify; Epsylon never sees its secret.",
+        }),
+        schedule: z.string().min(1).meta({
+          description: "Five-field cron expression, in the Coolify server's time zone.",
+        }),
+        retentionDays: z.number().int().meta({
+          description: "How many days Coolify keeps the dumps in S3.",
+        }),
+      })
+      .optional(),
   }),
 });
 

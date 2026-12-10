@@ -155,7 +155,8 @@ export function dataVolumesIdentified(rule: RuleDefinition, input: EvaluationInp
   return ruleResult(rule, "pass", `Named data volume: ${listed}.${postgresNote}`);
 }
 
-function isEuDestination(value: string): boolean {
+/** An EU member state code, or a region name starting with `eu-` or `europe`. */
+export function isEuDestination(value: string): boolean {
   if (EU_MEMBERS.has(value.toUpperCase())) {
     return true;
   }

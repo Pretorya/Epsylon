@@ -1,6 +1,8 @@
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
 import type {
+  BackupChange,
+  BackupStatus,
   CronSyncResult,
   CronTaskStatus,
   DatabaseChange,
@@ -13,11 +15,19 @@ import type {
   TargetDeployResult,
 } from "../target.js";
 import {
+  type BackupSpec,
+  backupSpec,
+  backupStatus,
+  resolveStorage,
+  syncBackup,
+} from "./backups.js";
+import {
   type CoolifyApplication,
   type CoolifyApplicationBody,
   CoolifyClient,
   type CoolifyDeployment,
   CoolifyDomainConflictError,
+  type CoolifyS3Storage,
 } from "./client.js";
 import {
   type CronTaskSpec,
@@ -96,6 +106,8 @@ interface DeployPlan {
   postgres: boolean;
   databaseUuid: string | null;
   createDatabase: boolean;
+  /** `target.coolify.backup`, checked before any call (ADR-0011). */
+  backup: BackupSpec | null;
 }
 
 /** The database step's outcome: what to report and the variables to send with the others. */
@@ -129,10 +141,13 @@ export class CoolifyTarget implements Target {
       plan.applicationUuid === null
         ? null
         : await plan.client.findApplication(plan.applicationUuid);
+    // Read-only: an unknown or unusable storage stops the run before anything is created.
+    const storage =
+      plan.backup === null ? null : await resolveStorage(plan.client, plan.backup.storage);
     const database = await ensureDatabase(input.manifest, plan, existing?.uuid ?? null);
     try {
       return await hideSecret(database.secret, () =>
-        this.deployApplication(input, plan, existing, database),
+        this.deployApplication(input, plan, existing, database, storage),
       );
     } catch (error) {
       throw rememberDatabase(error, database.change);
@@ -144,6 +159,7 @@ export class CoolifyTarget implements Target {
     plan: DeployPlan,
     existing: CoolifyApplication | null,
     database: DatabaseStep,
+    storage: CoolifyS3Storage | null,
   ): Promise<TargetDeployResult> {
     const envs = [...plan.envs, ...database.envs];
     const conflicts: string[] = [];
@@ -154,10 +170,12 @@ export class CoolifyTarget implements Target {
       );
       let deployment: CoolifyDeployment;
       let crons: CronSyncResult;
+      let backup: BackupChange | null;
       try {
         await pushEnv(plan.client, created.uuid, envs);
         deployment = await plan.client.startDeployment(created.uuid);
         crons = await syncCrons(plan, created.uuid, deployment.deploymentUuid);
+        backup = await syncBackups(plan, database, storage, deployment.deploymentUuid);
       } catch (error) {
         throw rememberApplication(error, created.uuid);
       }
@@ -170,6 +188,7 @@ export class CoolifyTarget implements Target {
         domainConflicts: conflicts,
         crons,
         database: database.change,
+        backup,
       };
     }
 
@@ -197,6 +216,7 @@ export class CoolifyTarget implements Target {
     await pushEnv(plan.client, existing.uuid, envs);
     const deployment = await plan.client.startDeployment(existing.uuid);
     const crons = await syncCrons(plan, existing.uuid, deployment.deploymentUuid);
+    const backup = await syncBackups(plan, database, storage, deployment.deploymentUuid);
     return {
       serviceUuid: existing.uuid,
       created: false,
@@ -206,6 +226,7 @@ export class CoolifyTarget implements Target {
       domainConflicts: conflicts,
       crons,
       database: database.change,
+      backup,
     };
   }
 
@@ -256,7 +277,16 @@ export class CoolifyTarget implements Target {
       domainConflicts: [],
       crons: emptyCronSync(),
       database: null,
+      backup: null,
     };
+  }
+
+  async backup(input: TargetDeployInput): Promise<BackupStatus | null> {
+    const databaseUuid = input.manifest.target.coolify.databaseUuid ?? null;
+    if (databaseUuid === null || input.manifest.target.coolify.backup === undefined) {
+      return null;
+    }
+    return backupStatus(this.clientFor(input), input.manifest, databaseUuid);
   }
 
   async database(input: TargetDeployInput): Promise<DatabaseStatus | null> {
@@ -295,6 +325,7 @@ export class CoolifyTarget implements Target {
     const envs = collectServiceEnv(input.manifest, input.env);
     const git = requireGitSource(input.env);
     const cronSpecs = cronTaskSpecs(input.manifest, files.serviceName);
+    const backup = backupSpec(input.manifest);
     const client = this.clientFor(input);
     const projects = await client.listProjects();
     const servers = await client.listServers();
@@ -326,6 +357,7 @@ export class CoolifyTarget implements Target {
       postgres: input.manifest.database.postgres.detected,
       databaseUuid: input.manifest.target.coolify.databaseUuid ?? null,
       createDatabase: input.createDatabase === true,
+      backup,
     };
   }
 
@@ -497,6 +529,30 @@ async function syncCrons(
       );
     }
     throw new DeployFailedError(message);
+  }
+}
+
+/**
+ * Sync the backup schedule after the deployment started, like the cron tasks. A failure names the
+ * deployment, which keeps running; the next `deploy` finishes the sync.
+ */
+async function syncBackups(
+  plan: DeployPlan,
+  database: DatabaseStep,
+  storage: CoolifyS3Storage | null,
+  deploymentUuid: string,
+): Promise<BackupChange | null> {
+  const databaseUuid = database.change?.uuid;
+  if (plan.backup === null || storage === null || databaseUuid === undefined) {
+    return null;
+  }
+  try {
+    return await syncBackup(plan.client, databaseUuid, plan.backup, storage);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "request failed";
+    throw new DeployFailedError(
+      `Deployment ${deploymentUuid} started, but the backup schedule of database ${databaseUuid} was not synced: ${detail} Run epsylon deploy again to finish the sync.`,
+    );
   }
 }
 

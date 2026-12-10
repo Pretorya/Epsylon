@@ -32,7 +32,7 @@ epsylon deploy
 | `plan` | Écrit `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml` et `.epsylon/MIGRATION.md`, `.epsylon/docker-compose.local.yml` si Postgres est détecté, ainsi que `.epsylon/vercel-routing.mjs` quand `vercel.json` a des redirections, en-têtes ou réécritures (à importer dans `next.config`, voir `MIGRATION.md`). Aucune valeur secrète n'y est écrite. |
 | `check` | Évalue les règles fournies et affiche un rapport. `--report` écrit aussi `.epsylon/COMPLIANCE.md`. |
 | `deploy` | Crée ou met à jour une application Coolify, et avec Postgres une base Coolify, et enregistre leurs identifiants. |
-| `status` | Lit l'application enregistrée, son dernier déploiement et sa base. Ne modifie rien. |
+| `status` | Lit l'application enregistrée, son dernier déploiement, sa base et sa sauvegarde. Ne modifie rien. |
 
 Chaque commande accepte `--json` (un seul objet JSON sur la sortie standard,
 sans texte autour) et `--cwd <chemin>`.
@@ -275,6 +275,42 @@ pour que Coolify puisse la sauvegarder et la restaurer.
   ses données. Coolify affiche le mot de passe sur la page de la base.
 - `deploy --json` ajoute `data.database` (`uuid`, `action` : `created` ou
   `unchanged`) ; `status` affiche la base et son état.
+
+### Sauvegardes
+
+Avec un bloc `target.coolify.backup`, `deploy` tient aussi une sauvegarde
+planifiée Coolify sur cette base. Créez d'abord le stockage S3 dans Coolify
+(Storages) : Epsylon n'en crée jamais et ne voit jamais ses clés.
+
+```yaml
+target:
+  coolify:
+    backup:
+      storage: scw-fr-par   # stockage S3 Coolify, par nom ou identifiant
+      schedule: "0 3 * * *" # cinq champs, fuseau horaire du serveur Coolify
+      retentionDays: 30     # durée de conservation des dumps dans S3
+compliance:
+  backup:
+    destinationRegion: FR   # où se trouve le bucket ; doit être dans l'UE
+```
+
+- Avant tout appel, `deploy` s'arrête avec `DEPLOY_PREREQUISITE` si le
+  planning n'a pas cinq champs, si `retentionDays` n'est pas supérieur à 0, si
+  Postgres n'a pas été détecté, ou si `compliance.backup.destinationRegion`
+  manque ou n'est pas dans l'UE. Avant toute écriture, il s'arrête si aucun
+  stockage, ou plus d'un, porte ce nom ou cet identifiant, ou si Coolify le
+  marque inutilisable.
+- La sauvegarde appartient à Epsylon quand elle envoie vers ce stockage. Une
+  fois le déploiement lancé, `deploy` la crée (`save_s3`,
+  `disable_local_backup`, un dump de la base `epsylon`), met à jour son
+  planning et sa rétention S3 s'ils diffèrent, et supprime une seconde
+  sauvegarde vers le même stockage. Il ne la met jamais en pause ni ne la
+  relance. Les sauvegardes vers d'autres stockages ne sont pas touchées.
+- `deploy --json` ajoute `data.backup` (`uuid`, `storage`, `schedule`,
+  `action`, `deleted`). `status` affiche la dernière exécution, avec la clé S3
+  qu'utilise `MIGRATION.md` (« Restore a backup ») pour la restaurer.
+- Le jeton n'a besoin d'aucun droit nouveau. Restaurer par l'API demande
+  `deploy`.
 
 **Les applications déployées avec Epsylon 0.3 ou avant** ont Postgres dans
 leur fichier Compose, avec les données dans son volume. `deploy` s'arrête

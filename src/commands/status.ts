@@ -8,7 +8,7 @@ import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { CoolifyTarget } from "../targets/coolify/index.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
-import type { CronTaskStatus, DeploymentSummary } from "../targets/target.js";
+import type { BackupStatus, CronTaskStatus, DeploymentSummary } from "../targets/target.js";
 import { MANIFEST_MISSING } from "./plan.js";
 import {
   describeProbe,
@@ -86,6 +86,7 @@ export async function runStatus(
     const last = await target.lastDeployment(input, application.serviceUuid);
     const crons = await target.cronTasks(input, application.serviceUuid);
     const database = await target.database(input);
+    const backup = await target.backup(input);
     let probe: ProbeResult | undefined;
     if (options.probe !== undefined && options.probe !== false) {
       const hostname =
@@ -119,6 +120,7 @@ export async function runStatus(
               },
         crons: crons.map((task) => ({ ...task })),
         database: database === null ? null : { ...database },
+        backup: backup === null ? null : (JSON.parse(JSON.stringify(backup)) as JsonObject),
       };
       if (probe !== undefined) {
         data.probe = JSON.parse(JSON.stringify(probe)) as JsonObject;
@@ -145,6 +147,9 @@ export async function runStatus(
         io.writeOut(
           `Database ${database.uuid} (${database.name}): ${database.status ?? "status unknown"}${visibility}\n`,
         );
+      }
+      if (backup !== null) {
+        io.writeOut(`${describeBackup(backup)}\n`);
       }
       if (probe !== undefined) {
         io.writeOut(`${describeProbe(probe).join("\n")}\n`);
@@ -203,6 +208,19 @@ function probeMessage(probe: ProbeResult): string {
     );
   }
   return `${probe.hostname} is not ready: ${reasons.join("; ")}.`;
+}
+
+function describeBackup(backup: BackupStatus): string {
+  if (backup.uuid === null) {
+    return `Backup to S3 storage ${backup.storage}: no schedule in Coolify. Run epsylon deploy.`;
+  }
+  const state = backup.enabled === false ? ", disabled" : "";
+  const last = backup.lastRun;
+  const run =
+    last === null
+      ? "never ran"
+      : `last run ${last.status}${last.createdAt === null ? "" : ` at ${last.createdAt}`}${last.size === null ? "" : `, ${last.size} bytes`}`;
+  return `Backup ${backup.uuid} (${backup.schedule}) to S3 storage ${backup.storage}${state}: ${run}`;
 }
 
 function describeCron(task: CronTaskStatus): string {

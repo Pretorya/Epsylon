@@ -162,6 +162,8 @@ export async function runDeploy(
           warnings: [...result.crons.warnings],
         },
         database: result.database === null ? null : { ...result.database },
+        backup:
+          result.backup === null ? null : { ...result.backup, deleted: [...result.backup.deleted] },
       };
       if (envFile !== undefined && options.envFile !== undefined) {
         data.envFile = {
@@ -228,6 +230,15 @@ function writeHuman(io: ProgramIO, result: TargetDeployResult): void {
       const verb = task.action.charAt(0).toUpperCase() + task.action.slice(1);
       io.writeOut(`${verb} scheduled task for cron ${task.path} (${task.schedule}).\n`);
     }
+  }
+  if (result.backup !== null && result.backup.action !== "unchanged") {
+    const verb = result.backup.action === "created" ? "Created" : "Updated";
+    io.writeOut(
+      `${verb} backup schedule ${result.backup.uuid} (${result.backup.schedule}) to S3 storage ${result.backup.storage}.\n`,
+    );
+  }
+  for (const uuid of result.backup?.deleted ?? []) {
+    io.writeOut(`Deleted duplicate backup schedule ${uuid}.\n`);
   }
   for (const conflict of result.domainConflicts) {
     io.writeErr(

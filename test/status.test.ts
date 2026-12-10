@@ -130,6 +130,7 @@ describe("epsylon status", () => {
         },
         crons: [],
         database: null,
+        backup: null,
       },
     });
   });
