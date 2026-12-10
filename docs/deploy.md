@@ -297,6 +297,9 @@ compliance:
   `action`, `deleted`). `status` shows the last run, with the S3 key that
   `MIGRATION.md` ("Restore a backup") uses to restore it.
 - The token needs no new ability. Restoring through the API needs `deploy`.
+- `check`: `backups-eu` passes with evidence `mixed` instead of `declared`,
+  because `deploy` keeps the schedule and refuses a non-EU region. `check`
+  stays offline: it does not ask Coolify whether the schedule ran.
 
 **Applications deployed with Epsylon 0.3 or earlier** have Postgres inside
 their Compose file, with the data in its volume. `deploy` stops on them until

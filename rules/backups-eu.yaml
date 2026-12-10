@@ -1,6 +1,6 @@
 id: backups-eu
 severity: warning
 description: Backups must be declared and the destination must stay in the EU.
-remediation: Set compliance.backup.destinationRegion in epsylon.yaml to an EU region.
+remediation: Set compliance.backup.destinationRegion in epsylon.yaml to the EU region of the bucket, and add target.coolify.backup (storage, schedule, retentionDays) so epsylon deploy keeps the backup schedule.
 evaluator: backupsEu
 evidence: declared

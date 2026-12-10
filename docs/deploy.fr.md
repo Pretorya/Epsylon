@@ -311,6 +311,9 @@ compliance:
   qu'utilise `MIGRATION.md` (« Restore a backup ») pour la restaurer.
 - Le jeton n'a besoin d'aucun droit nouveau. Restaurer par l'API demande
   `deploy`.
+- `check` : `backups-eu` passe avec la preuve `mixed` au lieu de `declared`,
+  car `deploy` tient la sauvegarde et refuse une région hors UE. `check` reste
+  hors ligne : il ne demande pas à Coolify si la sauvegarde a tourné.
 
 **Les applications déployées avec Epsylon 0.3 ou avant** ont Postgres dans
 leur fichier Compose, avec les données dans son volume. `deploy` s'arrête

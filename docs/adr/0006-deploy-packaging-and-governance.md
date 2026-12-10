@@ -56,7 +56,7 @@ Rules ship as `rules/*.yaml`. Initial IDs map to cadrage intent:
 | `database-not-public` | 3 | error | **static** — compose ports |
 | `data-volumes-identified` | 4 | warning | **static** + **declared** `compliance` |
 | `encryption-at-rest` | 4 | warning | **declared** |
-| `backups-eu` | 5 | warning | **declared** `compliance.backup` |
+| `backups-eu` | 5 | warning | **declared** `compliance.backup`; **mixed** with `target.coolify.backup` ([ADR-0011](./0011-postgres-standalone-database-and-backups.md)) |
 | `hosting-region-eu` | 6 | error | **declared** `compliance.hosting.region`; future **static** if manifest matches host metadata |
 | `log-retention-bounded` | 7 | info | **declared** `compliance.logging` |
 | `third-party-data-eu` | 8 | warning | **static** — dependency scan (see below) |
