@@ -2,6 +2,9 @@
 # Add an entry to have `epsylon check` flag that package.
 
 packages:
+  - name: "@vercel/blob"
+    category: object storage
+    defaultSeverity: warning
   - name: "@vercel/analytics"
     category: analytics
     defaultSeverity: warning

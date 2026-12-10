@@ -8,6 +8,7 @@ const scenarios = [
   "next-postgres-vercel-minimal",
   "next-edge-middleware",
   "next-vercel-kv-blocking",
+  "next-vercel-blob",
 ] as const;
 
 function fixturePath(scenario: string, path = ""): string {
@@ -93,6 +94,18 @@ describe("golden fixtures", () => {
     });
     expect(read(scenario, "package.json")).not.toContain("pg");
     expect(read(scenario, "package.json")).not.toContain("@vercel/");
+  });
+
+  it("blob fixture carries @vercel/blob and its token", () => {
+    const scenario = "next-vercel-blob";
+    expect(readJson(scenario, "package.json")).toMatchObject({
+      name: scenario,
+      dependencies: { "@vercel/blob": "0.27.0", next: "15.1.0" },
+    });
+    expect(existsSync(fixturePath(scenario, "package-lock.json"))).toBe(true);
+    expect(envNames(scenario)).toEqual(["BLOB_READ_WRITE_TOKEN"]);
+    expect(read(scenario, "app/api/upload/route.ts")).toContain('from "@vercel/blob"');
+    expect(readJson(scenario, "vercel.json")).toEqual({});
   });
 
   it("kv fixture carries blocking and advisory vendor packages plus a cron", () => {

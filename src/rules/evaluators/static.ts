@@ -6,6 +6,7 @@ import type { ManifestV1 } from "../../manifest/schema.js";
 import { loadThirdPartyCatalogue, type ThirdPartyPackage } from "../catalog.js";
 import { type RuleResult, ruleResult } from "../result.js";
 import type { RuleDefinition } from "../schema.js";
+import { isEuDestination } from "./declared.js";
 
 const COMPOSE_FILE = ".epsylon/docker-compose.yml";
 const DATABASE_IMAGE = /(^|\/)(postgres|pgvector|redis|valkey|keydb)(:|@|$)/;
@@ -141,14 +142,48 @@ export function thirdPartyDataEu(rule: RuleDefinition, input: EvaluationInput): 
   const dependencies = dependencyNames(value);
   const catalogue = input.catalogue ?? loadThirdPartyCatalogue();
   const found = catalogue.filter((entry) => dependencies.has(entry.name));
+  const storage = objectStorageNote(input.manifest);
+  if (storage.outsideEu) {
+    return ruleResult(rule, "fail", `${storage.text}`);
+  }
+  const suffix = storage.text === "" ? "" : ` ${storage.text}`;
   if (found.length === 0) {
-    return ruleResult(rule, "pass", "No catalogued third-party data services in package.json.");
+    return ruleResult(
+      rule,
+      "pass",
+      `No catalogued third-party data services in package.json.${suffix}`,
+    );
   }
   const listed = found
     .map((entry) => `${entry.name} (${entry.category})`)
     .sort()
     .join(", ");
-  return ruleResult(rule, "fail", `Third-party data services: ${listed}.`);
+  return ruleResult(rule, "fail", `Third-party data services: ${listed}.${suffix}`);
+}
+
+/**
+ * The bucket that replaces `@vercel/blob` (#142), from `compliance.objectStorage.region`. Empty
+ * when the manifest has no such block.
+ */
+function objectStorageNote(manifest: EvaluationInput["manifest"]): {
+  text: string;
+  outsideEu: boolean;
+} {
+  const objectStorage = manifest.compliance.objectStorage;
+  if (objectStorage === undefined) {
+    return { text: "", outsideEu: false };
+  }
+  const region = objectStorage.region;
+  if (region === null) {
+    return {
+      text: "Object storage region is not declared (compliance.objectStorage.region).",
+      outsideEu: false,
+    };
+  }
+  if (!isEuDestination(region)) {
+    return { text: `Object storage region ${region} is not in the EU.`, outsideEu: true };
+  }
+  return { text: `Object storage is declared in ${region}, in the EU.`, outsideEu: false };
 }
 
 function missingArtefacts(rule: RuleDefinition): RuleResult {

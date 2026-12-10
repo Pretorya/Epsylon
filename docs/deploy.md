@@ -324,6 +324,22 @@ password stays a Compose interpolation.
 - `database-not-public` and `data-volumes-identified` check the `kv` service
   like a database.
 
+## Object storage (`@vercel/blob`)
+
+`@vercel/blob` keeps files on Vercel. Epsylon does not run object storage:
+move the files to an S3-compatible bucket at an EU provider, created by you.
+
+- `init` declares `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_PUBLIC_URL`,
+  and `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` as secrets, all optional,
+  and `compliance.objectStorage.region: null`. `deploy` sends the values that
+  are set, like any other variable.
+- Set `compliance.objectStorage.region` to the bucket's region (`FR`,
+  `fr-par`, `eu-west-3`). `check` reports it under `third-party-data-eu`,
+  which also lists `@vercel/blob` while the package is installed, and fails a
+  region outside the EU.
+- `MIGRATION.md` ("Object storage") maps `put`, `del`, `list` and public URLs
+  to the S3 API, gives a copy script, and says how to rewrite stored URLs.
+
 ## `status`
 
 `epsylon status` reads the application saved in

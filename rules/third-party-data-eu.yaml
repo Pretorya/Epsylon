@@ -1,6 +1,6 @@
 id: third-party-data-eu
 severity: warning
 description: Dependencies that send data to non-EU services must be listed.
-remediation: Remove the dependency or confirm an EU data path. See rules/catalog/third-party-saas.yaml.
+remediation: Remove the dependency or confirm an EU data path. For @vercel/blob, move the files to an S3 bucket in the EU and set compliance.objectStorage.region (MIGRATION.md, Object storage). See rules/catalog/third-party-saas.yaml.
 evaluator: thirdPartyDataEu
 evidence: static

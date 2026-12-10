@@ -342,6 +342,24 @@ interpolation Compose.
 - `database-not-public` et `data-volumes-identified` contrôlent le service `kv`
   comme une base.
 
+## Stockage objet (`@vercel/blob`)
+
+`@vercel/blob` garde les fichiers chez Vercel. Epsylon ne fait pas tourner de
+stockage objet : déplacez les fichiers vers un bucket compatible S3 chez un
+fournisseur de l'UE, que vous créez.
+
+- `init` déclare `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_PUBLIC_URL`, et
+  `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` comme secrets, tous facultatifs,
+  ainsi que `compliance.objectStorage.region: null`. `deploy` envoie les
+  valeurs définies, comme pour toute variable.
+- Renseignez `compliance.objectStorage.region` avec la région du bucket
+  (`FR`, `fr-par`, `eu-west-3`). `check` la rapporte sous
+  `third-party-data-eu`, qui liste aussi `@vercel/blob` tant que le paquet est
+  installé, et échoue pour une région hors UE.
+- `MIGRATION.md` (« Object storage ») fait correspondre `put`, `del`, `list`
+  et les URL publiques à l'API S3, donne un script de copie, et explique
+  comment réécrire les URL stockées.
+
 ## `status`
 
 `epsylon status` lit l'application enregistrée dans

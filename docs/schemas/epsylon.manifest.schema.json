@@ -198,6 +198,27 @@
           ],
           "additionalProperties": false
         },
+        "objectStorage": {
+          "type": "object",
+          "properties": {
+            "region": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Region of the bucket: an EU country code such as FR, or a provider region such as eu-west-3 or fr-par. null until the user sets it."
+            }
+          },
+          "required": [
+            "region"
+          ],
+          "additionalProperties": false
+        },
         "encryption": {
           "type": "object",
           "properties": {
