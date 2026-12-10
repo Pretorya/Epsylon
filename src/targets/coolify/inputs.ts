@@ -1,7 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
-import { COMPOSE_RELATIVE_PATH, DOCKERFILE_RELATIVE_PATH } from "../../generators/docker.js";
+import {
+  COMPOSE_RELATIVE_PATH,
+  DOCKERFILE_RELATIVE_PATH,
+  kvUrlNames,
+} from "../../generators/docker.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployPrerequisiteError } from "../errors.js";
 import { connectionVariableNames, rejectSuppliedConnectionValues } from "./database.js";
@@ -278,6 +282,16 @@ export function collectServiceEnv(manifest: ManifestV1, env: NodeJS.ProcessEnv):
       managed.add(name);
     }
   }
+  // The generated Compose file points these at the Valkey service (#141).
+  const kvSupplied = kvUrlNames(manifest).filter((name) => {
+    managed.add(name);
+    return filledValue(env[name]);
+  });
+  if (kvSupplied.length > 0) {
+    throw new DeployPrerequisiteError(
+      `${kvSupplied.join(", ")} ${kvSupplied.length === 1 ? "is" : "are"} set in the environment, but the generated Compose file points ${kvSupplied.length === 1 ? "it" : "them"} at its Valkey service. Unset ${kvSupplied.length === 1 ? "it" : "them"} and deploy again.`,
+    );
+  }
 
   for (const variable of manifest.environment.variables) {
     if (variable.name === "COOLIFY_TOKEN" || managed.has(variable.name)) {
@@ -299,6 +313,10 @@ export function collectServiceEnv(manifest: ManifestV1, env: NodeJS.ProcessEnv):
     );
   }
   return items;
+}
+
+function filledValue(value: string | undefined): boolean {
+  return value !== undefined && value !== "";
 }
 
 export function selectUuid(

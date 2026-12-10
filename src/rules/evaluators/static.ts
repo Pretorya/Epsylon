@@ -8,10 +8,16 @@ import { type RuleResult, ruleResult } from "../result.js";
 import type { RuleDefinition } from "../schema.js";
 
 const COMPOSE_FILE = ".epsylon/docker-compose.yml";
+const DATABASE_IMAGE = /(^|\/)(postgres|pgvector|redis|valkey|keydb)(:|@|$)/;
 const PLAN_REMEDIATION = "Run epsylon plan.";
 
 const INTERPOLATION = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
-const CREDENTIAL_URL = /[a-z][a-z0-9+.-]*:\/\/[^\s/@'"]+:[^\s/@'"]+@/i;
+/** `scheme://user:password@`. A password that is only a `${NAME}` interpolation is not a value. */
+const CREDENTIAL_URL =
+  /[a-z][a-z0-9+.-]*:\/\/[^\s/@'"]+:(?!\$\{[A-Za-z_][A-Za-z0-9_]*\}@)[^\s/@'"]+@/i;
+/** A URL whose only credential is an interpolation, such as `redis://default:${KV_PASSWORD}@kv`. */
+const INTERPOLATED_CREDENTIAL_URL =
+  /^[a-z][a-z0-9+.-]*:\/\/[^\s/@'"]*:\$\{[A-Za-z_][A-Za-z0-9_]*\}@[^\s'"]+$/i;
 const ASSIGNMENT = /^\s*(?:export\s+)?["']?([A-Za-z_][A-Za-z0-9_]*)["']?\s*[:=]\s*(.*?)\s*$/;
 const NON_SECRET_ATTRIBUTE = /_(USER|USERNAME|DB|DATABASE|HOST|PORT|SCHEMA)$/i;
 const NON_SECRET_NAME = /^(PGHOST|PGPORT|PGUSER|PGDATABASE)$/i;
@@ -186,7 +192,13 @@ function isPlaintextSecret(name: string, rawValue: string): boolean {
     return false;
   }
   const value = unquote(rawValue.trim());
-  if (value === "" || value === "null" || value === "~" || INTERPOLATION.test(value)) {
+  if (
+    value === "" ||
+    value === "null" ||
+    value === "~" ||
+    INTERPOLATION.test(value) ||
+    INTERPOLATED_CREDENTIAL_URL.test(value)
+  ) {
     return false;
   }
   return true;
@@ -313,11 +325,12 @@ function labelText(labels: unknown): string {
   return "";
 }
 
+/** Postgres, and the Redis-compatible stores (the generated `kv` Valkey service, #141). */
 function isDatabaseService(name: string, image: string | undefined): boolean {
-  if (/^(postgres|postgresql|db)$/i.test(name)) {
+  if (/^(postgres|postgresql|db|kv|redis|valkey)$/i.test(name)) {
     return true;
   }
-  return image !== undefined && /(^|\/)(postgres|pgvector)(:|@|$)/.test(image);
+  return image !== undefined && DATABASE_IMAGE.test(image);
 }
 
 function dependencyNames(value: unknown): Set<string> {

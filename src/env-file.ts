@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { kvUrlNames } from "./generators/docker.js";
 import type { ManifestV1 } from "./manifest/schema.js";
 import { connectionVariableNames } from "./targets/coolify/database.js";
 import { DeployPrerequisiteError } from "./targets/errors.js";
@@ -108,8 +109,9 @@ export interface EnvFileValues {
   /** Names in the file that `deploy` does not send, sorted. Their values are dropped. */
   ignored: string[];
   /**
-   * Connection variables in the file, which `deploy` sets itself for the Coolify Postgres
-   * (ADR-0011), sorted. Their values (usually the old database's) are dropped.
+   * Connection variables in the file that `deploy` or the generated Compose file set themselves:
+   * the Coolify Postgres (ADR-0011) and the Valkey service (#141). Sorted; their values (usually
+   * the old services') are dropped.
    */
   setByDeploy: string[];
   /** True when git tracks the file, so its values may already be in the repository. */
@@ -139,9 +141,11 @@ export function readEnvFile(
       .map((variable) => variable.name)
       .filter((name) => name !== "COOLIFY_TOKEN"),
   );
-  const managed = new Set(
-    manifest.database.postgres.detected ? connectionVariableNames(manifest) : [],
-  );
+  const managed = new Set([
+    ...(manifest.database.postgres.detected ? connectionVariableNames(manifest) : []),
+    // Valkey URLs from the generated Compose file (#141); the file holds Upstash's.
+    ...kvUrlNames(manifest),
+  ]);
   const values: Record<string, string> = {};
   const used: string[] = [];
   const ignored: string[] = [];

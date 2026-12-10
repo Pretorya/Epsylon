@@ -1,3 +1,4 @@
+import { KV_PASSWORD, usesKv } from "../../generators/docker.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
 import type {
@@ -108,6 +109,10 @@ interface DeployPlan {
   createDatabase: boolean;
   /** `target.coolify.backup`, checked before any call (ADR-0011). */
   backup: BackupSpec | null;
+  /** `@vercel/kv` was detected: the Compose file has a Valkey service (#141). */
+  kv: boolean;
+  /** `KV_PASSWORD` from the environment, to send as given. */
+  kvPassword: string | undefined;
 }
 
 /** The database step's outcome: what to report and the variables to send with the others. */
@@ -146,8 +151,10 @@ export class CoolifyTarget implements Target {
       plan.backup === null ? null : await resolveStorage(plan.client, plan.backup.storage);
     const database = await ensureDatabase(input.manifest, plan, existing?.uuid ?? null);
     try {
+      const kv = await kvPasswordStep(plan, existing?.uuid ?? null);
+      const withKv: DatabaseStep = { ...database, envs: [...database.envs, ...kv.envs] };
       return await hideSecret(database.secret, () =>
-        this.deployApplication(input, plan, existing, database, storage),
+        hideSecret(kv.secret, () => this.deployApplication(input, plan, existing, withKv, storage)),
       );
     } catch (error) {
       throw rememberDatabase(error, database.change);
@@ -358,6 +365,8 @@ export class CoolifyTarget implements Target {
       databaseUuid: input.manifest.target.coolify.databaseUuid ?? null,
       createDatabase: input.createDatabase === true,
       backup,
+      kv: usesKv(input.manifest),
+      kvPassword: blankToUndefined(input.env[KV_PASSWORD]),
     };
   }
 
@@ -620,6 +629,33 @@ async function ensureDatabase(
     envs: connectionEnv(manifest, created.uuid, password),
     secret: password,
   };
+}
+
+/**
+ * The Valkey password (#141): the one from the environment, or one generated once when the
+ * application does not have it yet. Coolify keeps it; the Compose file only interpolates it.
+ */
+async function kvPasswordStep(
+  plan: DeployPlan,
+  applicationUuid: string | null,
+): Promise<{ envs: ServiceEnv[]; secret: string | null }> {
+  if (!plan.kv) {
+    return { envs: [], secret: null };
+  }
+  if (plan.kvPassword !== undefined) {
+    return {
+      envs: [{ key: KV_PASSWORD, value: plan.kvPassword, is_shown_once: true }],
+      secret: plan.kvPassword,
+    };
+  }
+  if (applicationUuid !== null) {
+    const keys = new Set((await plan.client.listEnvs(applicationUuid)).map((env) => env.key));
+    if (keys.has(KV_PASSWORD)) {
+      return { envs: [], secret: null };
+    }
+  }
+  const password = generateDatabasePassword();
+  return { envs: [{ key: KV_PASSWORD, value: password, is_shown_once: true }], secret: password };
 }
 
 function hideSecret<T>(secret: string | null, send: () => Promise<T>): Promise<T> {

@@ -21,7 +21,24 @@ These packages block the migration until they are replaced.
 
 Impact: blocking.
 
-Replace it with a Redis-compatible store the Coolify app can reach. Remove the package before deploy.
+`plan` adds a Valkey service (`kv`, `valkey/valkey:8-alpine`, Redis-compatible) to `.epsylon/docker-compose.yml`: no published port, a password, data in the `kv-data` volume with append-only persistence. It sets `KV_URL` and `REDIS_URL` on the app to `redis://default:${KV_PASSWORD}@kv:6379`. `epsylon deploy` generates `KV_PASSWORD` once and keeps it in Coolify; set it in the shell only to choose it yourself. Do not set `KV_URL` and `REDIS_URL` yourself.
+
+**Replace the client.** `@vercel/kv` talks to Upstash over REST, which Valkey does not have. Use a Redis client with `REDIS_URL`, for example `redis` (node-redis):
+
+```ts
+// Before
+import { kv } from "@vercel/kv";
+await kv.set("visits", 1);
+
+// After
+import { createClient } from "redis";
+const kv = await createClient({ url: process.env.REDIS_URL }).connect();
+await kv.set("visits", 1);
+```
+
+`@vercel/kv` stores JSON and decodes it on read; a Redis client returns strings, so wrap objects with `JSON.stringify` and `JSON.parse`. Remove `@vercel/kv` from `package.json`, and keep `KV_URL` in `epsylon.yaml`: once the package is gone, that name is what keeps the Valkey service in the Compose file (`epsylon init --update` keeps it). Then remove `KV_REST_API_TOKEN` from `environment.variables` in `epsylon.yaml`: Valkey has no REST API, and `deploy` would ask for their values.
+
+**Copy the keys if they matter.** Most KV data is cache, sessions or rate limits and rebuilds on its own. Epsylon does not copy keys. To keep them, run a copy (`redis-cli --scan` with `DUMP` and `RESTORE`, or a Redis replication tool) from a container on the Coolify server: the `kv` service has no public port, and the source is the Upstash URL in `KV_URL` on Vercel, over TLS. Freeze writes first, as for the database.
 
 ## Advisory vendor services
 
