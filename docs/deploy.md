@@ -32,7 +32,7 @@ epsylon deploy
 | `plan` | Writes `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, and `.epsylon/MIGRATION.md`, `.epsylon/docker-compose.local.yml` when Postgres was detected, plus `.epsylon/vercel-routing.mjs` when `vercel.json` has redirects, headers or rewrites (import it in `next.config`, see `MIGRATION.md`). Secret values are not written. |
 | `check` | Evaluates the bundled rules and prints a report. `--report` also writes `.epsylon/COMPLIANCE.md`. |
 | `deploy` | Creates or updates one Coolify application, and with Postgres one Coolify database, and saves their uuids. |
-| `status` | Reads the saved application, its last deployment, its database and its backup. Changes nothing. |
+| `status` | Reads the saved application, its last deployment, its database and its backup. `--drift` lists what differs from the manifest. Changes nothing. |
 
 Every command accepts `--json` (one JSON object on stdout, no human prose) and
 `--cwd <path>`.
@@ -395,6 +395,33 @@ hostname is not ready the command exits 1 with `PROBE_FAILED` and the reasons.
 With `--json`, `data.probe` holds `hostname`, `addresses`, `server` (`host`,
 `source`, `addresses`), `pointsToServer`, `https` (`status` and `certificate`:
 `issuer`, `validTo`, `valid`, `error`; or `error`) and `ok`.
+
+### `status --drift`: does Coolify still match the manifest?
+
+```bash
+epsylon status --drift          # list the differences, exit 0
+epsylon status --drift --strict # exit 1 with DRIFT_DETECTED when there is any
+```
+
+It reads the application, its variables, scheduled tasks, database and backup
+schedule, and changes nothing. It reports:
+
+- required variables of `epsylon.yaml`, and the ones `deploy` sets
+  (`DATABASE_URL`…, `KV_PASSWORD`), that the application does not have. Names
+  only: values are never read into the report. Variables added in Coolify are
+  not reported, since Coolify adds its own;
+- `COOLIFY_DOMAIN` not attached, and other domains attached in Coolify. Without
+  `COOLIFY_DOMAIN` in the environment, domains are skipped and the report says
+  so;
+- cron tasks that are missing, have another schedule or container, have no
+  cron in `vercel.crons`, or are disabled;
+- the database missing or public, and the backup schedule missing, changed or
+  disabled.
+
+`--json` puts them in `data.drift` (`items`: `kind`, `item`, `detail`;
+`skipped`). A later `deploy` fixes most of them; a disabled task or schedule
+stays disabled until you resume it in Coolify. `--strict` is for CI, after the
+cutover.
 
 ## Production cutover
 

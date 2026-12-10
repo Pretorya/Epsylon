@@ -50,6 +50,10 @@ interface FakeOptions {
   executions?: Record<string, unknown>[];
   /** Status for `POST /databases/{uuid}/backups`. */
   createBackupStatus?: number;
+  /** `GET /applications/{uuid}/scheduled-tasks`. */
+  tasks?: Record<string, unknown>[];
+  /** `fqdn` of the application. */
+  fqdn?: string;
 }
 
 const STORAGE = {
@@ -537,6 +541,125 @@ describe("deploy with the Valkey service (#141)", () => {
   });
 });
 
+describe("status --drift (#143)", () => {
+  function deployed(): ManifestV1 {
+    const manifest = postgresManifest();
+    manifest.target.coolify.applicationUuid = APP;
+    manifest.target.coolify.databaseUuid = DB;
+    manifest.target.coolify.backup = {
+      storage: "scw-fr",
+      schedule: "0 3 * * *",
+      retentionDays: 30,
+    };
+    manifest.compliance.backup = { destinationRegion: "FR" };
+    manifest.vercel.crons = [{ path: "/api/cron", schedule: "0 5 * * *" }];
+    return manifest;
+  }
+  const task = (overrides: Record<string, unknown> = {}) => ({
+    uuid: "task-1",
+    name: "epsylon cron /api/cron",
+    frequency: "0 5 * * *",
+    container: "app",
+    timeout: 300,
+    enabled: true,
+    ...overrides,
+  });
+  const schedule = (overrides: Record<string, unknown> = {}) => ({
+    uuid: "bk-1",
+    frequency: "0 3 * * *",
+    save_s3: true,
+    s3_storage_uuids: [STORAGE.uuid],
+    database_backup_retention_days_s3: 30,
+    ...overrides,
+  });
+  const allEnv = ["API_TOKEN", "DATABASE_URL", "PGHOST", "PGPASSWORD", "POSTGRES_URL"];
+  const domainEnv = { COOLIFY_DOMAIN: "app.example.com" };
+
+  it("reports nothing when Coolify matches the manifest", async () => {
+    const cwd = writeProject(deployed());
+    const { fetch, calls } = fakeCoolify({
+      envKeys: allEnv,
+      tasks: [task()],
+      backups: [schedule()],
+    });
+    const human = await status(cwd, fetch, false, { drift: true, strict: true, env: domainEnv });
+    expect(human.code).toBe(0);
+    expect(human.stdout).toContain("Drift: none.");
+    expect(calls.every((call) => call.method === "GET")).toBe(true);
+  });
+
+  it("lists every difference, names only, and fails only with --strict", async () => {
+    const cwd = writeProject(deployed());
+    const { fetch } = fakeCoolify({
+      envKeys: ["DATABASE_URL", "PGHOST", "PGPASSWORD", "POSTGRES_URL"],
+      fqdn: "https://app.example.com,https://old.example.com",
+      tasks: [
+        task({ frequency: "0 6 * * *", enabled: false, disabled_reason: "too many failures" }),
+        task({ uuid: "task-2", name: "epsylon cron /api/old" }),
+      ],
+      database: { is_public: true },
+      backups: [schedule({ frequency: "0 4 * * *", database_backup_retention_days_s3: 7 })],
+    });
+
+    const json = await status(cwd, fetch, true, { drift: true, env: domainEnv });
+    expect(json.code).toBe(0);
+    const data = JSON.parse(json.stdout).data;
+    expect(
+      data.drift.items.map((item: { kind: string; item: string }) => `${item.kind} ${item.item}`),
+    ).toEqual([
+      "variable-missing API_TOKEN",
+      "domain-extra https://old.example.com",
+      "cron-changed /api/cron",
+      "cron-disabled /api/cron",
+      "cron-extra /api/old",
+      `database-public ${DB}`,
+      "backup-changed bk-1",
+    ]);
+    expect(data.drift.skipped).toEqual([]);
+
+    const strict = await status(cwd, fetch, true, { drift: true, strict: true, env: domainEnv });
+    expect(strict.code).toBe(1);
+    expect(JSON.parse(strict.stdout)).toMatchObject({
+      status: "error",
+      errors: [{ code: "DRIFT_DETECTED" }],
+    });
+    const human = await status(cwd, fetch, false, { drift: true, strict: true, env: domainEnv });
+    expect(human.stdout).toContain("Drift: 7 differences.");
+    expect(human.stdout).toContain(
+      "cron-changed: Scheduled task for cron /api/cron: schedule 0 6 * * *, not 0 5 * * *.",
+    );
+    expect(human.stderr).toContain("7 differences between epsylon.yaml and Coolify");
+  });
+
+  it("reports missing pieces, and skips domains without COOLIFY_DOMAIN", async () => {
+    const cwd = writeProject(deployed());
+    const { fetch } = fakeCoolify({ envKeys: allEnv, fqdn: "https://other.example.com" });
+
+    const withDomain = await status(cwd, fetch, true, { drift: true, env: domainEnv });
+    const kinds = JSON.parse(withDomain.stdout).data.drift.items.map(
+      (item: { kind: string }) => item.kind,
+    );
+    expect(kinds).toEqual(["domain-missing", "domain-extra", "cron-missing", "backup-missing"]);
+
+    const without = await status(cwd, fetch, true, { drift: true });
+    const drift = JSON.parse(without.stdout).data.drift;
+    expect(drift.items.map((item: { kind: string }) => item.kind)).toEqual([
+      "cron-missing",
+      "backup-missing",
+    ]);
+    expect(drift.skipped[0]).toContain("COOLIFY_DOMAIN is not set");
+  });
+
+  it("refuses --strict without --drift", async () => {
+    const cwd = writeProject(deployed());
+    const { fetch, calls } = fakeCoolify();
+    const result = await status(cwd, fetch, false, { strict: true });
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("--strict only works with --drift");
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("status with a standalone Coolify Postgres", () => {
   it("shows the database", async () => {
     const manifest = postgresManifest();
@@ -627,7 +750,9 @@ function fakeCoolify(options: FakeOptions = {}): {
       return { json: (options.envKeys ?? ["DATABASE_URL"]).map((key) => ({ key, value: null })) };
     }
     if (path.endsWith("/envs/bulk")) return { status: 201, json: [] };
-    if (path.includes("/scheduled-tasks")) return { json: [] };
+    if (path.includes("/scheduled-tasks")) {
+      return { json: call.method === "GET" ? (options.tasks ?? []) : [] };
+    }
     if (call.method === "POST" && path === "/applications/public") {
       if (options.createApplicationStatus !== undefined) {
         return {
@@ -640,7 +765,11 @@ function fakeCoolify(options: FakeOptions = {}): {
     if (call.method === "PATCH" && path === `/applications/${APP}`) return { json: { uuid: APP } };
     if (call.method === "GET" && path === `/applications/${APP}`) {
       return {
-        json: { uuid: APP, fqdn: "https://app.example.com", git_repository: "example/demo" },
+        json: {
+          uuid: APP,
+          fqdn: options.fqdn ?? "https://app.example.com",
+          git_repository: "example/demo",
+        },
       };
     }
     if (call.method === "GET" && path.startsWith("/deployments/applications/")) {
@@ -715,11 +844,17 @@ async function status(
   cwd: string,
   fetchImpl: typeof globalThis.fetch,
   json: boolean,
+  options: { drift?: boolean; strict?: boolean; env?: NodeJS.ProcessEnv } = {},
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   let stdout = "";
   let stderr = "";
   const code = await runStatus(
-    { cwd, ...(json ? { json: true } : {}) },
+    {
+      cwd,
+      ...(json ? { json: true } : {}),
+      ...(options.drift === true ? { drift: true } : {}),
+      ...(options.strict === true ? { strict: true } : {}),
+    },
     {
       writeOut: (text) => {
         stdout += text;
@@ -728,7 +863,7 @@ async function status(
         stderr += text;
       },
     },
-    { fetch: fetchImpl, env: { COOLIFY_TOKEN: TOKEN } },
+    { fetch: fetchImpl, env: { COOLIFY_TOKEN: TOKEN, ...options.env } },
   );
   return { stdout, stderr, code };
 }

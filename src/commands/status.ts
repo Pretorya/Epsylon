@@ -24,7 +24,14 @@ interface StatusOptions {
   cwd?: string;
   /** `true` probes the application's first domain; a string names another hostname. */
   probe?: string | boolean;
+  /** Compare the application with `epsylon.yaml` (#143). */
+  drift?: boolean;
+  /** With `drift`, exit 1 when there is any difference. */
+  strict?: boolean;
 }
+
+/** `status --drift --strict` found differences between `epsylon.yaml` and Coolify. */
+export const DRIFT_DETECTED = "DRIFT_DETECTED";
 
 /** `status --probe` found the hostname not pointing at the server, or HTTPS not ready. */
 export const PROBE_FAILED = "PROBE_FAILED";
@@ -46,6 +53,8 @@ export function registerStatus(program: Command, io: ProgramIO): void {
       "--probe [hostname]",
       "check that the hostname (default: the application's domain) resolves to the Coolify server and answers HTTPS with a trusted certificate",
     )
+    .option("--drift", "list what differs between epsylon.yaml and the Coolify application")
+    .option("--strict", "with --drift, exit 1 when anything differs (for CI)")
     .action(async (options: StatusOptions) => {
       process.exitCode = await runStatus(options, io);
     });
@@ -70,6 +79,10 @@ export async function runStatus(
     return fail(io, json, MANIFEST_MISSING, message);
   }
 
+  if (options.strict === true && options.drift !== true) {
+    return fail(io, json, "DEPLOY_PREREQUISITE", "--strict only works with --drift.");
+  }
+
   try {
     const manifest = readManifestFile(manifestPath);
     if (manifest.target.coolify.applicationUuid === null) {
@@ -87,6 +100,8 @@ export async function runStatus(
     const crons = await target.cronTasks(input, application.serviceUuid);
     const database = await target.database(input);
     const backup = await target.backup(input);
+    const drift = options.drift === true ? await target.drift(input) : undefined;
+    const driftFailed = options.strict === true && drift !== undefined && drift.items.length > 0;
     let probe: ProbeResult | undefined;
     if (options.probe !== undefined && options.probe !== false) {
       const hostname =
@@ -125,13 +140,25 @@ export async function runStatus(
       if (probe !== undefined) {
         data.probe = JSON.parse(JSON.stringify(probe)) as JsonObject;
       }
+      if (drift !== undefined) {
+        data.drift = {
+          items: drift.items.map((item) => ({ ...item })),
+          skipped: [...drift.skipped],
+        };
+      }
+      const errors = [
+        ...(probeFailed && probe !== undefined
+          ? [{ code: PROBE_FAILED, message: probeMessage(probe) }]
+          : []),
+        ...(driftFailed && drift !== undefined
+          ? [{ code: DRIFT_DETECTED, message: driftMessage(drift.items.length) }]
+          : []),
+      ];
       writeJsonEnvelope(io, {
         command: "status",
-        status: probeFailed ? "error" : "success",
+        status: errors.length > 0 ? "error" : "success",
         data,
-        ...(probeFailed && probe !== undefined
-          ? { errors: [{ code: PROBE_FAILED, message: probeMessage(probe) }] }
-          : {}),
+        ...(errors.length > 0 ? { errors } : {}),
       });
     } else {
       io.writeOut(`Coolify application ${application.serviceUuid}.\n`);
@@ -157,8 +184,24 @@ export async function runStatus(
           io.writeErr(`${probeMessage(probe)}\n`);
         }
       }
+      if (drift !== undefined) {
+        io.writeOut(
+          drift.items.length === 0
+            ? "Drift: none.\n"
+            : `Drift: ${drift.items.length} ${drift.items.length === 1 ? "difference" : "differences"}.\n`,
+        );
+        for (const item of drift.items) {
+          io.writeOut(`  ${item.kind}: ${item.detail}\n`);
+        }
+        for (const reason of drift.skipped) {
+          io.writeOut(`  skipped ${reason}\n`);
+        }
+        if (driftFailed) {
+          io.writeErr(`${driftMessage(drift.items.length)}\n`);
+        }
+      }
     }
-    return probeFailed ? EXIT_ERROR : EXIT_SUCCESS;
+    return probeFailed || driftFailed ? EXIT_ERROR : EXIT_SUCCESS;
   } catch (error) {
     if (error instanceof ManifestValidationError) {
       if (json) {
@@ -208,6 +251,10 @@ function probeMessage(probe: ProbeResult): string {
     );
   }
   return `${probe.hostname} is not ready: ${reasons.join("; ")}.`;
+}
+
+function driftMessage(count: number): string {
+  return `${count} ${count === 1 ? "difference" : "differences"} between epsylon.yaml and Coolify. Run epsylon deploy to apply the manifest, or update epsylon.yaml.`;
 }
 
 function describeBackup(backup: BackupStatus): string {

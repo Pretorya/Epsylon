@@ -10,6 +10,7 @@ import type {
   DatabaseStatus,
   DeploymentStatus,
   DeploymentSummary,
+  DriftReport,
   ServerHost,
   Target,
   TargetDeployInput,
@@ -44,6 +45,7 @@ import {
   postgresBody,
   withSecretHidden,
 } from "./database.js";
+import { computeDrift } from "./drift.js";
 import {
   blankToUndefined,
   COOLIFY_COMPOSE_LOCATION,
@@ -286,6 +288,27 @@ export class CoolifyTarget implements Target {
       database: null,
       backup: null,
     };
+  }
+
+  async drift(input: TargetDeployInput): Promise<DriftReport> {
+    const uuid = input.manifest.target.coolify.applicationUuid;
+    if (uuid === null) {
+      throw new DeployPrerequisiteError(
+        "target.coolify.applicationUuid is not set. Deploy once so epsylon can save the application uuid.",
+      );
+    }
+    const client = this.clientFor(input);
+    const application = await client.findApplication(uuid);
+    if (application === null) {
+      throw new DeployFailedError(`Coolify application ${uuid} was not found.`);
+    }
+    let serviceName = "app";
+    try {
+      serviceName = readDeployFiles(input.cwd).serviceName;
+    } catch {
+      // No generated Compose file here: the service name plan writes.
+    }
+    return computeDrift(client, input.manifest, input.env, application, serviceName);
   }
 
   async backup(input: TargetDeployInput): Promise<BackupStatus | null> {

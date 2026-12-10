@@ -32,7 +32,7 @@ epsylon deploy
 | `plan` | Écrit `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml` et `.epsylon/MIGRATION.md`, `.epsylon/docker-compose.local.yml` si Postgres est détecté, ainsi que `.epsylon/vercel-routing.mjs` quand `vercel.json` a des redirections, en-têtes ou réécritures (à importer dans `next.config`, voir `MIGRATION.md`). Aucune valeur secrète n'y est écrite. |
 | `check` | Évalue les règles fournies et affiche un rapport. `--report` écrit aussi `.epsylon/COMPLIANCE.md`. |
 | `deploy` | Crée ou met à jour une application Coolify, et avec Postgres une base Coolify, et enregistre leurs identifiants. |
-| `status` | Lit l'application enregistrée, son dernier déploiement, sa base et sa sauvegarde. Ne modifie rien. |
+| `status` | Lit l'application enregistrée, son dernier déploiement, sa base et sa sauvegarde. `--drift` liste ce qui diffère du manifeste. Ne modifie rien. |
 
 Chaque commande accepte `--json` (un seul objet JSON sur la sortie standard,
 sans texte autour) et `--cwd <chemin>`.
@@ -416,6 +416,34 @@ Si le nom d'hôte n'est pas prêt, la commande sort en erreur 1 avec
 `addresses`, `server` (`host`, `source`, `addresses`), `pointsToServer`,
 `https` (`status` et `certificate` : `issuer`, `validTo`, `valid`, `error` ;
 ou `error`) et `ok`.
+
+### `status --drift` : Coolify correspond-il encore au manifeste ?
+
+```bash
+epsylon status --drift          # liste les écarts, code de sortie 0
+epsylon status --drift --strict # code 1 avec DRIFT_DETECTED s'il y en a
+```
+
+La commande lit l'application, ses variables, ses tâches planifiées, sa base
+et sa sauvegarde, et ne modifie rien. Elle signale :
+
+- les variables obligatoires d'`epsylon.yaml`, et celles que pose `deploy`
+  (`DATABASE_URL`…, `KV_PASSWORD`), absentes de l'application. Les noms
+  seulement : les valeurs ne sont jamais reprises dans le rapport. Les
+  variables ajoutées dans Coolify ne sont pas signalées, car Coolify ajoute les
+  siennes ;
+- `COOLIFY_DOMAIN` non rattaché, et les autres domaines rattachés dans
+  Coolify. Sans `COOLIFY_DOMAIN` dans l'environnement, les domaines sont
+  ignorés et le rapport le dit ;
+- les tâches cron manquantes, avec un autre planning ou conteneur, sans cron
+  dans `vercel.crons`, ou désactivées ;
+- la base absente ou publique, et la sauvegarde absente, modifiée ou
+  désactivée.
+
+`--json` les place dans `data.drift` (`items` : `kind`, `item`, `detail` ;
+`skipped`). Un `deploy` ultérieur corrige la plupart des écarts ; une tâche ou
+une sauvegarde désactivée le reste jusqu'à ce que vous la relanciez dans
+Coolify. `--strict` sert en CI, après la bascule.
 
 ## Bascule de la production
 

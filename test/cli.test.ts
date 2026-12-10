@@ -48,6 +48,6 @@ describe("epsylon", () => {
       "--create-database",
       "--timeout",
     ]);
-    expect(flags("status")).toEqual(["--json", "--cwd", "--probe"]);
+    expect(flags("status")).toEqual(["--json", "--cwd", "--probe", "--drift", "--strict"]);
   });
 });
