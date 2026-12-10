@@ -321,6 +321,27 @@ dessus tant que les données ne sont pas déplacées : suivez « Move Postgres o
 of the Compose file » dans `MIGRATION.md`, qui se termine par
 `epsylon deploy --create-database`.
 
+## Redis (`@vercel/kv`)
+
+Quand `@vercel/kv` est détecté, ou que `KV_URL` figure dans
+`environment.variables`, `plan` ajoute un service Valkey nommé `kv`
+(`valkey/valkey:8-alpine`, compatible Redis) à `.epsylon/docker-compose.yml` :
+aucun port publié, un mot de passe, les données dans le volume `kv-data`.
+L'application reçoit `REDIS_URL` (et `KV_URL` si le manifeste l'a) sous la
+forme `redis://default:${KV_PASSWORD}@kv:6379` ; le mot de passe reste une
+interpolation Compose.
+
+- `deploy` génère `KV_PASSWORD` une fois, quand l'application ne l'a pas, et
+  le laisse dans Coolify. Définissez-le dans le shell seulement pour le
+  choisir vous-même.
+- `REDIS_URL` et `KV_URL` viennent du fichier Compose : une valeur dans le
+  shell arrête `deploy`, et `--env-file` les écarte (le fichier contient l'URL
+  d'Upstash).
+- `@vercel/kv` utilise l'API REST d'Upstash, que Valkey n'a pas : le code passe
+  à un client Redis. `MIGRATION.md` montre comment, et comment copier les clés.
+- `database-not-public` et `data-volumes-identified` contrôlent le service `kv`
+  comme une base.
+
 ## `status`
 
 `epsylon status` lit l'application enregistrée dans

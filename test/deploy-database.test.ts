@@ -478,6 +478,65 @@ describe("deploy with a backup schedule (ADR-0011, #139)", () => {
   });
 });
 
+describe("deploy with the Valkey service (#141)", () => {
+  function kvManifest(): ManifestV1 {
+    const manifest = postgresManifest();
+    manifest.database.postgres.detected = false;
+    manifest.database.postgres.hints.envVarNames = [];
+    manifest.environment.variables = [{ name: "API_TOKEN", required: true, secret: true }];
+    manifest.vercel.vendorServices = [{ package: "@vercel/kv", impact: "blocking" }];
+    return manifest;
+  }
+
+  function sentEnvs(calls: Recorded[]): { key: string; value: string; is_shown_once: boolean }[] {
+    const bulk = calls.find((call) => call.url.endsWith("/envs/bulk"))?.body as
+      | { data: { key: string; value: string; is_shown_once: boolean }[] }
+      | undefined;
+    return bulk?.data ?? [];
+  }
+
+  it("generates KV_PASSWORD on create, locked, and never prints it", async () => {
+    const cwd = writeProject(kvManifest());
+    const { fetch, calls } = fakeCoolify();
+    const result = await deploy(cwd, fetch, { json: true });
+    expect(result.code).toBe(0);
+    const password = sentEnvs(calls).find((env) => env.key === "KV_PASSWORD");
+    expect(password?.value).toMatch(/^[0-9a-f]{64}$/);
+    expect(password?.is_shown_once).toBe(true);
+    expect(result.stdout + result.stderr).not.toContain(String(password?.value));
+    expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).not.toContain(String(password?.value));
+    expect(calls.some((call) => call.url.includes("/databases"))).toBe(false);
+  });
+
+  it("does not replace the password an existing application already has", async () => {
+    const manifest = kvManifest();
+    manifest.target.coolify.applicationUuid = APP;
+    const cwd = writeProject(manifest);
+    const kept = fakeCoolify({ envKeys: ["API_TOKEN", "KV_PASSWORD"] });
+    expect((await deploy(cwd, kept.fetch)).code).toBe(0);
+    expect(sentEnvs(kept.calls).map((env) => env.key)).toEqual(["API_TOKEN"]);
+
+    const missing = fakeCoolify({ envKeys: ["API_TOKEN"] });
+    expect((await deploy(cwd, missing.fetch)).code).toBe(0);
+    expect(sentEnvs(missing.calls).map((env) => env.key)).toEqual(["API_TOKEN", "KV_PASSWORD"]);
+  });
+
+  it("sends a KV_PASSWORD from the shell as given", async () => {
+    const manifest = kvManifest();
+    manifest.target.coolify.applicationUuid = APP;
+    const cwd = writeProject(manifest);
+    const { fetch, calls } = fakeCoolify({ envKeys: ["KV_PASSWORD"] });
+    const result = await deploy(cwd, fetch, { env: { KV_PASSWORD: "chosen-by-me" } });
+    expect(result.code).toBe(0);
+    expect(sentEnvs(calls).find((env) => env.key === "KV_PASSWORD")).toEqual({
+      key: "KV_PASSWORD",
+      value: "chosen-by-me",
+      is_shown_once: true,
+    });
+    expect(result.stdout + result.stderr).not.toContain("chosen-by-me");
+  });
+});
+
 describe("status with a standalone Coolify Postgres", () => {
   it("shows the database", async () => {
     const manifest = postgresManifest();

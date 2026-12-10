@@ -239,15 +239,18 @@ function volumeNames(volumes: unknown): string[] {
   return Object.keys(volumes);
 }
 
+/** Postgres, and the Redis-compatible stores (the generated `kv` Valkey service, #141). */
 function isDatabaseService(name: string, service: unknown): boolean {
-  if (/^(postgres|postgresql|db)$/i.test(name)) {
+  if (/^(postgres|postgresql|db|kv|redis|valkey)$/i.test(name)) {
     return true;
   }
   if (typeof service !== "object" || service === null) {
     return false;
   }
   const image = (service as { image?: unknown }).image;
-  return typeof image === "string" && /(^|\/)(postgres|pgvector)(:|@|$)/.test(image);
+  return (
+    typeof image === "string" && /(^|\/)(postgres|pgvector|redis|valkey|keydb)(:|@|$)/.test(image)
+  );
 }
 
 function serviceHasNamedVolume(service: unknown, namedVolumes: readonly string[]): boolean {

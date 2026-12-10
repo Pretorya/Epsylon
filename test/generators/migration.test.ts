@@ -53,7 +53,7 @@ describe("migration runbook", () => {
       runbook.indexOf("## Advisory vendor services"),
     );
     expect(runbook).toContain("### `@vercel/kv`");
-    expect(runbook).toContain("Redis-compatible store");
+    expect(runbook).toContain("adds a Valkey service");
     expect(runbook).toContain("### `@vercel/analytics`");
     expect(runbook).not.toMatch(/postgres:\/\/[^$\s]+:[^$\s]+@/);
     expect(runbook).not.toContain("KV_REST_API_TOKEN=");

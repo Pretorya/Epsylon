@@ -1,6 +1,14 @@
 import type { ManifestV1 } from "../manifest/schema.js";
 import { cutoverSection } from "./cutover.js";
-import { buildTimeVariables, type GeneratedFile, generateDockerFiles } from "./docker.js";
+import {
+  buildTimeVariables,
+  type GeneratedFile,
+  generateDockerFiles,
+  KV_IMAGE,
+  KV_PASSWORD,
+  KV_SERVICE,
+  kvUrlNames,
+} from "./docker.js";
 import { importSteps, postgresCopySection } from "./postgres-copy.js";
 import {
   convertRouting,
@@ -57,7 +65,7 @@ The Dockerfile expects \`output: "standalone"\` in \`next.config\`.
 ${vendorSection(
   blocking,
   "These packages block the migration until they are replaced.",
-  blockingGuidance,
+  (packageName) => blockingGuidance(packageName, manifest),
 )}
 ## Advisory vendor services
 
@@ -216,10 +224,10 @@ ${guidance(service.package)}
   return `${intro}\n\n${blocks.join("\n")}`;
 }
 
-function blockingGuidance(packageName: string): string {
+function blockingGuidance(packageName: string, manifest: ManifestV1): string {
   switch (packageName) {
     case "@vercel/kv":
-      return "Replace it with a Redis-compatible store the Coolify app can reach. Remove the package before deploy.";
+      return kvGuidance(manifest);
     case "@vercel/blob":
       return "Replace it with S3-compatible object storage. Remove the package before deploy.";
     case "@vercel/postgres":
@@ -227,6 +235,38 @@ function blockingGuidance(packageName: string): string {
     default:
       return "Replace this package before deploy. No specific replacement is recorded.";
   }
+}
+
+/** `@vercel/kv` and the generated Valkey service (#141). */
+function kvGuidance(manifest: ManifestV1): string {
+  const urls = kvUrlNames(manifest)
+    .map((name) => `\`${name}\``)
+    .join(" and ");
+  const rest = manifest.environment.variables
+    .map((variable) => variable.name)
+    .filter((name) => name.startsWith("KV_REST_API_"));
+  const restLine =
+    rest.length === 0
+      ? ""
+      : ` Then remove ${rest.map((name) => `\`${name}\``).join(", ")} from \`environment.variables\` in \`epsylon.yaml\`: Valkey has no REST API, and \`deploy\` would ask for their values.`;
+  return `\`plan\` adds a Valkey service (\`${KV_SERVICE}\`, \`${KV_IMAGE}\`, Redis-compatible) to \`.epsylon/docker-compose.yml\`: no published port, a password, data in the \`kv-data\` volume with append-only persistence. It sets ${urls} on the app to \`redis://default:\${KV_PASSWORD}@${KV_SERVICE}:6379\`. \`epsylon deploy\` generates \`${KV_PASSWORD}\` once and keeps it in Coolify; set it in the shell only to choose it yourself. Do not set ${urls} yourself.
+
+**Replace the client.** \`@vercel/kv\` talks to Upstash over REST, which Valkey does not have. Use a Redis client with \`REDIS_URL\`, for example \`redis\` (node-redis):
+
+\`\`\`ts
+// Before
+import { kv } from "@vercel/kv";
+await kv.set("visits", 1);
+
+// After
+import { createClient } from "redis";
+const kv = await createClient({ url: process.env.REDIS_URL }).connect();
+await kv.set("visits", 1);
+\`\`\`
+
+\`@vercel/kv\` stores JSON and decodes it on read; a Redis client returns strings, so wrap objects with \`JSON.stringify\` and \`JSON.parse\`. Remove \`@vercel/kv\` from \`package.json\`, and keep \`KV_URL\` in \`epsylon.yaml\`: once the package is gone, that name is what keeps the Valkey service in the Compose file (\`epsylon init --update\` keeps it).${restLine}
+
+**Copy the keys if they matter.** Most KV data is cache, sessions or rate limits and rebuilds on its own. Epsylon does not copy keys. To keep them, run a copy (\`redis-cli --scan\` with \`DUMP\` and \`RESTORE\`, or a Redis replication tool) from a container on the Coolify server: the \`${KV_SERVICE}\` service has no public port, and the source is the Upstash URL in \`KV_URL\` on Vercel, over TLS. Freeze writes first, as for the database.`;
 }
 
 function advisoryGuidance(packageName: string): string {
