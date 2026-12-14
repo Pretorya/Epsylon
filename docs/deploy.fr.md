@@ -28,11 +28,11 @@ epsylon deploy
 
 | Commande | Résultat |
 | --- | --- |
-| `init` | Écrit `epsylon.yaml`. Refuse un dépôt qui n'est pas en Next.js. `--force` remplace un manifeste existant. |
-| `plan` | Écrit `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml` et `.epsylon/MIGRATION.md`, ainsi que `.epsylon/vercel-routing.mjs` quand `vercel.json` a des redirections, en-têtes ou réécritures (à importer dans `next.config`, voir `MIGRATION.md`). Aucune valeur secrète n'y est écrite. |
+| `init` | Écrit `epsylon.yaml`. Refuse un dépôt qui n'est pas en Next.js. `--update` met à jour un manifeste existant à partir du dépôt et garde `target`, `compliance`, le nom du projet et vos variables (`--dry-run` affiche seulement les changements). `--force` le remplace entièrement, `applicationUuid` compris. |
+| `plan` | Écrit `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml` et `.epsylon/MIGRATION.md`, `.epsylon/docker-compose.local.yml` si Postgres est détecté, ainsi que `.epsylon/vercel-routing.mjs` quand `vercel.json` a des redirections, en-têtes ou réécritures (à importer dans `next.config`, voir `MIGRATION.md`). Aucune valeur secrète n'y est écrite. |
 | `check` | Évalue les règles fournies et affiche un rapport. `--report` écrit aussi `.epsylon/COMPLIANCE.md`. |
-| `deploy` | Crée ou met à jour une application Coolify et enregistre son identifiant. |
-| `status` | Lit l'application enregistrée et son dernier déploiement. Ne modifie rien. |
+| `deploy` | Crée ou met à jour une application Coolify, et avec Postgres une base Coolify, et enregistre leurs identifiants. |
+| `status` | Lit l'application enregistrée, son dernier déploiement, sa base et sa sauvegarde. `--drift` liste ce qui diffère du manifeste. Ne modifie rien. |
 
 Chaque commande accepte `--json` (un seul objet JSON sur la sortie standard,
 sans texte autour) et `--cwd <chemin>`.
@@ -42,8 +42,10 @@ sans texte autour) et `--cwd <chemin>`.
 `deploy` n'envoie pas le fichier Compose. Il crée une application Coolify avec
 le build pack `dockercompose`. Coolify clone le dépôt git (public, ou privé
 avec une clé de déploiement : voir plus bas) et lit
-`/.epsylon/docker-compose.yml` dans ce clone. Postgres reste dans le même
-fichier quand `plan` l'a détecté.
+`/.epsylon/docker-compose.yml` dans ce clone. Ce fichier ne contient que
+l'application : un Postgres détecté tourne dans une base Coolify autonome
+(voir « Postgres » plus bas), et `.epsylon/docker-compose.local.yml` l'ajoute
+pour une exécution locale.
 
 Commitez et poussez `.epsylon/` sur la branche indiquée plus bas avant le
 premier `deploy`. Coolify ne peut pas construire un fichier qui n'existe que
@@ -69,7 +71,7 @@ changer une demande un nouveau déploiement, pas seulement un redémarrage.
 | Variable | Obligatoire | Rôle |
 | --- | --- | --- |
 | `COOLIFY_TOKEN` | oui | Jeton d'API (`Authorization: Bearer`) avec les droits **read, write et deploy**. Jamais copié sur l'application. |
-| `COOLIFY_URL` | si `target.coolify.apiUrl` vaut `null` | Origine de Coolify, par exemple `https://coolify.example.com`. Le client ajoute `/api/v1`. |
+| `COOLIFY_URL` | si `target.coolify.apiUrl` vaut `null` | Origine de Coolify, par exemple `https://coolify.example.com`. Le client ajoute `/api/v1`. Utilisez `https://` : `deploy` avertit pour une URL `http://` vers une autre machine, car le jeton et les secrets circuleraient en clair. |
 | `COOLIFY_DOMAIN` | oui | Nom d'hôte public. Un nom seul devient `https://`. Un chemin est refusé. |
 | `EPSYLON_GIT_REPOSITORY` | oui | URL git que Coolify clone. Avec une clé de déploiement, la forme SSH (une URL HTTPS github.com est convertie). |
 | `EPSYLON_GIT_BRANCH` | oui | Branche qui contient déjà `.epsylon/`. |
@@ -85,9 +87,10 @@ exactement un projet et un serveur visibles, les identifiants sont facultatifs.
 Les valeurs des `environment.variables` du manifeste sont lues dans
 l'environnement au moment du `deploy` et envoyées à l'application. Un nom
 `secret: true` est verrouillé dans Coolify (`is_shown_once`), et ce verrou est
-définitif. `COOLIFY_TOKEN` est ignoré même si le manifeste le liste. Une base
-Postgres détectée demande aussi `POSTGRES_PASSWORD`. Une valeur obligatoire
-manquante arrête la commande avant toute création.
+définitif. `COOLIFY_TOKEN` est ignoré même si le manifeste le liste. Une valeur
+obligatoire manquante arrête la commande avant toute création. Avec Postgres,
+les variables de connexion sont posées par `deploy` (voir « Postgres » plus
+bas) : une valeur pour l'une d'elles dans le shell arrête la commande.
 
 ### Valeurs depuis un fichier (`--env-file`)
 
@@ -99,9 +102,12 @@ vercel env pull .env.production --environment=production
 epsylon deploy --env-file .env.production --wait
 ```
 
-- Seuls les noms de `environment.variables` (et `POSTGRES_PASSWORD` si Postgres
-  est détecté) sont lus. Les autres, `COOLIFY_*` compris, sont ignorés et
-  listés par nom sur stderr ; les réglages de l'API viennent toujours du shell.
+- Seuls les noms de `environment.variables` sont lus. Les autres, `COOLIFY_*`
+  compris, sont ignorés et listés par nom sur stderr ; les réglages de l'API
+  viennent toujours du shell.
+- Avec Postgres, les variables de connexion du fichier (`DATABASE_URL` et les
+  autres listées sous « Postgres ») sont aussi écartées, et listées : le
+  fichier contient l'URL de l'ancienne base, et `deploy` pose la sienne.
 - Une valeur non vide déjà définie dans le shell l'emporte sur le fichier.
 - Le fichier accepte `CLÉ=valeur`, `export` en tête, les commentaires `#`, les
   guillemets simples (texte littéral) et doubles (échappements `\n`, plusieurs
@@ -110,8 +116,8 @@ epsylon deploy --env-file .env.production --wait
 - Le chemin est relatif au répertoire courant, pas à `--cwd`.
 - **Gardez ce fichier hors de git.** `deploy` prévient si git le suit : les
   valeurs sont alors dans l'historique du dépôt, changez-les.
-- Avec `--json`, `data.envFile` liste les noms `used` et `ignored`, et
-  `trackedByGit`.
+- Avec `--json`, `data.envFile` liste les noms `used`, `ignored` et
+  `setByDeploy`, et `trackedByGit`.
 
 ## Dépôt privé (clé de déploiement)
 
@@ -242,6 +248,118 @@ wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0
 Avec `--json`, `data.crons` contient `tasks` (`path`, `schedule`, `taskUuid`,
 `action` : `created`, `updated`, `unchanged` ou `deleted`) et `warnings`.
 
+## Postgres
+
+Quand `init` a détecté Postgres, `deploy` tient une base Postgres Coolify
+autonome à côté de l'application ([ADR-0011](adr/0011-postgres-standalone-database-and-backups.md)),
+pour que Coolify puisse la sauvegarder et la restaurer.
+
+- Le premier `deploy` la crée avant l'application : `<project.name>-postgres`,
+  `postgres:16-alpine`, utilisateur et base `epsylon`, **non publique**, dans
+  le même projet, environnement et serveur. Il enregistre son identifiant dans
+  `target.coolify.databaseUuid`, en ajoutant la ligne après `applicationUuid`
+  si le manifeste ne l'a pas. Une base créée avant l'échec d'une étape
+  suivante est enregistrée aussi.
+- `deploy` génère le mot de passe et construit l'URL de connexion ; il ne les
+  affiche ni ne les stocke jamais. Il les pose une fois sur l'application,
+  verrouillées (`is_shown_once`) : `DATABASE_URL`, chaque nom détecté qui
+  contient une URL (`POSTGRES_URL`, `POSTGRES_PRISMA_URL`…), et les noms
+  `PG*` et `POSTGRES_HOST`/`USER`/`PASSWORD`/`DATABASE` détectés. Ne les
+  définissez pas vous-même.
+- L'application rejoint le réseau Docker de la destination
+  (`connect_to_docker_network`) et joint la base par son identifiant.
+- Les déploiements suivants vérifient la base et n'y touchent pas. Ils
+  s'arrêtent avec `DEPLOY_PREREQUISITE` si l'identifiant est introuvable, si
+  la base est devenue publique, ou si `DATABASE_URL` manque sur l'application.
+- Ce sont deux ressources Coolify : supprimer l'application garde la base et
+  ses données. Coolify affiche le mot de passe sur la page de la base.
+- `deploy --json` ajoute `data.database` (`uuid`, `action` : `created` ou
+  `unchanged`) ; `status` affiche la base et son état.
+
+### Sauvegardes
+
+Avec un bloc `target.coolify.backup`, `deploy` tient aussi une sauvegarde
+planifiée Coolify sur cette base. Créez d'abord le stockage S3 dans Coolify
+(Storages) : Epsylon n'en crée jamais et ne voit jamais ses clés.
+
+```yaml
+target:
+  coolify:
+    backup:
+      storage: scw-fr-par   # stockage S3 Coolify, par nom ou identifiant
+      schedule: "0 3 * * *" # cinq champs, fuseau horaire du serveur Coolify
+      retentionDays: 30     # durée de conservation des dumps dans S3
+compliance:
+  backup:
+    destinationRegion: FR   # où se trouve le bucket ; doit être dans l'UE
+```
+
+- Avant tout appel, `deploy` s'arrête avec `DEPLOY_PREREQUISITE` si le
+  planning n'a pas cinq champs, si `retentionDays` n'est pas supérieur à 0, si
+  Postgres n'a pas été détecté, ou si `compliance.backup.destinationRegion`
+  manque ou n'est pas dans l'UE. Avant toute écriture, il s'arrête si aucun
+  stockage, ou plus d'un, porte ce nom ou cet identifiant, ou si Coolify le
+  marque inutilisable.
+- La sauvegarde appartient à Epsylon quand elle envoie vers ce stockage. Une
+  fois le déploiement lancé, `deploy` la crée (`save_s3`,
+  `disable_local_backup`, un dump de la base `epsylon`), met à jour son
+  planning et sa rétention S3 s'ils diffèrent, et supprime une seconde
+  sauvegarde vers le même stockage. Il ne la met jamais en pause ni ne la
+  relance. Les sauvegardes vers d'autres stockages ne sont pas touchées.
+- `deploy --json` ajoute `data.backup` (`uuid`, `storage`, `schedule`,
+  `action`, `deleted`). `status` affiche la dernière exécution, avec la clé S3
+  qu'utilise `MIGRATION.md` (« Restore a backup ») pour la restaurer.
+- Le jeton n'a besoin d'aucun droit nouveau. Restaurer par l'API demande
+  `deploy`.
+- `check` : `backups-eu` passe avec la preuve `mixed` au lieu de `declared`,
+  car `deploy` tient la sauvegarde et refuse une région hors UE. `check` reste
+  hors ligne : il ne demande pas à Coolify si la sauvegarde a tourné.
+
+**Les applications déployées avec Epsylon 0.3 ou avant** ont Postgres dans
+leur fichier Compose, avec les données dans son volume. `deploy` s'arrête
+dessus tant que les données ne sont pas déplacées : suivez « Move Postgres out
+of the Compose file » dans `MIGRATION.md`, qui se termine par
+`epsylon deploy --create-database`.
+
+## Redis (`@vercel/kv`)
+
+Quand `@vercel/kv` est détecté, ou que `KV_URL` figure dans
+`environment.variables`, `plan` ajoute un service Valkey nommé `kv`
+(`valkey/valkey:8-alpine`, compatible Redis) à `.epsylon/docker-compose.yml` :
+aucun port publié, un mot de passe, les données dans le volume `kv-data`.
+L'application reçoit `REDIS_URL` (et `KV_URL` si le manifeste l'a) sous la
+forme `redis://default:${KV_PASSWORD}@kv:6379` ; le mot de passe reste une
+interpolation Compose.
+
+- `deploy` génère `KV_PASSWORD` une fois, quand l'application ne l'a pas, et
+  le laisse dans Coolify. Définissez-le dans le shell seulement pour le
+  choisir vous-même.
+- `REDIS_URL` et `KV_URL` viennent du fichier Compose : une valeur dans le
+  shell arrête `deploy`, et `--env-file` les écarte (le fichier contient l'URL
+  d'Upstash).
+- `@vercel/kv` utilise l'API REST d'Upstash, que Valkey n'a pas : le code passe
+  à un client Redis. `MIGRATION.md` montre comment, et comment copier les clés.
+- `database-not-public` et `data-volumes-identified` contrôlent le service `kv`
+  comme une base.
+
+## Stockage objet (`@vercel/blob`)
+
+`@vercel/blob` garde les fichiers chez Vercel. Epsylon ne fait pas tourner de
+stockage objet : déplacez les fichiers vers un bucket compatible S3 chez un
+fournisseur de l'UE, que vous créez.
+
+- `init` déclare `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_PUBLIC_URL`, et
+  `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` comme secrets, tous facultatifs,
+  ainsi que `compliance.objectStorage.region: null`. `deploy` envoie les
+  valeurs définies, comme pour toute variable.
+- Renseignez `compliance.objectStorage.region` avec la région du bucket
+  (`FR`, `fr-par`, `eu-west-3`). `check` la rapporte sous
+  `third-party-data-eu`, qui liste aussi `@vercel/blob` tant que le paquet est
+  installé, et échoue pour une région hors UE.
+- `MIGRATION.md` (« Object storage ») fait correspondre `put`, `del`, `list`
+  et les URL publiques à l'API S3, donne un script de copie, et explique
+  comment réécrire les URL stockées.
+
 ## `status`
 
 `epsylon status` lit l'application enregistrée dans
@@ -299,6 +417,34 @@ Si le nom d'hôte n'est pas prêt, la commande sort en erreur 1 avec
 `https` (`status` et `certificate` : `issuer`, `validTo`, `valid`, `error` ;
 ou `error`) et `ok`.
 
+### `status --drift` : Coolify correspond-il encore au manifeste ?
+
+```bash
+epsylon status --drift          # liste les écarts, code de sortie 0
+epsylon status --drift --strict # code 1 avec DRIFT_DETECTED s'il y en a
+```
+
+La commande lit l'application, ses variables, ses tâches planifiées, sa base
+et sa sauvegarde, et ne modifie rien. Elle signale :
+
+- les variables obligatoires d'`epsylon.yaml`, et celles que pose `deploy`
+  (`DATABASE_URL`…, `KV_PASSWORD`), absentes de l'application. Les noms
+  seulement : les valeurs ne sont jamais reprises dans le rapport. Les
+  variables ajoutées dans Coolify ne sont pas signalées, car Coolify ajoute les
+  siennes ;
+- `COOLIFY_DOMAIN` non rattaché, et les autres domaines rattachés dans
+  Coolify. Sans `COOLIFY_DOMAIN` dans l'environnement, les domaines sont
+  ignorés et le rapport le dit ;
+- les tâches cron manquantes, avec un autre planning ou conteneur, sans cron
+  dans `vercel.crons`, ou désactivées ;
+- la base absente ou publique, et la sauvegarde absente, modifiée ou
+  désactivée.
+
+`--json` les place dans `data.drift` (`items` : `kind`, `item`, `detail` ;
+`skipped`). Un `deploy` ultérieur corrige la plupart des écarts ; une tâche ou
+une sauvegarde désactivée le reste jusqu'à ce que vous la relanciez dans
+Coolify. `--strict` sert en CI, après la bascule.
+
 ## Bascule de la production
 
 `MIGRATION.md` se termine par une checklist « Cutover » construite à partir du
@@ -353,6 +499,6 @@ vert. Un workflow GitHub Actions à copier est dans
 La modification des enregistrements DNS (voir « Bascule de la production »
 pour les étapes), une source GitHub App et Dokploy sont hors de ce parcours. Epsylon ne copie pas non plus les données de la base : si Postgres est
 détecté, `MIGRATION.md` (« Copy the data ») donne les étapes `pg_dump` et
-`pg_restore` et un contrôle du nombre de lignes à faire vous-même. Le TLS est assuré par le proxy de Coolify,
+d'import et un contrôle du nombre de lignes à faire vous-même. Le TLS est assuré par le proxy de Coolify,
 qui termine `https://` pour `COOLIFY_DOMAIN`. Epsylon ne met pas ce proxy en
 place.

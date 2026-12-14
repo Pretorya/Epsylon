@@ -9,5 +9,7 @@ export {
   generateCompose,
   generateDockerFiles,
   generateDockerfile,
+  generateLocalCompose,
+  LOCAL_COMPOSE_RELATIVE_PATH,
 } from "./docker.js";
 export { generateMigration, generatePlanFiles, MIGRATION_RELATIVE_PATH } from "./migration.js";

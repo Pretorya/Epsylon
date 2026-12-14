@@ -129,6 +129,8 @@ describe("epsylon status", () => {
           createdAt: "2026-12-07T14:20:00Z",
         },
         crons: [],
+        database: null,
+        backup: null,
       },
     });
   });

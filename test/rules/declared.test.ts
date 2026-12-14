@@ -86,6 +86,41 @@ describe("declared evaluators", () => {
     ).toBe("pass");
   });
 
+  it("backups-eu: a backup kept by deploy makes a pass mixed (ADR-0011)", () => {
+    const definition = rule("backups-eu");
+    const managed = (destinationRegion: string | null) => {
+      const manifest = manifestWith({ hosting: { region: "FR" }, backup: { destinationRegion } });
+      manifest.target.coolify.backup = {
+        storage: "scw-fr",
+        schedule: "0 3 * * *",
+        retentionDays: 30,
+      };
+      return manifest;
+    };
+
+    const declared = backupsEu(
+      definition,
+      input(manifestWith({ hosting: { region: "FR" }, backup: { destinationRegion: "FR" } })),
+    );
+    expect(declared).toMatchObject({ outcome: "pass", evidence: "declared" });
+    expect(declared.message).toContain("declared");
+
+    const mixed = backupsEu(definition, input(managed("FR")));
+    expect(mixed).toMatchObject({ outcome: "pass", evidence: "mixed" });
+    expect(mixed.message).toContain("scw-fr");
+    expect(mixed).not.toHaveProperty("remediation");
+
+    // deploy refuses these, so the managed block does not upgrade them.
+    expect(backupsEu(definition, input(managed("us-east-1")))).toMatchObject({
+      outcome: "fail",
+      evidence: "declared",
+    });
+    const missing = backupsEu(definition, input(managed(null)));
+    expect(missing).toMatchObject({ outcome: "unverifiable", evidence: "declared" });
+    expect(missing.message).toContain("deploy refuses to sync the schedule");
+    expect(missing.remediation).toContain("target.coolify.backup");
+  });
+
   it("log-retention-bounded: null retention is unverifiable and a number passes", () => {
     const definition = rule("log-retention-bounded");
     expect(
@@ -182,10 +217,15 @@ describe("declared evaluators", () => {
     );
     expect(bind).toMatchObject({ outcome: "fail", evidence: "mixed" });
 
-    const appOnly = dataVolumesIdentified(
-      definition,
-      input(sampleManifest(), compose("services:\n  app:\n    image: node:22-alpine\n")),
-    );
+    const appOnlyCompose = compose("services:\n  app:\n    image: node:22-alpine\n");
+    // Postgres detected, not in the Compose file: its data is in the Coolify database (ADR-0011).
+    const managed = dataVolumesIdentified(definition, input(sampleManifest(), appOnlyCompose));
+    expect(managed).toMatchObject({ outcome: "pass", evidence: "mixed" });
+    expect(managed.message).toContain("standalone Coolify database");
+
+    const withoutPostgres = sampleManifest();
+    withoutPostgres.database.postgres.detected = false;
+    const appOnly = dataVolumesIdentified(definition, input(withoutPostgres, appOnlyCompose));
     expect(appOnly).toMatchObject({ outcome: "not_applicable", evidence: "mixed" });
   });
 

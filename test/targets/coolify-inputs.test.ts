@@ -8,6 +8,7 @@ import {
   gitRepositoryForDeployKey,
   gitRepositoryUrlForCreate,
   normalizeGitRepository,
+  plainHttpWarning,
   requireGitSource,
   selectUuid,
 } from "../../src/targets/coolify/inputs.js";
@@ -36,6 +37,22 @@ describe("Coolify API root", () => {
     expect(() => coolifyApiRoot("https://user:pass@coolify.example.com")).toThrow(
       DeployPrerequisiteError,
     );
+  });
+});
+
+describe("plain http warning", () => {
+  it("warns for http to another machine only, without changing the URL", () => {
+    expect(plainHttpWarning("http://203.0.113.7:8000")).toContain("http://203.0.113.7:8000");
+    expect(plainHttpWarning("http://coolify.example.com/api/v1")).toContain("clear text");
+    for (const url of [
+      "https://coolify.example.com",
+      "http://localhost:8000",
+      "http://127.0.0.1:8000",
+      "http://[::1]:8000",
+      "not a url",
+    ]) {
+      expect(plainHttpWarning(url)).toBeNull();
+    }
   });
 });
 
@@ -146,21 +163,25 @@ describe("deploy inputs", () => {
     expect(envs).toEqual([{ key: "API_TOKEN", value: "hunter2", is_shown_once: true }]);
   });
 
-  it("requires POSTGRES_PASSWORD when Postgres was detected and the manifest omitted it", () => {
+  it("leaves the connection variables to deploy when Postgres was detected (ADR-0011)", () => {
     const manifest = sampleManifest();
     manifest.database.postgres.detected = true;
-    expect(() => collectServiceEnv(manifest, { API_TOKEN: "hunter2" })).toThrow(
-      /POSTGRES_PASSWORD/,
+    manifest.database.postgres.hints.envVarNames = ["DATABASE_URL", "POSTGRES_URL", "PGHOST"];
+    manifest.environment.variables.push(
+      { name: "DATABASE_URL", required: true, secret: true },
+      { name: "POSTGRES_URL", required: true, secret: true },
     );
-    const envs = collectServiceEnv(manifest, {
-      API_TOKEN: "hunter2",
-      POSTGRES_PASSWORD: "db-secret",
-    });
-    expect(envs).toContainEqual({
-      key: "POSTGRES_PASSWORD",
-      value: "db-secret",
-      is_shown_once: true,
-    });
+    // Required in the manifest, but deploy sets them: not missing, not collected.
+    const envs = collectServiceEnv(manifest, { API_TOKEN: "hunter2" });
+    expect(envs.map((env) => env.key)).toEqual(["API_TOKEN"]);
+    expect(envs.map((env) => env.key)).not.toContain("POSTGRES_PASSWORD");
+
+    expect(() =>
+      collectServiceEnv(manifest, { API_TOKEN: "hunter2", DATABASE_URL: "postgres://x" }),
+    ).toThrow(/DATABASE_URL is set in the environment or --env-file/);
+    expect(() =>
+      collectServiceEnv(manifest, { API_TOKEN: "hunter2", PGHOST: "db", POSTGRES_URL: "u" }),
+    ).toThrow(/PGHOST, POSTGRES_URL are set/);
   });
 
   it("asks for an override when the token can see several projects", () => {

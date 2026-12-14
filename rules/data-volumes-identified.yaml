@@ -1,6 +1,6 @@
 id: data-volumes-identified
 severity: warning
-description: Persistent data volumes must be named in the Compose file.
+description: Persistent data must live in named Compose volumes or in the Coolify Postgres.
 remediation: Declare a named volume for database data in .epsylon/docker-compose.yml.
 evaluator: dataVolumesIdentified
 evidence: mixed

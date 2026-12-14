@@ -1,9 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
-import { COMPOSE_RELATIVE_PATH, DOCKERFILE_RELATIVE_PATH } from "../../generators/docker.js";
+import {
+  COMPOSE_RELATIVE_PATH,
+  DOCKERFILE_RELATIVE_PATH,
+  kvUrlNames,
+} from "../../generators/docker.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployPrerequisiteError } from "../errors.js";
+import { connectionVariableNames, rejectSuppliedConnectionValues } from "./database.js";
 
 /** Sent to Coolify as the application URL. Never written to the manifest. */
 export const COOLIFY_DOMAIN = "COOLIFY_DOMAIN";
@@ -69,6 +74,18 @@ export function resolveApiUrl(manifestUrl: string | null, envUrl: string | undef
   throw new DeployPrerequisiteError(
     "Set target.coolify.apiUrl or COOLIFY_URL. The manifest value wins when both are set.",
   );
+}
+
+/**
+ * `deploy` sends the API token and the application's secrets to this URL. Over plain http to
+ * another machine they cross the network unencrypted. `null` for https and for this machine.
+ */
+export function plainHttpWarning(apiUrl: string): string | null {
+  const url = URL.canParse(apiUrl) ? new URL(apiUrl) : null;
+  if (url?.protocol !== "http:" || /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(url.hostname)) {
+    return null;
+  }
+  return `the Coolify URL ${url.origin} is not encrypted: the API token and the application's secrets are sent in clear text. Set an https:// URL in Coolify (Settings) and in COOLIFY_URL or target.coolify.apiUrl, then replace the token.`;
 }
 
 export function requireToken(env: NodeJS.ProcessEnv): string {
@@ -264,15 +281,32 @@ export function readDeployFiles(cwd: string): DeployFiles {
 /**
  * Values come from the process environment. Secret names are marked `is_shown_once`.
  * `COOLIFY_TOKEN` is the API credential and is never copied onto the service.
- * Postgres compose files need `POSTGRES_PASSWORD` even when the manifest omitted it.
+ * With Postgres, the connection variables are `deploy`'s to set (ADR-0011): they are left out
+ * here, and a value for one of them in the environment stops the deploy.
  */
 export function collectServiceEnv(manifest: ManifestV1, env: NodeJS.ProcessEnv): ServiceEnv[] {
   const missing: string[] = [];
   const items: ServiceEnv[] = [];
-  const seen = new Set<string>();
+  const managed = new Set<string>();
+  if (manifest.database.postgres.detected) {
+    rejectSuppliedConnectionValues(manifest, env);
+    for (const name of connectionVariableNames(manifest)) {
+      managed.add(name);
+    }
+  }
+  // The generated Compose file points these at the Valkey service (#141).
+  const kvSupplied = kvUrlNames(manifest).filter((name) => {
+    managed.add(name);
+    return filledValue(env[name]);
+  });
+  if (kvSupplied.length > 0) {
+    throw new DeployPrerequisiteError(
+      `${kvSupplied.join(", ")} ${kvSupplied.length === 1 ? "is" : "are"} set in the environment, but the generated Compose file points ${kvSupplied.length === 1 ? "it" : "them"} at its Valkey service. Unset ${kvSupplied.length === 1 ? "it" : "them"} and deploy again.`,
+    );
+  }
 
   for (const variable of manifest.environment.variables) {
-    if (variable.name === "COOLIFY_TOKEN") {
+    if (variable.name === "COOLIFY_TOKEN" || managed.has(variable.name)) {
       continue;
     }
     const value = env[variable.name];
@@ -283,16 +317,6 @@ export function collectServiceEnv(manifest: ManifestV1, env: NodeJS.ProcessEnv):
       continue;
     }
     items.push({ key: variable.name, value, is_shown_once: variable.secret });
-    seen.add(variable.name);
-  }
-
-  if (manifest.database.postgres.detected && !seen.has("POSTGRES_PASSWORD")) {
-    const password = env.POSTGRES_PASSWORD;
-    if (password === undefined || password === "") {
-      missing.push("POSTGRES_PASSWORD");
-    } else {
-      items.push({ key: "POSTGRES_PASSWORD", value: password, is_shown_once: true });
-    }
   }
 
   if (missing.length > 0) {
@@ -301,6 +325,10 @@ export function collectServiceEnv(manifest: ManifestV1, env: NodeJS.ProcessEnv):
     );
   }
   return items;
+}
+
+function filledValue(value: string | undefined): boolean {
+  return value !== undefined && value !== "";
 }
 
 export function selectUuid(

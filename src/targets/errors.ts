@@ -5,6 +5,8 @@ export const DEPLOY_PREREQUISITE = "DEPLOY_PREREQUISITE";
 export const DEPLOY_FAILED = "DEPLOY_FAILED";
 
 export class DeployPrerequisiteError extends Error {
+  /** Coolify database created by this run before the failure (ADR-0011); the command saves it. */
+  databaseUuid?: string;
   readonly code = DEPLOY_PREREQUISITE;
   readonly serviceUuid?: string;
 
@@ -18,6 +20,8 @@ export class DeployPrerequisiteError extends Error {
 }
 
 export class DeployFailedError extends Error {
+  /** Coolify database created by this run before the failure (ADR-0011); the command saves it. */
+  databaseUuid?: string;
   readonly code = DEPLOY_FAILED;
   readonly serviceUuid?: string;
 

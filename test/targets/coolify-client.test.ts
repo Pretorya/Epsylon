@@ -154,9 +154,11 @@ describe("CoolifyClient envs and delete", () => {
     const envs = await clientWith({
       status: 200,
       body: JSON.stringify([
-        { key: "A", value: "1" },
+        { key: "A", value: "1", is_preview: false },
         { key: "SECRET", value: null },
         { value: "no key" },
+        // Coolify's preview copy of a variable whose production entry was deleted (#144).
+        { key: "GONE", value: "x", is_preview: true },
       ]),
     }).listEnvs("app1");
     expect(envs).toEqual([

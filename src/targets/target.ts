@@ -13,6 +13,79 @@ export interface TargetDeployInput {
    * it to both until it is removed from the other one. Off by default.
    */
   takeOverDomain?: boolean;
+  /**
+   * Create the standalone Postgres for an application deployed before 0.4, whose data is still
+   * in the Compose volume (ADR-0011). Off by default: `deploy` stops instead.
+   */
+  createDatabase?: boolean;
+}
+
+export interface DatabaseChange {
+  /** Saved in `target.coolify.databaseUuid`. */
+  uuid: string;
+  action: "created" | "unchanged";
+}
+
+export interface BackupChange {
+  /** The schedule Epsylon keeps (ADR-0011). */
+  uuid: string;
+  /** Uuid of the Coolify S3 storage it uploads to. */
+  storage: string;
+  schedule: string;
+  action: "created" | "updated" | "unchanged";
+  /** Uuids of second schedules to the same storage, deleted by this run. */
+  deleted: readonly string[];
+}
+
+export interface BackupStatus {
+  /** `null` when the storage or the schedule is not found in Coolify. */
+  uuid: string | null;
+  storage: string;
+  schedule: string | null;
+  enabled: boolean | null;
+  /** Newest execution, or `null` when it never ran. */
+  lastRun: {
+    status: string;
+    size: number | null;
+    createdAt: string | null;
+    /** S3 object key of the dump: the server path without its leading `/`, for a restore. */
+    key: string | null;
+  } | null;
+}
+
+/** One difference between `epsylon.yaml` and the Coolify application (#143). */
+export interface DriftItem {
+  kind:
+    | "variable-missing"
+    | "domain-missing"
+    | "domain-extra"
+    | "cron-missing"
+    | "cron-changed"
+    | "cron-extra"
+    | "cron-disabled"
+    | "database-missing"
+    | "database-public"
+    | "backup-invalid"
+    | "backup-missing"
+    | "backup-changed"
+    | "backup-disabled";
+  /** The variable name, hostname, cron path, uuid or storage concerned. Never a value. */
+  item: string;
+  detail: string;
+}
+
+export interface DriftReport {
+  items: readonly DriftItem[];
+  /** Checks that could not run, and why. */
+  skipped: readonly string[];
+}
+
+export interface DatabaseStatus {
+  uuid: string;
+  name: string;
+  /** Coolify's status, such as `running:healthy`, or `null`. */
+  status: string | null;
+  isPublic: boolean;
 }
 
 export interface TargetDeployResult {
@@ -35,6 +108,10 @@ export interface TargetDeployResult {
   domainConflicts: readonly string[];
   /** Scheduled tasks synced from `vercel.crons` (ADR-0009). Empty from `status`. */
   crons: CronSyncResult;
+  /** The standalone Postgres (ADR-0011), or `null` when Postgres was not detected or from `status`. */
+  database: DatabaseChange | null;
+  /** The backup schedule (ADR-0011), or `null` without `target.coolify.backup` or from `status`. */
+  backup: BackupChange | null;
 }
 
 export interface ServerHost {
@@ -100,6 +177,12 @@ export interface Target {
   serverHost(input: TargetDeployInput, applicationUuid: string): Promise<ServerHost>;
   /** Epsylon's scheduled tasks on the application, with their last run. */
   cronTasks(input: TargetDeployInput, applicationUuid: string): Promise<CronTaskStatus[]>;
+  /** The database in `target.coolify.databaseUuid`, or `null` when it is not set. */
+  database(input: TargetDeployInput): Promise<DatabaseStatus | null>;
+  /** Epsylon's backup schedule and its newest run, or `null` without a backup block or database. */
+  backup(input: TargetDeployInput): Promise<BackupStatus | null>;
+  /** Differences between the manifest and the application, read only (#143). */
+  drift(input: TargetDeployInput): Promise<DriftReport>;
   /** Read the state of one deployment started by `deploy`. */
   deploymentStatus(input: TargetDeployInput, deploymentUuid: string): Promise<DeploymentStatus>;
 }

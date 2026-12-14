@@ -97,6 +97,27 @@ describe("epsylon check --report", () => {
     expect(existsSync(join(cwd, "COMPLIANCE.md"))).toBe(false);
   });
 
+  it("shows backups-eu as mixed once deploy keeps the backup (#140)", async () => {
+    const cwd = await plannedFixture();
+    const manifestPath = join(cwd, "epsylon.yaml");
+    const text = readFileSync(manifestPath, "utf8")
+      .replace(
+        "compliance:\n  hosting:\n    region: null",
+        "compliance:\n  hosting:\n    region: FR\n  backup:\n    destinationRegion: FR",
+      )
+      .replace(
+        "applicationUuid: null",
+        "applicationUuid: null\n    backup:\n      storage: scw-fr\n      schedule: 0 3 * * *\n      retentionDays: 30",
+      );
+    writeFileSync(manifestPath, text, "utf8");
+
+    expect((await run("check", "--cwd", cwd, "--report")).exitCode).toBe(0);
+    const report = readFileSync(join(cwd, ".epsylon", "COMPLIANCE.md"), "utf8");
+    expect(report).toMatch(
+      /\| \[`backups-eu`\]\(#backups-eu\) \| warning \| [^|]+ \| Repository and declaration \|/,
+    );
+  });
+
   it("writes to a path relative to --cwd and reports it in JSON", async () => {
     const cwd = await plannedFixture();
     const result = await run("check", "--cwd", cwd, "--report", "docs/compliance.md", "--json");

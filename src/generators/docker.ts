@@ -3,13 +3,52 @@ import type { ManifestV1 } from "../manifest/schema.js";
 /** Generated artefacts live here so the repo root stays the manifest only. */
 export const DOCKERFILE_RELATIVE_PATH = ".epsylon/Dockerfile";
 export const COMPOSE_RELATIVE_PATH = ".epsylon/docker-compose.yml";
+/** Postgres for a local run, layered over the main file. Coolify never reads it (ADR-0011). */
+export const LOCAL_COMPOSE_RELATIVE_PATH = ".epsylon/docker-compose.local.yml";
 
 const NODE_IMAGE = "node:22-alpine";
 const BUN_IMAGE = "oven/bun:1.2-alpine";
-const POSTGRES_IMAGE = "postgres:16-alpine";
-const POSTGRES_USER = "epsylon";
-const POSTGRES_DB = "epsylon";
+/** Postgres image, user and database: the local Compose file and the Coolify database (ADR-0011). */
+export const POSTGRES_IMAGE = "postgres:16-alpine";
+export const POSTGRES_USER = "epsylon";
+export const POSTGRES_DB = "epsylon";
 const APP_PORT = "3000";
+
+/** Redis-compatible store generated for `@vercel/kv` (#141). */
+export const KV_SERVICE = "kv";
+export const KV_IMAGE = "valkey/valkey:8-alpine";
+/** Secret for the Valkey service; `deploy` generates it once when the application lacks it. */
+export const KV_PASSWORD = "KV_PASSWORD";
+const KV_PORT = "6379";
+/** URL the app reads; the password stays a Compose interpolation, never a value. */
+const KV_URL_VALUE = `redis://default:\${${KV_PASSWORD}}@${KV_SERVICE}:${KV_PORT}`;
+
+/**
+ * `plan` generates the Valkey service while `@vercel/kv` is in the manifest, or `KV_URL` is a
+ * variable. The second keeps it once the code moved to a Redis client and `@vercel/kv` left
+ * `package.json`: `init --update` keeps variables it no longer detects (ADR-0010).
+ */
+export function usesKv(manifest: ManifestV1): boolean {
+  return (
+    manifest.vercel.vendorServices.some((service) => service.package === "@vercel/kv") ||
+    manifest.environment.variables.some((variable) => variable.name === "KV_URL")
+  );
+}
+
+/**
+ * App variables that point at the Valkey service: `REDIS_URL` always, and `KV_URL` when the
+ * manifest has it (Vercel's Redis URL). The Upstash REST names are left alone: Valkey has no REST.
+ */
+export function kvUrlNames(manifest: ManifestV1): string[] {
+  if (!usesKv(manifest)) {
+    return [];
+  }
+  const names = new Set(["REDIS_URL"]);
+  if (manifest.environment.variables.some((variable) => variable.name === "KV_URL")) {
+    names.add("KV_URL");
+  }
+  return [...names].sort();
+}
 
 /** Next.js inlines these into the bundle during `next build`, so they must exist at build time. */
 const BUILD_TIME_PREFIX = "NEXT_PUBLIC_";
@@ -38,15 +77,20 @@ interface PackageManagerRecipe {
 }
 
 /**
- * Dockerfile and Compose for a Next.js app. Postgres is included only when the
- * manifest says it was detected. Secret values are never written: every sensitive
- * setting is a Compose interpolation such as `${POSTGRES_PASSWORD}`.
+ * Dockerfile and Compose for a Next.js app. On Coolify, Postgres is a standalone database that
+ * `deploy` keeps (ADR-0011), so the main Compose file has the app only; when Postgres was
+ * detected, a local file adds it for `docker compose`. Secret values are never written: every
+ * sensitive setting is a Compose interpolation such as `${POSTGRES_PASSWORD}`.
  */
 export function generateDockerFiles(manifest: ManifestV1): readonly GeneratedFile[] {
-  return [
+  const files: GeneratedFile[] = [
     { relativePath: DOCKERFILE_RELATIVE_PATH, contents: generateDockerfile(manifest) },
     { relativePath: COMPOSE_RELATIVE_PATH, contents: generateCompose(manifest) },
   ];
+  if (manifest.database.postgres.detected) {
+    files.push({ relativePath: LOCAL_COMPOSE_RELATIVE_PATH, contents: generateLocalCompose() });
+  }
+  return files;
 }
 
 export function generateDockerfile(manifest: ManifestV1): string {
@@ -100,9 +144,14 @@ CMD ["node", "server.js"]
 }
 
 export function generateCompose(manifest: ManifestV1): string {
-  const names = manifest.environment.variables.map((variable) => variable.name);
-  const environment = renderEnvironment(names, 6);
-  const postgres = manifest.database.postgres.detected;
+  const kv = usesKv(manifest);
+  const kvNames = new Set(kvUrlNames(manifest));
+  const names = [
+    ...new Set([...manifest.environment.variables.map((variable) => variable.name), ...kvNames]),
+  ].sort();
+  const environment = renderEnvironment(names, 6, (name) =>
+    kvNames.has(name) ? KV_URL_VALUE : `\${${name}}`,
+  );
   const buildArgs = buildTimeVariables(manifest);
 
   const app = [
@@ -117,24 +166,55 @@ export function generateCompose(manifest: ManifestV1): string {
     "    expose:",
     `      - "${APP_PORT}"`,
     environment,
-    postgres
-      ? ["    depends_on:", "      postgres:", "        condition: service_healthy"].join("\n")
+    kv
+      ? ["    depends_on:", `      ${KV_SERVICE}:`, "        condition: service_healthy"].join("\n")
       : "",
     "    restart: unless-stopped",
   ]
     .filter((line) => line !== "")
     .join("\n");
 
-  if (!postgres) {
+  const postgresNote = manifest.database.postgres.detected
+    ? "# On Coolify, Postgres is a standalone database kept by epsylon deploy (ADR-0011).\n# For a local run, add -f .epsylon/docker-compose.local.yml.\n"
+    : "";
+  if (!kv) {
     return `# Generated by epsylon. Do not put secrets in this file.
-services:
+${postgresNote}services:
 ${app}
 `;
   }
-
+  // No published port: only the app's Compose network reaches it, and it asks for a password
+  // because connect_to_docker_network also puts it on the destination network (ADR-0011).
   return `# Generated by epsylon. Do not put secrets in this file.
-services:
+${postgresNote}services:
 ${app}
+  ${KV_SERVICE}:
+    image: ${KV_IMAGE}
+    command: ["valkey-server", "--requirepass", "\${${KV_PASSWORD}}", "--appendonly", "yes"]
+    environment:
+      REDISCLI_AUTH: \${${KV_PASSWORD}}
+    volumes:
+      - kv-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  kv-data:
+`;
+}
+
+/** Postgres and the app's dependency on it, for `docker compose -f main -f local`. */
+export function generateLocalCompose(): string {
+  return `# Generated by epsylon. Local run only: Coolify reads docker-compose.yml, where Postgres
+# is a standalone Coolify database (ADR-0011). Do not put secrets in this file.
+services:
+  app:
+    depends_on:
+      postgres:
+        condition: service_healthy
   postgres:
     image: ${POSTGRES_IMAGE}
     environment:
@@ -154,17 +234,26 @@ volumes:
 `;
 }
 
-function renderEnvironment(names: readonly string[], indent: number): string {
-  return renderMapping("environment", names, indent);
+function renderEnvironment(
+  names: readonly string[],
+  indent: number,
+  value?: (name: string) => string,
+): string {
+  return renderMapping("environment", names, indent, value);
 }
 
 /** `key:` followed by `NAME: ${NAME}` lines. Values are Compose interpolations, never literals. */
-function renderMapping(key: string, names: readonly string[], indent: number): string {
+function renderMapping(
+  key: string,
+  names: readonly string[],
+  indent: number,
+  value: (name: string) => string = (name) => `\${${name}}`,
+): string {
   if (names.length === 0) {
     return "";
   }
   const pad = " ".repeat(indent);
-  const lines = names.map((name) => `${pad}${name}: \${${name}}`);
+  const lines = names.map((name) => `${pad}${name}: ${value(name)}`);
   return `${" ".repeat(indent - 2)}${key}:\n${lines.join("\n")}`;
 }
 

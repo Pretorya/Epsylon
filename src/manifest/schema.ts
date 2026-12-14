@@ -83,6 +83,15 @@ const complianceSchema = z.strictObject({
       retentionDays: z.number().int().nonnegative().nullable(),
     })
     .optional(),
+  /** Where the S3 bucket that replaces `@vercel/blob` is (#142). Added in 0.4. */
+  objectStorage: z
+    .strictObject({
+      region: z.string().min(1).nullable().meta({
+        description:
+          "Region of the bucket: an EU country code such as FR, or a provider region such as eu-west-3 or fr-par. null until the user sets it.",
+      }),
+    })
+    .optional(),
   encryption: z
     .strictObject({
       atRest: z
@@ -152,6 +161,28 @@ const targetSchema = z.strictObject({
     }),
     teamSlug: z.string().min(1).nullable(),
     applicationUuid: coolifyApplicationUuidSchema.nullable(),
+    /**
+     * Standalone Coolify Postgres kept by `deploy` (ADR-0011). Added in 0.4 and written by
+     * `deploy`; optional so earlier manifests stay valid with `schemaVersion` 1.
+     */
+    databaseUuid: coolifyApplicationUuidSchema.nullable().optional().meta({
+      description: "Coolify database uuid saved by deploy after it creates the Postgres database.",
+    }),
+    /** Backup schedule `deploy` keeps on the Coolify Postgres (ADR-0011). Added in 0.4. */
+    backup: z
+      .strictObject({
+        storage: z.string().min(1).meta({
+          description:
+            "A Coolify S3 storage, by name or uuid. Create it in Coolify; Epsylon never sees its secret.",
+        }),
+        schedule: z.string().min(1).meta({
+          description: "Five-field cron expression, in the Coolify server's time zone.",
+        }),
+        retentionDays: z.number().int().meta({
+          description: "How many days Coolify keeps the dumps in S3.",
+        }),
+      })
+      .optional(),
   }),
 });
 

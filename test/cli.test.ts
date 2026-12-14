@@ -36,7 +36,7 @@ describe("epsylon", () => {
       return command?.options.map((option) => option.long);
     };
 
-    expect(flags("init")).toEqual(["--json", "--force", "--cwd"]);
+    expect(flags("init")).toEqual(["--json", "--force", "--update", "--dry-run", "--cwd"]);
     expect(flags("plan")).toEqual(["--json", "--cwd"]);
     expect(flags("check")).toEqual(["--json", "--strict", "--cwd", "--report"]);
     expect(flags("deploy")).toEqual([
@@ -45,8 +45,9 @@ describe("epsylon", () => {
       "--wait",
       "--take-over-domain",
       "--env-file",
+      "--create-database",
       "--timeout",
     ]);
-    expect(flags("status")).toEqual(["--json", "--cwd", "--probe"]);
+    expect(flags("status")).toEqual(["--json", "--cwd", "--probe", "--drift", "--strict"]);
   });
 });
