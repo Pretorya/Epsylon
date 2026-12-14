@@ -6,12 +6,19 @@ import type { ManifestV1 } from "../../manifest/schema.js";
 import { loadThirdPartyCatalogue, type ThirdPartyPackage } from "../catalog.js";
 import { type RuleResult, ruleResult } from "../result.js";
 import type { RuleDefinition } from "../schema.js";
+import { isEuDestination } from "./declared.js";
 
 const COMPOSE_FILE = ".epsylon/docker-compose.yml";
+const DATABASE_IMAGE = /(^|\/)(postgres|pgvector|redis|valkey|keydb)(:|@|$)/;
 const PLAN_REMEDIATION = "Run epsylon plan.";
 
 const INTERPOLATION = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
-const CREDENTIAL_URL = /[a-z][a-z0-9+.-]*:\/\/[^\s/@'"]+:[^\s/@'"]+@/i;
+/** `scheme://user:password@`. A password that is only a `${NAME}` interpolation is not a value. */
+const CREDENTIAL_URL =
+  /[a-z][a-z0-9+.-]*:\/\/[^\s/@'"]+:(?!\$\{[A-Za-z_][A-Za-z0-9_]*\}@)[^\s/@'"]+@/i;
+/** A URL whose only credential is an interpolation, such as `redis://default:${KV_PASSWORD}@kv`. */
+const INTERPOLATED_CREDENTIAL_URL =
+  /^[a-z][a-z0-9+.-]*:\/\/[^\s/@'"]*:\$\{[A-Za-z_][A-Za-z0-9_]*\}@[^\s'"]+$/i;
 const ASSIGNMENT = /^\s*(?:export\s+)?["']?([A-Za-z_][A-Za-z0-9_]*)["']?\s*[:=]\s*(.*?)\s*$/;
 const NON_SECRET_ATTRIBUTE = /_(USER|USERNAME|DB|DATABASE|HOST|PORT|SCHEMA)$/i;
 const NON_SECRET_NAME = /^(PGHOST|PGPORT|PGUSER|PGDATABASE)$/i;
@@ -98,6 +105,13 @@ export function databaseNotPublic(rule: RuleDefinition, input: EvaluationInput):
     isDatabaseService(name, service.image),
   );
   if (databases.length === 0) {
+    if (input.manifest.database.postgres.detected) {
+      return ruleResult(
+        rule,
+        "pass",
+        "Postgres runs as a standalone Coolify database that epsylon deploy creates with is_public false (ADR-0011).",
+      );
+    }
     return ruleResult(rule, "not_applicable", "No database service in the Compose file.");
   }
 
@@ -128,14 +142,48 @@ export function thirdPartyDataEu(rule: RuleDefinition, input: EvaluationInput): 
   const dependencies = dependencyNames(value);
   const catalogue = input.catalogue ?? loadThirdPartyCatalogue();
   const found = catalogue.filter((entry) => dependencies.has(entry.name));
+  const storage = objectStorageNote(input.manifest);
+  if (storage.outsideEu) {
+    return ruleResult(rule, "fail", `${storage.text}`);
+  }
+  const suffix = storage.text === "" ? "" : ` ${storage.text}`;
   if (found.length === 0) {
-    return ruleResult(rule, "pass", "No catalogued third-party data services in package.json.");
+    return ruleResult(
+      rule,
+      "pass",
+      `No catalogued third-party data services in package.json.${suffix}`,
+    );
   }
   const listed = found
     .map((entry) => `${entry.name} (${entry.category})`)
     .sort()
     .join(", ");
-  return ruleResult(rule, "fail", `Third-party data services: ${listed}.`);
+  return ruleResult(rule, "fail", `Third-party data services: ${listed}.${suffix}`);
+}
+
+/**
+ * The bucket that replaces `@vercel/blob` (#142), from `compliance.objectStorage.region`. Empty
+ * when the manifest has no such block.
+ */
+function objectStorageNote(manifest: EvaluationInput["manifest"]): {
+  text: string;
+  outsideEu: boolean;
+} {
+  const objectStorage = manifest.compliance.objectStorage;
+  if (objectStorage === undefined) {
+    return { text: "", outsideEu: false };
+  }
+  const region = objectStorage.region;
+  if (region === null) {
+    return {
+      text: "Object storage region is not declared (compliance.objectStorage.region).",
+      outsideEu: false,
+    };
+  }
+  if (!isEuDestination(region)) {
+    return { text: `Object storage region ${region} is not in the EU.`, outsideEu: true };
+  }
+  return { text: `Object storage is declared in ${region}, in the EU.`, outsideEu: false };
 }
 
 function missingArtefacts(rule: RuleDefinition): RuleResult {
@@ -179,7 +227,13 @@ function isPlaintextSecret(name: string, rawValue: string): boolean {
     return false;
   }
   const value = unquote(rawValue.trim());
-  if (value === "" || value === "null" || value === "~" || INTERPOLATION.test(value)) {
+  if (
+    value === "" ||
+    value === "null" ||
+    value === "~" ||
+    INTERPOLATION.test(value) ||
+    INTERPOLATED_CREDENTIAL_URL.test(value)
+  ) {
     return false;
   }
   return true;
@@ -306,11 +360,12 @@ function labelText(labels: unknown): string {
   return "";
 }
 
+/** Postgres, and the Redis-compatible stores (the generated `kv` Valkey service, #141). */
 function isDatabaseService(name: string, image: string | undefined): boolean {
-  if (/^(postgres|postgresql|db)$/i.test(name)) {
+  if (/^(postgres|postgresql|db|kv|redis|valkey)$/i.test(name)) {
     return true;
   }
-  return image !== undefined && /(^|\/)(postgres|pgvector)(:|@|$)/.test(image);
+  return image !== undefined && DATABASE_IMAGE.test(image);
 }
 
 function dependencyNames(value: unknown): Set<string> {

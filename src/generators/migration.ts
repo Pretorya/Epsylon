@@ -1,6 +1,14 @@
 import type { ManifestV1 } from "../manifest/schema.js";
 import { cutoverSection } from "./cutover.js";
-import { buildTimeVariables, type GeneratedFile, generateDockerFiles } from "./docker.js";
+import {
+  buildTimeVariables,
+  type GeneratedFile,
+  generateDockerFiles,
+  KV_IMAGE,
+  KV_PASSWORD,
+  KV_SERVICE,
+  kvUrlNames,
+} from "./docker.js";
 import { postgresCopySection } from "./postgres-copy.js";
 import {
   convertRouting,
@@ -57,7 +65,7 @@ The Dockerfile expects \`output: "standalone"\` in \`next.config\`.
 ${vendorSection(
   blocking,
   "These packages block the migration until they are replaced.",
-  blockingGuidance,
+  (packageName) => blockingGuidance(packageName, manifest),
 )}
 ## Advisory vendor services
 
@@ -72,7 +80,7 @@ ${environmentSection(manifest)}
 ## Copy the data
 
 ${postgresCopySection(manifest)}
-## Cron jobs
+${moveDatabaseSection(manifest)}${restoreSection(manifest)}${objectStorageSection(manifest)}## Cron jobs
 
 ${cronSection(manifest)}
 ## Edge and middleware
@@ -92,10 +100,233 @@ ${routingSection(manifest)}
 ${cutoverSection(manifest)}
 ## Local run
 
-From the repository root, with secret values in the environment and not in the generated files:
+${localRunSection(manifest)}`;
+}
+
+/**
+ * For an application deployed before 0.4 with Postgres in its Compose file (ADR-0011): `deploy`
+ * stops until this is done. Empty otherwise.
+ */
+function moveDatabaseSection(manifest: ManifestV1): string {
+  const coolify = manifest.target.coolify;
+  if (
+    !manifest.database.postgres.detected ||
+    coolify.applicationUuid === null ||
+    (coolify.databaseUuid ?? null) !== null
+  ) {
+    return "";
+  }
+  const uuid = coolify.applicationUuid;
+  const dump = `/var/lib/docker/volumes/${uuid}_postgres-data/_data/epsylon-move.dump`;
+  const dbUuid = coolify.databaseUuid ?? "<target.coolify.databaseUuid>";
+  return `## Move Postgres out of the Compose file
+
+Coolify application \`${uuid}\` was deployed by epsylon 0.3 or earlier, with Postgres inside its Compose file. Since 0.4, Postgres is a standalone Coolify database that Coolify can back up and restore (ADR-0011), and \`epsylon deploy\` stops until you move the data. These steps need no shell on the server. Steps 3 and 4 are a maintenance window: the app runs on an empty database in between.
+
+1. **Dump the running database into its volume.** In Coolify, open the application, then Scheduled Tasks, and add a task (disabled, any frequency) that runs in the \`postgres\` container:
+
+   \`\`\`bash
+   pg_dump -U ${"epsylon"} -d ${"epsylon"} --format=custom --no-owner --no-privileges --file=/var/lib/postgresql/data/epsylon-move.dump
+   \`\`\`
+
+   Run it once (Execute Now) and check that the run succeeded. The dump is now in the \`postgres-data\` volume, which stays on the server after step 3.
+2. **Generate and push.** \`epsylon plan\`, commit \`.epsylon/\`, push. The Compose file no longer has Postgres.
+3. **Create the database.** \`epsylon deploy --create-database --wait\` creates it, sets \`DATABASE_URL\` on the application and saves \`target.coolify.databaseUuid\`. Rerun \`epsylon plan\` so this file shows the uuid.
+4. **Import the dump from the volume.** With \`COOLIFY_URL\` and a \`COOLIFY_TOKEN\` that has the deploy ability (the file is outside the database's backup folder, so Coolify also needs the token's team to allow it):
+
+   \`\`\`bash
+   DB_UUID=${dbUuid}
+   curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" -H "Content-Type: application/json" -d '{"source":"server","path":"${dump}","replace_existing":true}' "$COOLIFY_URL/api/v1/databases/$DB_UUID/imports"
+   \`\`\`
+
+   The call answers with a \`status_url\`; \`GET\` it until \`status\` is \`finished\` with \`exit_code\` 0. The path assumes Docker's default data directory; with another one, adjust it. Without API access, copy the file off the server and use Import backup in Coolify, as in "Copy the data".
+5. **Check, then clean up.** Compare row counts as in "Copy the data", step 3. Once the app works: delete the dump task, the \`POSTGRES_PASSWORD\` variable of the application (the Compose file no longer uses it), and the old \`postgres-data\` volume (Persistent Storage), which still holds the dump.
+
+`;
+}
+
+/** "Restore a backup" (ADR-0011), with Postgres only. */
+function restoreSection(manifest: ManifestV1): string {
+  if (!manifest.database.postgres.detected) {
+    return "";
+  }
+  const backup = manifest.target.coolify.backup;
+  const schedule =
+    backup === undefined
+      ? `No backup is configured. Add a \`target.coolify.backup\` block to \`epsylon.yaml\` and \`epsylon deploy\` keeps a Coolify backup schedule that dumps the database to an S3 storage in the EU:
+
+\`\`\`yaml
+target:
+  coolify:
+    backup:
+      storage: <name or uuid of a Coolify S3 storage>
+      schedule: "0 3 * * *"
+      retentionDays: 30
+compliance:
+  backup:
+    destinationRegion: FR
+\`\`\`
+
+Create the storage in Coolify first (Storages): Epsylon never sees its keys. The schedule runs in the Coolify server's time zone.`
+      : `\`epsylon deploy\` keeps a Coolify backup schedule (\`${backup.schedule}\`) that dumps the database to the S3 storage \`${backup.storage}\` and keeps the dumps ${backup.retentionDays} days. \`epsylon status\` shows the last run.`;
+  return `## Restore a backup
+
+${schedule}
+
+To restore, pick a dump: \`epsylon status --json\` gives the newest in \`data.backup.lastRun.key\`, and Coolify lists the others under the database's backups. Restoring replaces the current data. Then either:
+
+- in Coolify, open the database, then Import backup, choose S3, the storage and the file; or
+- through the API, with \`COOLIFY_URL\` and a \`COOLIFY_TOKEN\` that has the deploy ability:
+
+\`\`\`bash
+DB_UUID=${manifest.target.coolify.databaseUuid ?? "<target.coolify.databaseUuid>"}
+STORAGE_UUID=<uuid of the S3 storage>
+DUMP_PATH=<data.backup.lastRun.key>
+curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" -H "Content-Type: application/json" -d "{\\"source\\":\\"s3\\",\\"s3_storage_uuid\\":\\"$STORAGE_UUID\\",\\"path\\":\\"$DUMP_PATH\\",\\"replace_existing\\":true}" "$COOLIFY_URL/api/v1/databases/$DB_UUID/imports"
+\`\`\`
+
+The call answers with a \`status_url\`; \`GET\` it until \`status\` is \`finished\` with \`exit_code\` 0.
+
+`;
+}
+
+/** `@vercel/blob` to an S3-compatible bucket in the EU (#142). Empty without the package. */
+function objectStorageSection(manifest: ManifestV1): string {
+  if (!manifest.vercel.vendorServices.some((service) => service.package === "@vercel/blob")) {
+    return "";
+  }
+  const region = manifest.compliance.objectStorage?.region ?? null;
+  const declared =
+    region === null
+      ? "Set `compliance.objectStorage.region` in `epsylon.yaml` to the bucket's region (`FR`, `fr-par`, `eu-west-3`…): `check` reports it under `third-party-data-eu`, and fails a region outside the EU."
+      : `\`compliance.objectStorage.region\` says the bucket is in \`${region}\`; \`check\` reports it under \`third-party-data-eu\`.`;
+  return `## Object storage
+
+\`@vercel/blob\` stores files on Vercel's infrastructure, outside your EU hosting. Move them to an S3-compatible bucket at an EU provider (Scaleway, OVHcloud, Exoscale, Hetzner…). Epsylon does not create the bucket or copy the files.
+
+### Variables
+
+\`epsylon init\` declared these names; set them in Coolify or pass them with \`--env-file\`:
+
+| Name | Value | Secret |
+| --- | --- | --- |
+| \`S3_ENDPOINT\` | The provider's S3 endpoint, such as \`https://s3.fr-par.scw.cloud\` | no |
+| \`S3_REGION\` | The bucket's region, such as \`fr-par\` | no |
+| \`S3_BUCKET\` | The bucket name | no |
+| \`S3_PUBLIC_URL\` | Base URL of public files: the bucket URL or a CDN in front of it | no |
+| \`S3_ACCESS_KEY_ID\` | An access key limited to this bucket | yes |
+| \`S3_SECRET_ACCESS_KEY\` | Its secret | yes |
+
+${declared} Remove \`BLOB_READ_WRITE_TOKEN\` from \`epsylon.yaml\` once the code no longer reads it.
+
+### Replace the calls
+
+With \`@aws-sdk/client-s3\` (and \`@aws-sdk/s3-request-presigner\` for private files):
+
+| \`@vercel/blob\` | S3 |
+| --- | --- |
+| \`put(pathname, body, { access: "public" })\` | \`PutObjectCommand\` with \`Key\`, \`Body\`, \`ContentType\` and \`ACL: "public-read"\`; the public URL is \`\${S3_PUBLIC_URL}/\${key}\` |
+| \`del(url)\` | \`DeleteObjectCommand\` with the key (the URL's path without the leading \`/\`) |
+| \`list({ prefix, cursor })\` | \`ListObjectsV2Command\` with \`Prefix\` and \`ContinuationToken\` |
+| \`head(url)\` | \`HeadObjectCommand\` |
+| \`addRandomSuffix\` (default) | Add the suffix to the key yourself, or overwrites replace files |
+| Private files | No \`ACL\`, and \`getSignedUrl\` to hand out a time-limited URL |
+
+\`\`\`ts
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+
+const s3 = new S3Client({
+  endpoint: process.env.S3_ENDPOINT,
+  region: process.env.S3_REGION,
+  credentials: {
+    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "",
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "",
+  },
+});
+
+export async function put(key: string, body: Buffer, contentType: string): Promise<string> {
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: process.env.S3_BUCKET,
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+      ACL: "public-read",
+    }),
+  );
+  return \`\${process.env.S3_PUBLIC_URL}/\${key}\`;
+}
+\`\`\`
+
+**Public reads.** A new bucket is private, and so is each object in it unless the upload says otherwise: without \`ACL: "public-read"\`, \`\${S3_PUBLIC_URL}/\${key}\` answers 403. If the provider refuses ACLs (an AWS bucket with Object Ownership set to "Bucket owner enforced"), drop the \`ACL\` and add a bucket policy that allows \`s3:GetObject\` on the public prefix instead. At Scaleway, \`S3_PUBLIC_URL\` is \`https://<bucket>.s3.<region>.scw.cloud\`.
+
+Remove \`@vercel/blob\` from \`package.json\` when the code no longer imports it.
+
+### Copy the files
+
+From a machine with the Vercel token and the new keys, list the blobs and copy each one, keeping its pathname as the key:
+
+\`\`\`ts
+// copy-blobs.mts: run with BLOB_READ_WRITE_TOKEN and the S3_* variables set.
+// Copies are private. Set COPY_PUBLIC=1 only when every file in the store may be public.
+import { list } from "@vercel/blob";
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+
+const s3 = new S3Client({
+  endpoint: process.env.S3_ENDPOINT,
+  region: process.env.S3_REGION,
+  credentials: {
+    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "",
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "",
+  },
+});
+const access = process.env.COPY_PUBLIC === "1" ? { ACL: "public-read" as const } : {};
+let cursor: string | undefined;
+do {
+  const page = await list({ cursor, limit: 1000 });
+  for (const blob of page.blobs) {
+    const response = await fetch(blob.downloadUrl);
+    if (!response.ok) {
+      throw new Error(\`\${blob.pathname}: download answered \${response.status}\`);
+    }
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: process.env.S3_BUCKET,
+        Key: blob.pathname,
+        Body: Buffer.from(await response.arrayBuffer()),
+        ContentType: response.headers.get("content-type") ?? undefined,
+        ...access,
+      }),
+    );
+  }
+  cursor = page.hasMore ? page.cursor : undefined;
+} while (cursor !== undefined);
+\`\`\`
+
+The copies are private by default, so a file that was private on Vercel does not become public. For a store whose files are all public, run it with \`COPY_PUBLIC=1\`: without it, \`S3_PUBLIC_URL\` answers 403 for them. With both kinds, copy them in two runs, using \`list({ prefix })\`. The script stops at the first file it cannot download; run it again from the start.
+
+Freeze uploads first, as for the database, and copy again what changed before the cutover.
+
+**Stored URLs.** Rows that keep a blob URL (\`https://<store>.public.blob.vercel-storage.com/...\`) still point at Vercel. Rewrite them to \`S3_PUBLIC_URL\` once the files are copied, for example with an \`UPDATE ... SET url = replace(url, '<old base>', '<new base>')\` per column.
+
+`;
+}
+
+function localRunSection(manifest: ManifestV1): string {
+  if (!manifest.database.postgres.detected) {
+    return `From the repository root, with secret values in the environment and not in the generated files:
 
 \`\`\`bash
 docker compose --project-directory . -f .epsylon/docker-compose.yml up --build
+\`\`\`
+`;
+  }
+  return `From the repository root, with secret values in the environment and not in the generated files. \`.epsylon/docker-compose.local.yml\` adds the Postgres service that Coolify runs as a standalone database:
+
+\`\`\`bash
+read -rsp 'Local Postgres password: ' POSTGRES_PASSWORD && echo && export POSTGRES_PASSWORD
+printf -v DATABASE_URL 'postgres://epsylon%s@postgres:5432/epsylon' ":$POSTGRES_PASSWORD" && export DATABASE_URL
+docker compose --project-directory . -f .epsylon/docker-compose.yml -f .epsylon/docker-compose.local.yml up --build
 \`\`\`
 `;
 }
@@ -119,17 +350,49 @@ ${guidance(service.package)}
   return `${intro}\n\n${blocks.join("\n")}`;
 }
 
-function blockingGuidance(packageName: string): string {
+function blockingGuidance(packageName: string, manifest: ManifestV1): string {
   switch (packageName) {
     case "@vercel/kv":
-      return "Replace it with a Redis-compatible store the Coolify app can reach. Remove the package before deploy.";
+      return kvGuidance(manifest);
     case "@vercel/blob":
-      return "Replace it with S3-compatible object storage. Remove the package before deploy.";
+      return 'Replace it with S3-compatible object storage in the EU: see "Object storage" below.';
     case "@vercel/postgres":
-      return "Point the app at the Compose Postgres service or another Postgres URL. Remove the package before deploy.";
+      return "Point the app at `DATABASE_URL`, which `epsylon deploy` sets for the Coolify Postgres it creates. Remove the package before deploy.";
     default:
       return "Replace this package before deploy. No specific replacement is recorded.";
   }
+}
+
+/** `@vercel/kv` and the generated Valkey service (#141). */
+function kvGuidance(manifest: ManifestV1): string {
+  const urls = kvUrlNames(manifest)
+    .map((name) => `\`${name}\``)
+    .join(" and ");
+  const rest = manifest.environment.variables
+    .map((variable) => variable.name)
+    .filter((name) => name.startsWith("KV_REST_API_"));
+  const restLine =
+    rest.length === 0
+      ? ""
+      : ` Then remove ${rest.map((name) => `\`${name}\``).join(", ")} from \`environment.variables\` in \`epsylon.yaml\`: Valkey has no REST API, and \`deploy\` would ask for their values.`;
+  return `\`plan\` adds a Valkey service (\`${KV_SERVICE}\`, \`${KV_IMAGE}\`, Redis-compatible) to \`.epsylon/docker-compose.yml\`: no published port, a password, data in the \`kv-data\` volume with append-only persistence. It sets ${urls} on the app to \`redis://default:\${KV_PASSWORD}@${KV_SERVICE}:6379\`. \`epsylon deploy\` generates \`${KV_PASSWORD}\` once and keeps it in Coolify; set it in the shell only to choose it yourself. Do not set ${urls} yourself.
+
+**Replace the client.** \`@vercel/kv\` talks to Upstash over REST, which Valkey does not have. Use a Redis client with \`REDIS_URL\`, for example \`redis\` (node-redis):
+
+\`\`\`ts
+// Before
+import { kv } from "@vercel/kv";
+await kv.set("visits", 1);
+
+// After
+import { createClient } from "redis";
+const kv = await createClient({ url: process.env.REDIS_URL }).connect();
+await kv.set("visits", 1);
+\`\`\`
+
+\`@vercel/kv\` stores JSON and decodes it on read; a Redis client returns strings, so wrap objects with \`JSON.stringify\` and \`JSON.parse\`. Remove \`@vercel/kv\` from \`package.json\`, and keep \`KV_URL\` in \`epsylon.yaml\`: once the package is gone, that name is what keeps the Valkey service in the Compose file (\`epsylon init --update\` keeps it).${restLine}
+
+**Copy the keys if they matter.** Most KV data is cache, sessions or rate limits and rebuilds on its own. Epsylon does not copy keys. To keep them, run a copy (\`redis-cli --scan\` with \`DUMP\` and \`RESTORE\`, or a Redis replication tool) from a container on the Coolify server: the \`${KV_SERVICE}\` service has no public port, and the source is the Upstash URL in \`KV_URL\` on Vercel, over TLS. Freeze writes first, as for the database.`;
 }
 
 function advisoryGuidance(packageName: string): string {
@@ -182,7 +445,7 @@ function environmentSection(manifest: ManifestV1): string {
   if (manifest.database.postgres.detected) {
     lines.push(
       "",
-      "Compose Postgres uses the user `epsylon`, the database `epsylon`, and `POSTGRES_PASSWORD` from the environment. Point `DATABASE_URL` at host `postgres` port `5432` on the Compose network. Do not publish the database port.",
+      'On Coolify, `epsylon deploy` creates the Postgres database and sets `DATABASE_URL` (and the other connection names it detected) on the application: do not set them yourself. For a local run, see "Local run".',
     );
   }
   return `${lines.join("\n")}\n`;

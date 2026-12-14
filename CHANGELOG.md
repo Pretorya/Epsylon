@@ -2,6 +2,34 @@
 
 All notable changes to the published npm package are documented here.
 
+## [0.4.0] - 2026-12-14
+
+After the cutover: Postgres becomes a Coolify database that is backed up to S3 in the EU, `init --update` refreshes a manifest without losing it, `@vercel/kv` and `@vercel/blob` get a migration path, and `status --drift` shows what changed in Coolify. Checked on a live Coolify ([#144](https://github.com/Pretorya/Epsylon/issues/144)).
+
+**Upgrading an application that has Postgres needs a data move**: see Changed, and the [upgrade notes](docs/release/0.4.0.md#upgrade-notes).
+
+### Added
+
+- **`epsylon init --update`** ([ADR-0010](docs/adr/0010-init-update-manifest-merge.md)) merges a new detection into `epsylon.yaml` and keeps `target`, `compliance`, the project name, your variables and the comments outside the lists it rewrites. `--dry-run` prints the changes only.
+- **Postgres backups.** With a `target.coolify.backup` block (`storage`, `schedule`, `retentionDays`), `deploy` keeps a Coolify backup schedule to an S3 storage you created. It refuses a destination outside the EU. `status` shows the last run, and `MIGRATION.md` gains "Restore a backup".
+- **Valkey for `@vercel/kv`.** `plan` adds a private `kv` service to the Compose file and points `REDIS_URL` (and `KV_URL` when the manifest has it) at it. `deploy` generates its password once.
+- **Object storage for `@vercel/blob`.** `init` declares the `S3_*` variables and `compliance.objectStorage.region`; `MIGRATION.md` maps the calls to S3 and gives a copy script, private by default.
+- **`status --drift`** lists what differs between `epsylon.yaml` and Coolify: missing variables, domains, cron tasks, the database and its backup. With `--strict` it exits 1 with `DRIFT_DETECTED`.
+- `deploy` warns when the Coolify URL is `http://` to another machine: the token and the secrets are then sent in clear text.
+
+### Changed
+
+- **Postgres is a standalone Coolify database** ([ADR-0011](docs/adr/0011-postgres-standalone-database-and-backups.md)) instead of a service in the Compose file. `deploy` creates it, not public, generates its password, sets `DATABASE_URL` and the other detected connection variables, and saves `target.coolify.databaseUuid`.
+- **An application deployed by 0.1 to 0.3 with Postgres stops `deploy`** until you pass `--create-database`. Follow "Move Postgres out of the Compose file" in `MIGRATION.md`; it needs no shell on the server.
+- With a detected Postgres, a connection variable such as `DATABASE_URL` set in the shell stops `deploy`; in an `--env-file` it is ignored and listed. `POSTGRES_PASSWORD` is no longer needed on Coolify.
+- `plan` writes `.epsylon/docker-compose.local.yml`, which adds Postgres for a local run.
+- `backups-eu` passes with evidence `mixed` when `deploy` keeps the backup. `third-party-data-eu` also lists `@vercel/blob`. EU regions that start with a country code, such as `fr-par` or `nl-ams`, are accepted.
+
+### Compatibility
+
+- `schemaVersion` stays 1 and manifests from 0.1 to 0.3 stay valid. Epsylon 0.3 rejects a manifest with `databaseUuid`, `backup` or `objectStorage`.
+- An external Postgres is not supported by `deploy` when Postgres is detected.
+
 ## [0.3.0] - 2026-12-08
 
 From a first deploy to the production cutover: Vercel crons become Coolify scheduled tasks, `vercel.json` routing is converted for `next.config`, values can come from a dotenv file, `MIGRATION.md` gives the Postgres copy and DNS cutover steps, and `status --probe` checks a hostname. Checked end to end on a live Coolify ([#119](https://github.com/Pretorya/Epsylon/issues/119)).
@@ -89,6 +117,7 @@ First usable release for migrating a Vercel-style Next.js app to Coolify on sove
 - Normalize duplicated `EPSYLON_GIT_REPOSITORY` values.
 - Send GitHub `owner/repo` slug to Coolify to avoid doubled clone URLs.
 
+[0.4.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.2.0
 [0.1.1]: https://github.com/Pretorya/Epsylon/releases/tag/v0.1.1

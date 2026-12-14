@@ -78,15 +78,38 @@ export function hostingRegionEu(rule: RuleDefinition, input: EvaluationInput): R
   return ruleResult(rule, "pass", `Hosting region ${region} is an EU member state.`);
 }
 
+/**
+ * Declared by default. With `target.coolify.backup`, `deploy` keeps the schedule and refuses to
+ * sync it to a non-EU region (ADR-0011), so a pass rests on more than the declaration: `mixed`.
+ * `check` stays offline and does not ask Coolify whether the schedule exists.
+ */
 export function backupsEu(rule: RuleDefinition, input: EvaluationInput): RuleResult {
   const destination = input.manifest.compliance.backup?.destinationRegion;
+  const managed = input.manifest.target.coolify.backup;
   if (destination === undefined || destination === null) {
-    return ruleResult(rule, "unverifiable", "compliance.backup.destinationRegion is not set.");
+    const message =
+      managed === undefined
+        ? "compliance.backup.destinationRegion is not set."
+        : "target.coolify.backup is set, but compliance.backup.destinationRegion is not: deploy refuses to sync the schedule.";
+    return ruleResult(rule, "unverifiable", message);
   }
   if (!isEuDestination(destination)) {
     return ruleResult(rule, "fail", `Backup destination ${destination} is not in the EU.`);
   }
-  return ruleResult(rule, "pass", `Backup destination ${destination} is in the EU.`);
+  if (managed === undefined) {
+    return ruleResult(
+      rule,
+      "pass",
+      `Backup destination ${destination} is in the EU (declared; no target.coolify.backup, so epsylon does not manage the schedule).`,
+    );
+  }
+  return ruleResult(
+    rule,
+    "pass",
+    `epsylon deploy keeps a backup schedule (${managed.schedule}) to Coolify S3 storage ${managed.storage}, declared in ${destination}, in the EU.`,
+    undefined,
+    "mixed",
+  );
 }
 
 export function logRetentionBounded(rule: RuleDefinition, input: EvaluationInput): RuleResult {
@@ -131,7 +154,15 @@ export function dataVolumesIdentified(rule: RuleDefinition, input: EvaluationInp
   if (compose.status !== "ok") {
     return ruleResult(rule, "unverifiable", compose.message, PLAN_REMEDIATION);
   }
+  const managedPostgres = input.manifest.database.postgres.detected;
   if (compose.databases.length === 0 && compose.namedVolumes.length === 0) {
+    if (managedPostgres) {
+      return ruleResult(
+        rule,
+        "pass",
+        "Postgres data is in the volume of the standalone Coolify database kept by epsylon deploy (ADR-0011).",
+      );
+    }
     return ruleResult(rule, "not_applicable", "No data service or named volume to identify.");
   }
   const unnamed = compose.databases.filter((service) => !service.hasNamedVolume);
@@ -140,11 +171,23 @@ export function dataVolumesIdentified(rule: RuleDefinition, input: EvaluationInp
     return ruleResult(rule, "fail", `Database service without a named volume: ${names}.`);
   }
   const listed = compose.namedVolumes.join(", ");
-  return ruleResult(rule, "pass", `Named data volume: ${listed}.`);
+  const postgresNote =
+    managedPostgres && compose.databases.length === 0
+      ? " Postgres data is in the standalone Coolify database volume."
+      : "";
+  return ruleResult(rule, "pass", `Named data volume: ${listed}.${postgresNote}`);
 }
 
-function isEuDestination(value: string): boolean {
+/**
+ * An EU member state code, a region name starting with `eu-` or `europe`, or a provider region
+ * that starts with an EU country code (`fr-par`, `nl-ams`, `pl-waw`, `de-fra`).
+ */
+export function isEuDestination(value: string): boolean {
   if (EU_MEMBERS.has(value.toUpperCase())) {
+    return true;
+  }
+  const country = /^([a-z]{2})-/i.exec(value)?.[1];
+  if (country !== undefined && EU_MEMBERS.has(country.toUpperCase())) {
     return true;
   }
   return /^(eu-|europe)/i.test(value);
@@ -203,15 +246,18 @@ function volumeNames(volumes: unknown): string[] {
   return Object.keys(volumes);
 }
 
+/** Postgres, and the Redis-compatible stores (the generated `kv` Valkey service, #141). */
 function isDatabaseService(name: string, service: unknown): boolean {
-  if (/^(postgres|postgresql|db)$/i.test(name)) {
+  if (/^(postgres|postgresql|db|kv|redis|valkey)$/i.test(name)) {
     return true;
   }
   if (typeof service !== "object" || service === null) {
     return false;
   }
   const image = (service as { image?: unknown }).image;
-  return typeof image === "string" && /(^|\/)(postgres|pgvector)(:|@|$)/.test(image);
+  return (
+    typeof image === "string" && /(^|\/)(postgres|pgvector|redis|valkey|keydb)(:|@|$)/.test(image)
+  );
 }
 
 function serviceHasNamedVolume(service: unknown, namedVolumes: readonly string[]): boolean {

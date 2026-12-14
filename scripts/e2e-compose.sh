@@ -8,7 +8,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cli="$root/dist/cli.js"
 work="$(mktemp -d)"
 project="epsylon-e2e-$$"
-compose=(docker compose --project-name "$project" --project-directory "$work" -f "$work/.epsylon/docker-compose.yml")
+# Postgres is a standalone Coolify database in production (ADR-0011); the local file adds it here.
+compose=(docker compose --project-name "$project" --project-directory "$work" -f "$work/.epsylon/docker-compose.yml" -f "$work/.epsylon/docker-compose.local.yml")
 
 cleanup() {
   status=$?

@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { parse, stringify, YAMLParseError } from "yaml";
+import { parse, parseDocument, stringify, YAMLParseError } from "yaml";
 import { MANIFEST_INVALID, ManifestValidationError, manifestIssuesToErrors } from "./errors.js";
 import { coolifyApplicationUuidSchema, type ManifestV1, manifestV1Schema } from "./schema.js";
 
@@ -35,48 +35,105 @@ export function writeManifestFile(filePath: string, manifest: ManifestV1): void 
 }
 
 /**
+ * Writes `manifest` over the YAML text `source` by replacing only the fields at `paths`
+ * (ADR-0010). Comments and key order elsewhere stay as they were. The result must parse back to
+ * `manifest`; otherwise nothing is written.
+ */
+export function writeManifestFields(
+  filePath: string,
+  source: string,
+  manifest: ManifestV1,
+  paths: readonly (readonly string[])[],
+): void {
+  const document = parseDocument(source, { uniqueKeys: true });
+  for (const path of paths) {
+    document.setIn(path, valueAt(manifest, path));
+  }
+  const next = document.toString({ lineWidth: 100 });
+  if (!sameManifest(parseManifestYaml(next), manifest)) {
+    throw new Error("epsylon.yaml could not be updated without changing other fields");
+  }
+  writeFileSync(filePath, next, "utf8");
+}
+
+/**
  * Replaces only the `applicationUuid` line. Every other line stays as it was,
  * including comments. The value must match {@link coolifyApplicationUuidSchema}.
  */
 export function writeApplicationUuid(filePath: string, uuid: string): void {
+  writeTargetUuid(filePath, "applicationUuid", uuid);
+}
+
+/**
+ * Saves `target.coolify.databaseUuid` (ADR-0011): replaces its line, or adds one right after
+ * `applicationUuid` with the same indentation when an earlier manifest has none.
+ */
+export function writeDatabaseUuid(filePath: string, uuid: string): void {
+  writeTargetUuid(filePath, "databaseUuid", uuid);
+}
+
+type TargetUuidField = "applicationUuid" | "databaseUuid";
+
+function writeTargetUuid(filePath: string, field: TargetUuidField, uuid: string): void {
+  const path = `/target/coolify/${field}`;
   const parsed = coolifyApplicationUuidSchema.safeParse(uuid);
   if (!parsed.success) {
     throw new ManifestValidationError([
       {
         code: MANIFEST_INVALID,
-        message: parsed.error.issues[0]?.message ?? "applicationUuid is not valid",
-        path: "/target/coolify/applicationUuid",
+        message: parsed.error.issues[0]?.message ?? `${field} is not valid`,
+        path,
       },
     ]);
   }
 
   const source = readFileSync(filePath, "utf8");
-  const matches = [...source.matchAll(/^([ \t]*applicationUuid:[ \t]*)(\S*)(.*)$/gm)];
-  const match = matches[0];
-  if (matches.length !== 1 || match?.index === undefined) {
-    throw new ManifestValidationError([
-      {
-        code: MANIFEST_INVALID,
-        message: "epsylon.yaml must contain one applicationUuid field",
-        path: "/target/coolify/applicationUuid",
-      },
-    ]);
-  }
-
-  const next = `${source.slice(0, match.index)}${match[1] ?? ""}${uuid}${match[3] ?? ""}${source.slice(match.index + match[0].length)}`;
+  const next = replaceOrInsertField(source, field, uuid, path);
   const before = parseManifestYaml(source);
   const after = parseManifestYaml(next);
-  before.target.coolify.applicationUuid = uuid;
+  before.target.coolify[field] = uuid;
   if (!sameManifest(before, after)) {
     throw new ManifestValidationError([
       {
         code: MANIFEST_INVALID,
-        message: "saving applicationUuid would change another manifest field",
-        path: "/target/coolify/applicationUuid",
+        message: `saving ${field} would change another manifest field`,
+        path,
       },
     ]);
   }
   writeFileSync(filePath, next, "utf8");
+}
+
+function replaceOrInsertField(
+  source: string,
+  field: TargetUuidField,
+  uuid: string,
+  path: string,
+): string {
+  const lines = (name: string) => [
+    ...source.matchAll(new RegExp(`^([ \\t]*${name}:[ \\t]*)(\\S*)(.*)$`, "gm")),
+  ];
+  const matches = lines(field);
+  const match = matches[0];
+  if (matches.length === 1 && match?.index !== undefined) {
+    return `${source.slice(0, match.index)}${match[1] ?? ""}${uuid}${match[3] ?? ""}${source.slice(match.index + match[0].length)}`;
+  }
+  const anchors = lines("applicationUuid");
+  const anchor = anchors[0];
+  if (field === "databaseUuid" && matches.length === 0 && anchors.length === 1) {
+    if (anchor?.index !== undefined) {
+      const indent = /^[ \t]*/.exec(anchor[0])?.[0] ?? "";
+      const end = anchor.index + anchor[0].length;
+      return `${source.slice(0, end)}\n${indent}databaseUuid: ${uuid}${source.slice(end)}`;
+    }
+  }
+  throw new ManifestValidationError([
+    {
+      code: MANIFEST_INVALID,
+      message: `epsylon.yaml must contain one ${field} field`,
+      path,
+    },
+  ]);
 }
 
 function parseManifestValue(value: unknown): ManifestV1 {
@@ -95,6 +152,14 @@ function parseManifestValue(value: unknown): ManifestV1 {
     throw new ManifestValidationError(manifestIssuesToErrors(result.error.issues));
   }
   return result.data;
+}
+
+function valueAt(manifest: ManifestV1, path: readonly string[]): unknown {
+  let current: unknown = manifest;
+  for (const segment of path) {
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
 }
 
 function sameManifest(left: ManifestV1, right: ManifestV1): boolean {

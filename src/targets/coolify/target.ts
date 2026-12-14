@@ -1,20 +1,35 @@
+import { KV_PASSWORD, usesKv } from "../../generators/docker.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
 import type {
+  BackupChange,
+  BackupStatus,
   CronSyncResult,
   CronTaskStatus,
+  DatabaseChange,
+  DatabaseStatus,
   DeploymentStatus,
   DeploymentSummary,
+  DriftReport,
   ServerHost,
   Target,
   TargetDeployInput,
   TargetDeployResult,
 } from "../target.js";
 import {
+  type BackupSpec,
+  backupSpec,
+  backupStatus,
+  resolveStorage,
+  syncBackup,
+} from "./backups.js";
+import {
+  type CoolifyApplication,
   type CoolifyApplicationBody,
   CoolifyClient,
   type CoolifyDeployment,
   CoolifyDomainConflictError,
+  type CoolifyS3Storage,
 } from "./client.js";
 import {
   type CronTaskSpec,
@@ -24,6 +39,13 @@ import {
   syncCronTasks,
   timezoneWarnings,
 } from "./crons.js";
+import {
+  connectionEnv,
+  generateDatabasePassword,
+  postgresBody,
+  withSecretHidden,
+} from "./database.js";
+import { computeDrift } from "./drift.js";
 import {
   blankToUndefined,
   COOLIFY_COMPOSE_LOCATION,
@@ -83,6 +105,25 @@ interface DeployPlan {
   envs: readonly ServiceEnv[];
   /** Scheduled tasks for `vercel.crons`, checked before any call (ADR-0009). */
   cronSpecs: readonly CronTaskSpec[];
+  /** Postgres was detected: `deploy` keeps a standalone Coolify database (ADR-0011). */
+  postgres: boolean;
+  databaseUuid: string | null;
+  createDatabase: boolean;
+  /** `target.coolify.backup`, checked before any call (ADR-0011). */
+  backup: BackupSpec | null;
+  /** `@vercel/kv` was detected: the Compose file has a Valkey service (#141). */
+  kv: boolean;
+  /** `KV_PASSWORD` from the environment, to send as given. */
+  kvPassword: string | undefined;
+}
+
+/** The database step's outcome: what to report and the variables to send with the others. */
+interface DatabaseStep {
+  change: DatabaseChange | null;
+  /** Connection variables, only right after the database was created. */
+  envs: readonly ServiceEnv[];
+  /** The generated password, to keep out of error messages. */
+  secret: string | null;
 }
 
 /**
@@ -107,6 +148,29 @@ export class CoolifyTarget implements Target {
       plan.applicationUuid === null
         ? null
         : await plan.client.findApplication(plan.applicationUuid);
+    // Read-only: an unknown or unusable storage stops the run before anything is created.
+    const storage =
+      plan.backup === null ? null : await resolveStorage(plan.client, plan.backup.storage);
+    const database = await ensureDatabase(input.manifest, plan, existing?.uuid ?? null);
+    try {
+      const kv = await kvPasswordStep(plan, existing?.uuid ?? null);
+      const withKv: DatabaseStep = { ...database, envs: [...database.envs, ...kv.envs] };
+      return await hideSecret(database.secret, () =>
+        hideSecret(kv.secret, () => this.deployApplication(input, plan, existing, withKv, storage)),
+      );
+    } catch (error) {
+      throw rememberDatabase(error, database.change);
+    }
+  }
+
+  private async deployApplication(
+    input: TargetDeployInput,
+    plan: DeployPlan,
+    existing: CoolifyApplication | null,
+    database: DatabaseStep,
+    storage: CoolifyS3Storage | null,
+  ): Promise<TargetDeployResult> {
+    const envs = [...plan.envs, ...database.envs];
     const conflicts: string[] = [];
     const takeOver = input.takeOverDomain === true;
     if (existing === null) {
@@ -115,10 +179,12 @@ export class CoolifyTarget implements Target {
       );
       let deployment: CoolifyDeployment;
       let crons: CronSyncResult;
+      let backup: BackupChange | null;
       try {
-        await pushEnv(plan.client, created.uuid, plan.envs);
+        await pushEnv(plan.client, created.uuid, envs);
         deployment = await plan.client.startDeployment(created.uuid);
         crons = await syncCrons(plan, created.uuid, deployment.deploymentUuid);
+        backup = await syncBackups(plan, database, storage, deployment.deploymentUuid);
       } catch (error) {
         throw rememberApplication(error, created.uuid);
       }
@@ -130,6 +196,8 @@ export class CoolifyTarget implements Target {
         deploymentUuid: deployment.deploymentUuid,
         domainConflicts: conflicts,
         crons,
+        database: database.change,
+        backup,
       };
     }
 
@@ -154,9 +222,10 @@ export class CoolifyTarget implements Target {
         applicationBody(input.manifest, plan, false, false),
       );
     }
-    await pushEnv(plan.client, existing.uuid, plan.envs);
+    await pushEnv(plan.client, existing.uuid, envs);
     const deployment = await plan.client.startDeployment(existing.uuid);
     const crons = await syncCrons(plan, existing.uuid, deployment.deploymentUuid);
+    const backup = await syncBackups(plan, database, storage, deployment.deploymentUuid);
     return {
       serviceUuid: existing.uuid,
       created: false,
@@ -165,6 +234,8 @@ export class CoolifyTarget implements Target {
       deploymentUuid: deployment.deploymentUuid,
       domainConflicts: conflicts,
       crons,
+      database: database.change,
+      backup,
     };
   }
 
@@ -214,7 +285,52 @@ export class CoolifyTarget implements Target {
       deploymentUuid: null,
       domainConflicts: [],
       crons: emptyCronSync(),
+      database: null,
+      backup: null,
     };
+  }
+
+  async drift(input: TargetDeployInput): Promise<DriftReport> {
+    const uuid = input.manifest.target.coolify.applicationUuid;
+    if (uuid === null) {
+      throw new DeployPrerequisiteError(
+        "target.coolify.applicationUuid is not set. Deploy once so epsylon can save the application uuid.",
+      );
+    }
+    const client = this.clientFor(input);
+    const application = await client.findApplication(uuid);
+    if (application === null) {
+      throw new DeployFailedError(`Coolify application ${uuid} was not found.`);
+    }
+    let serviceName = "app";
+    try {
+      serviceName = readDeployFiles(input.cwd).serviceName;
+    } catch {
+      // No generated Compose file here: the service name plan writes.
+    }
+    return computeDrift(client, input.manifest, input.env, application, serviceName);
+  }
+
+  async backup(input: TargetDeployInput): Promise<BackupStatus | null> {
+    const databaseUuid = input.manifest.target.coolify.databaseUuid ?? null;
+    if (databaseUuid === null || input.manifest.target.coolify.backup === undefined) {
+      return null;
+    }
+    return backupStatus(this.clientFor(input), input.manifest, databaseUuid);
+  }
+
+  async database(input: TargetDeployInput): Promise<DatabaseStatus | null> {
+    const uuid = input.manifest.target.coolify.databaseUuid ?? null;
+    if (uuid === null) {
+      return null;
+    }
+    const database = await this.clientFor(input).findDatabase(uuid);
+    if (database === null) {
+      throw new DeployFailedError(
+        `Coolify database ${uuid} (target.coolify.databaseUuid) was not found.`,
+      );
+    }
+    return database;
   }
 
   async serverHost(input: TargetDeployInput, applicationUuid: string): Promise<ServerHost> {
@@ -239,6 +355,7 @@ export class CoolifyTarget implements Target {
     const envs = collectServiceEnv(input.manifest, input.env);
     const git = requireGitSource(input.env);
     const cronSpecs = cronTaskSpecs(input.manifest, files.serviceName);
+    const backup = backupSpec(input.manifest);
     const client = this.clientFor(input);
     const projects = await client.listProjects();
     const servers = await client.listServers();
@@ -267,6 +384,12 @@ export class CoolifyTarget implements Target {
       applicationUuid: input.manifest.target.coolify.applicationUuid,
       envs,
       cronSpecs,
+      postgres: input.manifest.database.postgres.detected,
+      databaseUuid: input.manifest.target.coolify.databaseUuid ?? null,
+      createDatabase: input.createDatabase === true,
+      backup,
+      kv: usesKv(input.manifest),
+      kvPassword: blankToUndefined(input.env[KV_PASSWORD]),
     };
   }
 
@@ -295,6 +418,9 @@ function applicationBody(
     base_directory: "/",
     docker_compose_location: COOLIFY_COMPOSE_LOCATION,
   };
+  if (plan.postgres) {
+    body.connect_to_docker_network = true;
+  }
   if (create) {
     if (plan.privateKeyUuid !== undefined) {
       body.private_key_uuid = plan.privateKeyUuid;
@@ -438,6 +564,30 @@ async function syncCrons(
   }
 }
 
+/**
+ * Sync the backup schedule after the deployment started, like the cron tasks. A failure names the
+ * deployment, which keeps running; the next `deploy` finishes the sync.
+ */
+async function syncBackups(
+  plan: DeployPlan,
+  database: DatabaseStep,
+  storage: CoolifyS3Storage | null,
+  deploymentUuid: string,
+): Promise<BackupChange | null> {
+  const databaseUuid = database.change?.uuid;
+  if (plan.backup === null || storage === null || databaseUuid === undefined) {
+    return null;
+  }
+  try {
+    return await syncBackup(plan.client, databaseUuid, plan.backup, storage);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "request failed";
+    throw new DeployFailedError(
+      `Deployment ${deploymentUuid} started, but the backup schedule of database ${databaseUuid} was not synced: ${detail} Run epsylon deploy again to finish the sync.`,
+    );
+  }
+}
+
 function isForbidden(error: unknown): boolean {
   return error instanceof DeployFailedError && error.message.startsWith("Coolify API 403");
 }
@@ -449,4 +599,100 @@ function rememberApplication(error: unknown, uuid: string): Error {
     return new DeployPrerequisiteError(withUuid, uuid);
   }
   return new DeployFailedError(withUuid, uuid);
+}
+
+/**
+ * Creates the standalone Postgres, or checks the one in `databaseUuid` (ADR-0011). Runs before
+ * the application is created or updated, so a refusal changes nothing in Coolify.
+ */
+async function ensureDatabase(
+  manifest: ManifestV1,
+  plan: DeployPlan,
+  applicationUuid: string | null,
+): Promise<DatabaseStep> {
+  if (!plan.postgres) {
+    return { change: null, envs: [], secret: null };
+  }
+  if (plan.databaseUuid !== null) {
+    const database = await plan.client.findDatabase(plan.databaseUuid);
+    if (database === null) {
+      throw new DeployPrerequisiteError(
+        `Coolify database ${plan.databaseUuid} (target.coolify.databaseUuid) was not found. Set it to null to create a new, empty database, then import your data (MIGRATION.md).`,
+      );
+    }
+    if (database.isPublic) {
+      throw new DeployPrerequisiteError(
+        `Coolify database ${database.uuid} is public. Turn off "Make it publicly available" in Coolify, then deploy again.`,
+      );
+    }
+    if (applicationUuid === null) {
+      throw new DeployPrerequisiteError(
+        `Coolify database ${database.uuid} exists but the application does not, and epsylon cannot read the database password to connect a new one. Set target.coolify.databaseUuid to null to create a new, empty database, or recreate the application in Coolify and set DATABASE_URL on it.`,
+      );
+    }
+    const keys = new Set((await plan.client.listEnvs(applicationUuid)).map((env) => env.key));
+    if (!keys.has("DATABASE_URL")) {
+      throw new DeployPrerequisiteError(
+        `DATABASE_URL is missing from Coolify application ${applicationUuid}. Set it again from the connection details of database ${database.uuid} in Coolify, or set target.coolify.databaseUuid to null to create a new, empty database.`,
+      );
+    }
+    return { change: { uuid: database.uuid, action: "unchanged" }, envs: [], secret: null };
+  }
+  if (applicationUuid !== null && !plan.createDatabase) {
+    throw new DeployPrerequisiteError(
+      `Coolify application ${applicationUuid} was deployed with Postgres inside its Compose file, so its data is in that volume. Epsylon 0.4 moves Postgres to a standalone Coolify database: follow "Move Postgres out of the Compose file" in .epsylon/MIGRATION.md, which runs epsylon deploy --create-database.`,
+    );
+  }
+  const password = generateDatabasePassword();
+  const created = await withSecretHidden(password, () =>
+    plan.client.createPostgresDatabase(postgresBody(manifest, password, plan)),
+  );
+  return {
+    change: { uuid: created.uuid, action: "created" },
+    envs: connectionEnv(manifest, created.uuid, password),
+    secret: password,
+  };
+}
+
+/**
+ * The Valkey password (#141): the one from the environment, or one generated once when the
+ * application does not have it yet. Coolify keeps it; the Compose file only interpolates it.
+ */
+async function kvPasswordStep(
+  plan: DeployPlan,
+  applicationUuid: string | null,
+): Promise<{ envs: ServiceEnv[]; secret: string | null }> {
+  if (!plan.kv) {
+    return { envs: [], secret: null };
+  }
+  if (plan.kvPassword !== undefined) {
+    return {
+      envs: [{ key: KV_PASSWORD, value: plan.kvPassword, is_shown_once: true }],
+      secret: plan.kvPassword,
+    };
+  }
+  if (applicationUuid !== null) {
+    const keys = new Set((await plan.client.listEnvs(applicationUuid)).map((env) => env.key));
+    if (keys.has(KV_PASSWORD)) {
+      return { envs: [], secret: null };
+    }
+  }
+  const password = generateDatabasePassword();
+  return { envs: [{ key: KV_PASSWORD, value: password, is_shown_once: true }], secret: password };
+}
+
+function hideSecret<T>(secret: string | null, send: () => Promise<T>): Promise<T> {
+  return secret === null ? send() : withSecretHidden(secret, send);
+}
+
+/** A database created by this run is saved by the command even when a later step fails. */
+function rememberDatabase(error: unknown, change: DatabaseChange | null): unknown {
+  if (
+    change?.action === "created" &&
+    (error instanceof DeployPrerequisiteError || error instanceof DeployFailedError)
+  ) {
+    error.databaseUuid = change.uuid;
+    error.message = `${error.message} Coolify database ${change.uuid} was created.`;
+  }
+  return error;
 }

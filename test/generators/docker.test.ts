@@ -10,6 +10,7 @@ import {
   generateCompose,
   generateDockerFiles,
   generateDockerfile,
+  LOCAL_COMPOSE_RELATIVE_PATH,
 } from "../../src/generators/docker.js";
 import { type ManifestV1, manifestV1Schema } from "../../src/manifest/schema.js";
 
@@ -21,10 +22,16 @@ describe("docker generators", () => {
     expect(files.map((file) => file.relativePath)).toEqual([
       DOCKERFILE_RELATIVE_PATH,
       COMPOSE_RELATIVE_PATH,
+      LOCAL_COMPOSE_RELATIVE_PATH,
     ]);
     expect(files[0]?.contents).toBe(readFileSync(join(snapshots, "Dockerfile.pnpm"), "utf8"));
+    // Postgres is a standalone Coolify database (ADR-0011): the main file has the app only.
     expect(files[1]?.contents).toBe(
       readFileSync(join(snapshots, "docker-compose.postgres.yml"), "utf8"),
+    );
+    expect(files[1]?.contents).not.toContain("  postgres:");
+    expect(files[2]?.contents).toBe(
+      readFileSync(join(snapshots, "docker-compose.local.yml"), "utf8"),
     );
   });
 
@@ -121,12 +128,14 @@ describe("docker generators", () => {
     const files = generateDockerFiles(manifest);
     const dockerfile = files[0]?.contents ?? "";
     const compose = files[1]?.contents ?? "";
+    const local = files[2]?.contents ?? "";
 
     expect(dockerfile).not.toMatch(/PASSWORD|SECRET|TOKEN|DATABASE_URL|postgres:\/\//);
     expect(compose).toContain(`DATABASE_URL: \${DATABASE_URL}`);
     expect(compose).toContain(`POSTGRES_URL: \${POSTGRES_URL}`);
     expect(compose).toContain(`API_TOKEN: \${API_TOKEN}`);
-    expect(compose).toContain(`POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}`);
+    expect(local).toContain(`POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}`);
+    expect(local).not.toMatch(/postgres:\/\/[^$\s]+:[^$\s]+@/);
     expect(compose).not.toMatch(/postgres:\/\/[^$\s]+:[^$\s]+@/);
     expect(compose).not.toMatch(/\b(hunter2|changeme|s3cret|password123)\b/i);
 
@@ -146,10 +155,12 @@ describe("docker generators", () => {
     }
 
     const document = parse(compose) as {
-      services: { postgres: { ports?: unknown }; app: { environment: Record<string, string> } };
+      services: { postgres?: unknown; app: { environment: Record<string, string> } };
     };
-    expect(document.services.postgres.ports).toBeUndefined();
+    expect(document.services.postgres).toBeUndefined();
     expect(document.services.app.environment.DATABASE_URL).toBe(`\${DATABASE_URL}`);
+    const localDocument = parse(local) as { services: { postgres: { ports?: unknown } } };
+    expect(localDocument.services.postgres.ports).toBeUndefined();
   });
 });
 

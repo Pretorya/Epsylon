@@ -1,6 +1,6 @@
 id: database-not-public
 severity: error
 description: The database must not listen on a public port.
-remediation: Remove host port mappings for the database service in .epsylon/docker-compose.yml.
+remediation: Remove host port mappings for database services in .epsylon/docker-compose.yml. Keep the Coolify Postgres private; epsylon deploy refuses a public one.
 evaluator: databaseNotPublic
 evidence: static

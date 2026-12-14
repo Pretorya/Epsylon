@@ -2,7 +2,11 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { COMPOSE_RELATIVE_PATH, DOCKERFILE_RELATIVE_PATH } from "../../src/generators/docker.js";
+import {
+  COMPOSE_RELATIVE_PATH,
+  DOCKERFILE_RELATIVE_PATH,
+  LOCAL_COMPOSE_RELATIVE_PATH,
+} from "../../src/generators/docker.js";
 import {
   generateMigration,
   generatePlanFiles,
@@ -13,17 +17,36 @@ import { type ManifestV1, manifestV1Schema } from "../../src/manifest/schema.js"
 const snapshots = join(dirname(fileURLToPath(import.meta.url)), "snapshots");
 
 describe("migration runbook", () => {
-  it("matches the minimal snapshot and lists three plan files", () => {
+  it("matches the minimal snapshot and lists four plan files", () => {
     const manifest = sampleManifest();
     const files = generatePlanFiles(manifest);
     expect(files.map((file) => file.relativePath)).toEqual([
       DOCKERFILE_RELATIVE_PATH,
       COMPOSE_RELATIVE_PATH,
+      LOCAL_COMPOSE_RELATIVE_PATH,
       MIGRATION_RELATIVE_PATH,
     ]);
     expect(generateMigration(manifest)).toBe(
       readFileSync(join(snapshots, "MIGRATION.minimal.md"), "utf8"),
     );
+  });
+
+  it("moves a 0.3 Postgres with no shell on the server (#144)", () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.applicationUuid = "sjytzcrf42hqkh65uk7k5sde";
+    const runbook = generateMigration(manifest);
+    const section = runbook.slice(runbook.indexOf("## Move Postgres out of the Compose file"));
+    expect(section).toContain("Execute Now");
+    expect(section).toContain(
+      '"source":"server","path":"/var/lib/docker/volumes/sjytzcrf42hqkh65uk7k5sde_postgres-data/_data/epsylon-move.dump"',
+    );
+    expect(section).toContain("`POSTGRES_PASSWORD` variable");
+    expect(section.slice(0, section.indexOf("## Restore a backup"))).not.toMatch(
+      /docker cp|\bscp\b|\bssh\b/,
+    );
+
+    manifest.target.coolify.databaseUuid = "db00000000000000000000001";
+    expect(generateMigration(manifest)).not.toContain("## Move Postgres out of the Compose file");
   });
 
   it("gives blocking packages their own section", () => {
@@ -48,7 +71,7 @@ describe("migration runbook", () => {
       runbook.indexOf("## Advisory vendor services"),
     );
     expect(runbook).toContain("### `@vercel/kv`");
-    expect(runbook).toContain("Redis-compatible store");
+    expect(runbook).toContain("adds a Valkey service");
     expect(runbook).toContain("### `@vercel/analytics`");
     expect(runbook).not.toMatch(/postgres:\/\/[^$\s]+:[^$\s]+@/);
     expect(runbook).not.toContain("KV_REST_API_TOKEN=");
@@ -66,7 +89,7 @@ describe("migration runbook", () => {
       }),
     );
     expect(runbook).toContain("S3-compatible object storage");
-    expect(runbook).toContain("Point the app at the Compose Postgres service");
+    expect(runbook).toContain("Point the app at `DATABASE_URL`, which `epsylon deploy` sets");
     expect(runbook).toContain("No specific replacement is recorded.");
     expect(runbook).toContain("Advisory only. Deploy can proceed.");
   });

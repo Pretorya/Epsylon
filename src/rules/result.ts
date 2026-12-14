@@ -19,13 +19,15 @@ export function ruleResult(
   outcome: RuleOutcome,
   message: string,
   remediation?: string,
+  /** How this result was reached, when it differs from the rule's default (ADR-0005). */
+  evidence: RuleResult["evidence"] = rule.evidence,
 ): RuleResult {
   const result: RuleResult = {
     id: rule.id,
     outcome,
     severity: rule.severity,
     message,
-    evidence: rule.evidence,
+    evidence,
   };
   if (outcome === "fail" || outcome === "unverifiable") {
     result.remediation = remediation ?? rule.remediation;
