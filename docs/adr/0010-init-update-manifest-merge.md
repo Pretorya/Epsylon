@@ -51,7 +51,9 @@ existing manifest. It never runs without an existing, valid manifest.
 - `schemaVersion`
 - `project.name` and `project.root`: `deploy` names the Coolify application
   after `project.name`, and the user may have renamed it.
-- `compliance.*`
+- `compliance.*`, with one exception: when detection asks for
+  `compliance.objectStorage` (`@vercel/blob`, #142) and the manifest has no such
+  block, it is added with `region: null`. An existing block is never changed.
 - `target.*`
 
 **Detected scalars** are replaced by the new detection, with one exception: a

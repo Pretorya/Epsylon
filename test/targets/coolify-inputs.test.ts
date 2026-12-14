@@ -8,6 +8,7 @@ import {
   gitRepositoryForDeployKey,
   gitRepositoryUrlForCreate,
   normalizeGitRepository,
+  plainHttpWarning,
   requireGitSource,
   selectUuid,
 } from "../../src/targets/coolify/inputs.js";
@@ -36,6 +37,22 @@ describe("Coolify API root", () => {
     expect(() => coolifyApiRoot("https://user:pass@coolify.example.com")).toThrow(
       DeployPrerequisiteError,
     );
+  });
+});
+
+describe("plain http warning", () => {
+  it("warns for http to another machine only, without changing the URL", () => {
+    expect(plainHttpWarning("http://203.0.113.7:8000")).toContain("http://203.0.113.7:8000");
+    expect(plainHttpWarning("http://coolify.example.com/api/v1")).toContain("clear text");
+    for (const url of [
+      "https://coolify.example.com",
+      "http://localhost:8000",
+      "http://127.0.0.1:8000",
+      "http://[::1]:8000",
+      "not a url",
+    ]) {
+      expect(plainHttpWarning(url)).toBeNull();
+    }
   });
 });
 

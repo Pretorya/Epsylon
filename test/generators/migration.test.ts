@@ -31,6 +31,24 @@ describe("migration runbook", () => {
     );
   });
 
+  it("moves a 0.3 Postgres with no shell on the server (#144)", () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.applicationUuid = "sjytzcrf42hqkh65uk7k5sde";
+    const runbook = generateMigration(manifest);
+    const section = runbook.slice(runbook.indexOf("## Move Postgres out of the Compose file"));
+    expect(section).toContain("Execute Now");
+    expect(section).toContain(
+      '"source":"server","path":"/var/lib/docker/volumes/sjytzcrf42hqkh65uk7k5sde_postgres-data/_data/epsylon-move.dump"',
+    );
+    expect(section).toContain("`POSTGRES_PASSWORD` variable");
+    expect(section.slice(0, section.indexOf("## Restore a backup"))).not.toMatch(
+      /docker cp|\bscp\b|\bssh\b/,
+    );
+
+    manifest.target.coolify.databaseUuid = "db00000000000000000000001";
+    expect(generateMigration(manifest)).not.toContain("## Move Postgres out of the Compose file");
+  });
+
   it("gives blocking packages their own section", () => {
     const manifest = sampleManifest({
       projectName: "next-vercel-kv-blocking",

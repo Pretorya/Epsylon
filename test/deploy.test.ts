@@ -832,6 +832,18 @@ describe("epsylon deploy", () => {
     });
   });
 
+  it("warns on stderr when the Coolify URL is plain http, and still deploys", async () => {
+    const manifest = sampleManifest();
+    manifest.target.coolify.apiUrl = "http://203.0.113.7:8000";
+    const cwd = writeProject(manifest);
+    const { fetch } = recordedFetch(happyPath());
+    const result = await deploy(cwd, baseEnv(), fetch, true);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain("Warning: the Coolify URL http://203.0.113.7:8000");
+    expect(JSON.parse(result.stdout).status).toBe("success");
+    expect(result.stderr).not.toContain(TOKEN);
+  });
+
   it("sends the variables before it starts the first deployment (#59)", async () => {
     const cwd = writeProject(sampleManifest());
     const { fetch, calls } = recordedFetch(happyPath());

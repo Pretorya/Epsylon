@@ -68,6 +68,7 @@ const MIRRORS: readonly { path: string[]; key: (item: unknown) => string; vercel
   ];
 
 const VARIABLES_PATH = ["environment", "variables"];
+const OBJECT_STORAGE_PATH = ["compliance", "objectStorage"];
 
 export function updateManifest(
   existing: ManifestV1,
@@ -119,6 +120,15 @@ export function updateManifest(
   }
   for (const name of variables.notDetected) {
     kept.push({ path: variablesPath, item: name });
+  }
+
+  // `compliance` is the user's, except a block detection asks for and the manifest does not have
+  // yet: it arrives undeclared (`region: null`), and a declared one is never touched.
+  const asked = detected.compliance.objectStorage;
+  if (asked !== undefined && existing.compliance.objectStorage === undefined) {
+    manifest.compliance.objectStorage = structuredClone(asked);
+    changes.push({ path: pointer(OBJECT_STORAGE_PATH), action: "added" });
+    changedPaths.push(OBJECT_STORAGE_PATH);
   }
 
   return { manifest, changes, kept, changedPaths };

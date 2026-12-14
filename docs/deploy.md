@@ -69,7 +69,7 @@ Set these in the process environment. None of them are written to
 | Variable | Required | Role |
 | --- | --- | --- |
 | `COOLIFY_TOKEN` | yes | API token (`Authorization: Bearer`) with the **read, write and deploy** abilities. Never copied onto the application. |
-| `COOLIFY_URL` | when `target.coolify.apiUrl` is null | Coolify origin, for example `https://coolify.example.com`. The client appends `/api/v1`. |
+| `COOLIFY_URL` | when `target.coolify.apiUrl` is null | Coolify origin, for example `https://coolify.example.com`. The client appends `/api/v1`. Use `https://`: `deploy` warns on `http://` to another machine, because the token and the secrets would cross the network in clear text. |
 | `COOLIFY_DOMAIN` | yes | Public hostname. A bare hostname becomes `https://`. A path is rejected. |
 | `EPSYLON_GIT_REPOSITORY` | yes | Git URL Coolify clones. With a deploy key, the SSH form (a github.com HTTPS URL is converted). |
 | `EPSYLON_GIT_BRANCH` | yes | Branch that already contains `.epsylon/`. |

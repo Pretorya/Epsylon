@@ -76,6 +76,18 @@ export function resolveApiUrl(manifestUrl: string | null, envUrl: string | undef
   );
 }
 
+/**
+ * `deploy` sends the API token and the application's secrets to this URL. Over plain http to
+ * another machine they cross the network unencrypted. `null` for https and for this machine.
+ */
+export function plainHttpWarning(apiUrl: string): string | null {
+  const url = URL.canParse(apiUrl) ? new URL(apiUrl) : null;
+  if (url?.protocol !== "http:" || /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(url.hostname)) {
+    return null;
+  }
+  return `the Coolify URL ${url.origin} is not encrypted: the API token and the application's secrets are sent in clear text. Set an https:// URL in Coolify (Settings) and in COOLIFY_URL or target.coolify.apiUrl, then replace the token.`;
+}
+
 export function requireToken(env: NodeJS.ProcessEnv): string {
   const token = env.COOLIFY_TOKEN;
   if (token === undefined || token.trim() === "") {
