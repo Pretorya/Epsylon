@@ -13,6 +13,7 @@ import { ManifestValidationError } from "../manifest/errors.js";
 import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { CoolifyTarget } from "../targets/coolify/index.js";
+import { plainHttpWarning, resolveApiUrl } from "../targets/coolify/inputs.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
 import type { TargetDeployResult } from "../targets/target.js";
 import {
@@ -116,6 +117,12 @@ export async function runDeploy(
       takeOverDomain: options.takeOverDomain === true,
       createDatabase: options.createDatabase === true,
     };
+    const warning = plainHttpWarning(
+      resolveApiUrl(manifest.target.coolify.apiUrl, input.env.COOLIFY_URL),
+    );
+    if (warning !== null) {
+      io.writeErr(`Warning: ${warning}\n`);
+    }
     const result = await target.deploy(input);
     try {
       if (result.database?.action === "created") {

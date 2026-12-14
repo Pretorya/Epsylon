@@ -9,7 +9,7 @@ import {
   KV_SERVICE,
   kvUrlNames,
 } from "./docker.js";
-import { importSteps, postgresCopySection } from "./postgres-copy.js";
+import { postgresCopySection } from "./postgres-copy.js";
 import {
   convertRouting,
   generateRoutingFile,
@@ -117,26 +117,30 @@ function moveDatabaseSection(manifest: ManifestV1): string {
     return "";
   }
   const uuid = coolify.applicationUuid;
+  const dump = `/var/lib/docker/volumes/${uuid}_postgres-data/_data/epsylon-move.dump`;
+  const dbUuid = coolify.databaseUuid ?? "<target.coolify.databaseUuid>";
   return `## Move Postgres out of the Compose file
 
-Coolify application \`${uuid}\` was deployed by epsylon 0.3 or earlier, with Postgres inside its Compose file. Since 0.4, Postgres is a standalone Coolify database that Coolify can back up and restore (ADR-0011), and \`epsylon deploy\` stops until you move the data. Steps 3 and 4 are a maintenance window: the app runs on an empty database in between.
+Coolify application \`${uuid}\` was deployed by epsylon 0.3 or earlier, with Postgres inside its Compose file. Since 0.4, Postgres is a standalone Coolify database that Coolify can back up and restore (ADR-0011), and \`epsylon deploy\` stops until you move the data. These steps need no shell on the server. Steps 3 and 4 are a maintenance window: the app runs on an empty database in between.
 
-1. **Dump the running database.** In Coolify, open the application, then Terminal, and choose the \`postgres\` container:
+1. **Dump the running database into its volume.** In Coolify, open the application, then Scheduled Tasks, and add a task (disabled, any frequency) that runs in the \`postgres\` container:
 
    \`\`\`bash
-   pg_dump -U ${"epsylon"} -d ${"epsylon"} --format=custom --no-owner --no-privileges --file=/tmp/epsylon.dump
+   pg_dump -U ${"epsylon"} -d ${"epsylon"} --format=custom --no-owner --no-privileges --file=/var/lib/postgresql/data/epsylon-move.dump
    \`\`\`
 
-   Copying it off the server takes a shell there, because Coolify's terminal cannot download files: \`docker cp "$(docker ps -q --filter name=postgres-${uuid})":/tmp/epsylon.dump .\`, then \`scp\` it to your machine.
+   Run it once (Execute Now) and check that the run succeeded. The dump is now in the \`postgres-data\` volume, which stays on the server after step 3.
 2. **Generate and push.** \`epsylon plan\`, commit \`.epsylon/\`, push. The Compose file no longer has Postgres.
 3. **Create the database.** \`epsylon deploy --create-database --wait\` creates it, sets \`DATABASE_URL\` on the application and saves \`target.coolify.databaseUuid\`. Rerun \`epsylon plan\` so this file shows the uuid.
-4. **Import the dump.**
+4. **Import the dump from the volume.** With \`COOLIFY_URL\` and a \`COOLIFY_TOKEN\` that has the deploy ability (the file is outside the database's backup folder, so Coolify also needs the token's team to allow it):
 
-${importSteps(manifest, { afterDeploy: true })
-  .map((line) => (line === "" ? "" : `   ${line}`))
-  .join("\n")}
+   \`\`\`bash
+   DB_UUID=${dbUuid}
+   curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" -H "Content-Type: application/json" -d '{"source":"server","path":"${dump}","replace_existing":true}' "$COOLIFY_URL/api/v1/databases/$DB_UUID/imports"
+   \`\`\`
 
-5. **Check, then clean up.** Compare row counts as in "Copy the data", step 3. Once the app works, delete the old \`postgres-data\` volume of the application in Coolify (Persistent Storage).
+   The call answers with a \`status_url\`; \`GET\` it until \`status\` is \`finished\` with \`exit_code\` 0. The path assumes Docker's default data directory; with another one, adjust it. Without API access, copy the file off the server and use Import backup in Coolify, as in "Copy the data".
+5. **Check, then clean up.** Compare row counts as in "Copy the data", step 3. Once the app works: delete the dump task, the \`POSTGRES_PASSWORD\` variable of the application (the Compose file no longer uses it), and the old \`postgres-data\` volume (Persistent Storage), which still holds the dump.
 
 `;
 }
@@ -221,12 +225,12 @@ With \`@aws-sdk/client-s3\` (and \`@aws-sdk/s3-request-presigner\` for private f
 
 | \`@vercel/blob\` | S3 |
 | --- | --- |
-| \`put(pathname, body, { access: "public" })\` | \`PutObjectCommand\` with \`Key\`, \`Body\`, \`ContentType\`; the public URL is \`\${S3_PUBLIC_URL}/\${key}\` |
+| \`put(pathname, body, { access: "public" })\` | \`PutObjectCommand\` with \`Key\`, \`Body\`, \`ContentType\` and \`ACL: "public-read"\`; the public URL is \`\${S3_PUBLIC_URL}/\${key}\` |
 | \`del(url)\` | \`DeleteObjectCommand\` with the key (the URL's path without the leading \`/\`) |
 | \`list({ prefix, cursor })\` | \`ListObjectsV2Command\` with \`Prefix\` and \`ContinuationToken\` |
 | \`head(url)\` | \`HeadObjectCommand\` |
 | \`addRandomSuffix\` (default) | Add the suffix to the key yourself, or overwrites replace files |
-| Public URLs | A bucket policy that allows public reads on the prefix, or \`getSignedUrl\` for private files |
+| Private files | No \`ACL\`, and \`getSignedUrl\` to hand out a time-limited URL |
 
 \`\`\`ts
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
@@ -242,11 +246,19 @@ const s3 = new S3Client({
 
 export async function put(key: string, body: Buffer, contentType: string): Promise<string> {
   await s3.send(
-    new PutObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key, Body: body, ContentType: contentType }),
+    new PutObjectCommand({
+      Bucket: process.env.S3_BUCKET,
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+      ACL: "public-read",
+    }),
   );
   return \`\${process.env.S3_PUBLIC_URL}/\${key}\`;
 }
 \`\`\`
+
+**Public reads.** A new bucket is private, and so is each object in it unless the upload says otherwise: without \`ACL: "public-read"\`, \`\${S3_PUBLIC_URL}/\${key}\` answers 403. If the provider refuses ACLs (an AWS bucket with Object Ownership set to "Bucket owner enforced"), drop the \`ACL\` and add a bucket policy that allows \`s3:GetObject\` on the public prefix instead. At Scaleway, \`S3_PUBLIC_URL\` is \`https://<bucket>.s3.<region>.scw.cloud\`.
 
 Remove \`@vercel/blob\` from \`package.json\` when the code no longer imports it.
 
@@ -256,6 +268,7 @@ From a machine with the Vercel token and the new keys, list the blobs and copy e
 
 \`\`\`ts
 // copy-blobs.mts: run with BLOB_READ_WRITE_TOKEN and the S3_* variables set.
+// Copies are private. Set COPY_PUBLIC=1 only when every file in the store may be public.
 import { list } from "@vercel/blob";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
@@ -267,23 +280,30 @@ const s3 = new S3Client({
     secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "",
   },
 });
+const access = process.env.COPY_PUBLIC === "1" ? { ACL: "public-read" as const } : {};
 let cursor: string | undefined;
 do {
   const page = await list({ cursor, limit: 1000 });
   for (const blob of page.blobs) {
     const response = await fetch(blob.downloadUrl);
+    if (!response.ok) {
+      throw new Error(\`\${blob.pathname}: download answered \${response.status}\`);
+    }
     await s3.send(
       new PutObjectCommand({
         Bucket: process.env.S3_BUCKET,
         Key: blob.pathname,
         Body: Buffer.from(await response.arrayBuffer()),
         ContentType: response.headers.get("content-type") ?? undefined,
+        ...access,
       }),
     );
   }
   cursor = page.hasMore ? page.cursor : undefined;
 } while (cursor !== undefined);
 \`\`\`
+
+The copies are private by default, so a file that was private on Vercel does not become public. For a store whose files are all public, run it with \`COPY_PUBLIC=1\`: without it, \`S3_PUBLIC_URL\` answers 403 for them. With both kinds, copy them in two runs, using \`list({ prefix })\`. The script stops at the first file it cannot download; run it again from the start.
 
 Freeze uploads first, as for the database, and copy again what changed before the cutover.
 

@@ -380,14 +380,18 @@ export class CoolifyClient {
     await this.send("DELETE", `${databasePath(uuid)}?${query}`);
   }
 
-  /** `GET /api/v1/applications/{uuid}/envs`: names and, when Coolify returns them, values. */
+  /**
+   * `GET /api/v1/applications/{uuid}/envs`: names and, when Coolify returns them, values, of the
+   * production variables. Coolify also lists a preview copy of each one (`is_preview`); deleting
+   * the production variable leaves that copy, so it must not count (0.4 dogfood, #144).
+   */
   async listEnvs(applicationUuid: string): Promise<{ key: string; value: string | null }[]> {
     const body = await this.send("GET", `${applicationPath(applicationUuid)}/envs`);
     if (!Array.isArray(body)) {
       throw new DeployFailedError(`Coolify returned no env list for ${applicationUuid}.`);
     }
     return body.flatMap((entry) =>
-      isRecord(entry) && typeof entry.key === "string"
+      isRecord(entry) && typeof entry.key === "string" && entry.is_preview !== true
         ? [{ key: entry.key, value: typeof entry.value === "string" ? entry.value : null }]
         : [],
     );

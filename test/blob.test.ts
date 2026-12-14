@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -54,6 +54,30 @@ describe("@vercel/blob", () => {
     expect(manifest.compliance.objectStorage).toEqual({ region: null });
   });
 
+  it("init --update adds the undeclared region once, and keeps a declared one", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "epsylon-blob-"));
+    cpSync(join(fixtures, "next-postgres-vercel-minimal"), cwd, { recursive: true });
+    expect(await run("init", "--cwd", cwd)).toBe(0);
+    const path = join(cwd, "epsylon.yaml");
+    expect(readManifestFile(path).compliance.objectStorage).toBeUndefined();
+
+    const packagePath = join(cwd, "package.json");
+    const packageJson = JSON.parse(readFileSync(packagePath, "utf8"));
+    packageJson.dependencies["@vercel/blob"] = "0.27.0";
+    writeFileSync(packagePath, JSON.stringify(packageJson), "utf8");
+    expect(await run("init", "--update", "--cwd", cwd)).toBe(0);
+    expect(readManifestFile(path).compliance.objectStorage).toEqual({ region: null });
+
+    const declared = readFileSync(path, "utf8").replace(
+      /objectStorage:\n(\s+)region: null/,
+      "objectStorage:\n$1region: fr-par # Scaleway",
+    );
+    writeFileSync(path, declared, "utf8");
+    expect(await run("init", "--update", "--cwd", cwd)).toBe(0);
+    expect(readFileSync(path, "utf8")).toBe(declared);
+    expect(readManifestFile(path).compliance.objectStorage).toEqual({ region: "fr-par" });
+  });
+
   it("third-party-data-eu flags the package and reports the declared region", async () => {
     const cwd = await initBlobFixture();
     const manifest = readManifestFile(join(cwd, "epsylon.yaml"));
@@ -97,6 +121,13 @@ describe("@vercel/blob", () => {
     ]) {
       expect(runbook).toContain(text);
     }
+    // The app's put() replaces access: "public". The copy script is private unless asked.
+    expect(runbook.match(/ACL: "public-read",$/gm)).toHaveLength(1);
+    expect(runbook).toContain(
+      'process.env.COPY_PUBLIC === "1" ? { ACL: "public-read" as const } : {}',
+    );
+    expect(runbook).toContain("if (!response.ok)");
+    expect(runbook).toContain("**Public reads.** A new bucket is private");
     expect(runbook).toContain('see "Object storage" below');
     // The runbook passes the secret check: no value, only names.
     const secrets = loadBundledRules().find((item) => item.id === "secrets-not-in-repo");

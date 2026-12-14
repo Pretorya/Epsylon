@@ -71,7 +71,7 @@ changer une demande un nouveau déploiement, pas seulement un redémarrage.
 | Variable | Obligatoire | Rôle |
 | --- | --- | --- |
 | `COOLIFY_TOKEN` | oui | Jeton d'API (`Authorization: Bearer`) avec les droits **read, write et deploy**. Jamais copié sur l'application. |
-| `COOLIFY_URL` | si `target.coolify.apiUrl` vaut `null` | Origine de Coolify, par exemple `https://coolify.example.com`. Le client ajoute `/api/v1`. |
+| `COOLIFY_URL` | si `target.coolify.apiUrl` vaut `null` | Origine de Coolify, par exemple `https://coolify.example.com`. Le client ajoute `/api/v1`. Utilisez `https://` : `deploy` avertit pour une URL `http://` vers une autre machine, car le jeton et les secrets circuleraient en clair. |
 | `COOLIFY_DOMAIN` | oui | Nom d'hôte public. Un nom seul devient `https://`. Un chemin est refusé. |
 | `EPSYLON_GIT_REPOSITORY` | oui | URL git que Coolify clone. Avec une clé de déploiement, la forme SSH (une URL HTTPS github.com est convertie). |
 | `EPSYLON_GIT_BRANCH` | oui | Branche qui contient déjà `.epsylon/`. |
