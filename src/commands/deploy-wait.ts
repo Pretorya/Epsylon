@@ -1,18 +1,9 @@
+import type { Clock } from "../targets/clock.js";
 import { DeployFailedError } from "../targets/errors.js";
 import type { DeploymentStatus } from "../targets/target.js";
 
 /** Default for `deploy --timeout`, in seconds. A first Next.js build on a small server can take minutes. */
 export const DEFAULT_WAIT_TIMEOUT_SECONDS = 900;
-
-export interface WaitClock {
-  now: () => number;
-  sleep: (ms: number) => Promise<void>;
-}
-
-export const realClock: WaitClock = {
-  now: () => Date.now(),
-  sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
-};
 
 export interface WaitResult {
   deploymentStatus: DeploymentStatus;
@@ -36,7 +27,7 @@ export async function waitForDeployment(options: {
   timeoutSeconds: number;
   readStatus: (deploymentUuid: string) => Promise<DeploymentStatus>;
   fetch: typeof fetch;
-  clock: WaitClock;
+  clock: Clock;
 }): Promise<WaitResult> {
   const { hostLabel, deploymentUuid, url, clock } = options;
   const deadline = clock.now() + options.timeoutSeconds * 1000;

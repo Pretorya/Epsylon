@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { coolifyBlock } from "../src/manifest/host.js";
 import type { ManifestV1 } from "../src/manifest/index.js";
 import {
   MANIFEST_FILENAME,
@@ -14,6 +15,7 @@ import {
   serializeManifestYaml,
   toJsonPointer,
   writeApplicationUuid,
+  writeDatabaseUuid,
   writeManifestFile,
 } from "../src/manifest/index.js";
 
@@ -199,7 +201,7 @@ describe("manifest v1", () => {
     expect(next).toBe(source.replace("applicationUuid: null", `applicationUuid: ${uuid}`));
     expect(next.startsWith("# project note\n")).toBe(true);
     expect(next).toContain(`applicationUuid: ${uuid} # filled by deploy`);
-    expect(readManifestFile(filePath).target.coolify.applicationUuid).toBe(uuid);
+    expect(coolifyBlock(readManifestFile(filePath)).applicationUuid).toBe(uuid);
   });
 
   it("writes a Coolify alphanumeric application id", () => {
@@ -291,7 +293,7 @@ describe("manifest v1", () => {
 
   it("accepts a local Coolify URL and a non-EU region code", () => {
     const manifest = emptyManifest();
-    manifest.target.coolify.apiUrl = "http://localhost:8000";
+    coolifyBlock(manifest).apiUrl = "http://localhost:8000";
     manifest.compliance.hosting.region = "US";
     expect(parseManifestYaml(serializeManifestYaml(manifest))).toEqual(manifest);
   });
@@ -318,6 +320,55 @@ describe("manifest v1", () => {
       message: "atRest must be provider, host, application, none, or null",
       path: "/compliance/encryption/atRest",
     });
+  });
+
+  it("takes one host block, coolify or dokploy (ADR-0012)", () => {
+    const manifest = emptyManifest();
+    const dokploy = { apiUrl: null, composeId: null };
+    manifest.target = {
+      dokploy: {
+        ...dokploy,
+        postgresId: "-aB_3",
+        backup: { destinationId: "x1", schedule: "0 3 * * *", keepLast: 7 },
+      },
+    };
+    expect(parseManifestYaml(serializeManifestYaml(manifest))).toEqual(manifest);
+
+    const { coolify } = emptyManifest().target;
+    for (const target of [{}, { coolify, dokploy }]) {
+      expect(() => serializeManifestYaml({ ...manifest, target } as ManifestV1)).toThrow(
+        "target must have one block, coolify or dokploy",
+      );
+    }
+    const typo = { dokploy: { ...dokploy, compseId: "x" } };
+    expect(() => serializeManifestYaml({ ...manifest, target: typo } as ManifestV1)).toThrow(
+      'Unrecognized key: "compseId"',
+    );
+  });
+
+  it("saves Dokploy ids in quotes and keeps the other lines", () => {
+    const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
+    const filePath = join(directory, "epsylon.yaml");
+    const manifest = emptyManifest();
+    manifest.target = { dokploy: { apiUrl: null, composeId: null } };
+    const source = serializeManifestYaml(manifest).replace(
+      "composeId: null",
+      "composeId: null # the app",
+    );
+    writeFileSync(filePath, source);
+    writeApplicationUuid(filePath, "0x1f");
+    writeDatabaseUuid(filePath, "12e5");
+    expect(readFileSync(filePath, "utf8")).toBe(
+      source.replace(
+        "    composeId: null # the app",
+        '    composeId: "0x1f" # the app\n    postgresId: "12e5"',
+      ),
+    );
+    expect(readManifestFile(filePath).target.dokploy).toMatchObject({
+      composeId: "0x1f",
+      postgresId: "12e5",
+    });
+    expect(() => writeApplicationUuid(filePath, "not an id")).toThrow("must be a Dokploy id");
   });
 
   it("rejects YAML that is not a mapping", () => {

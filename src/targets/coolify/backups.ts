@@ -1,3 +1,4 @@
+import { coolifyBlock } from "../../manifest/host.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { isEuDestination } from "../../rules/evaluators/declared.js";
 import { DeployPrerequisiteError } from "../errors.js";
@@ -23,7 +24,7 @@ export interface BackupSpec {
  * before any call on an invalid block, or a destination region that is missing or not in the EU.
  */
 export function backupSpec(manifest: ManifestV1): BackupSpec | null {
-  const backup = manifest.target.coolify.backup;
+  const backup = coolifyBlock(manifest).backup;
   if (backup === undefined) {
     return null;
   }
@@ -137,7 +138,7 @@ export async function backupStatus(
   manifest: ManifestV1,
   databaseUuid: string,
 ): Promise<BackupStatus | null> {
-  const reference = manifest.target.coolify.backup?.storage.trim();
+  const reference = coolifyBlock(manifest).backup?.storage.trim();
   if (reference === undefined) {
     return null;
   }

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { generateDockerFiles } from "../src/generators/docker.js";
 import { writeManifestFile } from "../src/manifest/document.js";
+import { coolifyBlock } from "../src/manifest/host.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { cronTaskSpecs, syncCronTasks } from "../src/targets/coolify/crons.js";
 import { CoolifyClient, CoolifyTarget } from "../src/targets/coolify/index.js";
@@ -102,7 +103,7 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     await expectCronTask(create.serviceUuid, "0 5 1 1 *");
 
     const second = `update-${Date.now()}`;
-    manifest.target.coolify.applicationUuid = create.serviceUuid;
+    coolifyBlock(manifest).applicationUuid = create.serviceUuid;
     manifest.vercel.crons = [{ path: "/epsylon-check", schedule: "0 6 1 1 *" }];
     const update = await target.deploy({
       cwd,
@@ -151,8 +152,8 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     const keys = (await client().listEnvs(create.serviceUuid)).map((entry) => entry.key);
     expect(keys).toContain("DATABASE_URL");
 
-    manifest.target.coolify.applicationUuid = create.serviceUuid;
-    manifest.target.coolify.databaseUuid = databaseUuid;
+    coolifyBlock(manifest).applicationUuid = create.serviceUuid;
+    coolifyBlock(manifest).databaseUuid = databaseUuid;
     const update = await target.deploy({ cwd, manifest, env });
     expect(update.database).toEqual({ uuid: databaseUuid, action: "unchanged" });
 
@@ -160,7 +161,7 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     // so Coolify accepts the schedule; the schedule never runs before the cleanup.
     const storage = await createThrowawayStorage();
     createdStorages.push(storage.uuid);
-    manifest.target.coolify.backup = {
+    coolifyBlock(manifest).backup = {
       storage: storage.name,
       schedule: "0 3 1 1 *",
       retentionDays: 7,
@@ -174,7 +175,7 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     expect(others).toEqual([]);
     expect(schedule).toMatchObject({ frequency: "0 3 1 1 *", saveS3: true, retentionDaysS3: 7 });
 
-    if (manifest.target.coolify.backup) manifest.target.coolify.backup.schedule = "0 4 1 1 *";
+    Object.assign(coolifyBlock(manifest).backup ?? {}, { schedule: "0 4 1 1 *" });
     const changed = await target.deploy({ cwd, manifest, env });
     expect(changed.backup).toMatchObject({ action: "updated", uuid: schedule?.uuid });
     const again = await target.deploy({ cwd, manifest, env });

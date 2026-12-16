@@ -35,7 +35,7 @@ user repo -> detectors -> epsylon.yaml -> generators -> .epsylon/*
 | `src/manifest/`        | Zod schema, read/write of `epsylon.yaml`, `init --update` merge            |
 | `src/generators/`      | Pure functions, manifest to files (Dockerfile, Compose, `MIGRATION.md`)    |
 | `src/rules/`, `rules/` | Evaluators in TypeScript; rule definitions in YAML, shipped in the package |
-| `src/targets/`         | `target.ts`: host-neutral interface; `create.ts` picks a host; `coolify/`  |
+| `src/targets/`         | `target.ts`: interface; `create.ts` picks a host; `coolify/`, `dokploy/`   |
 | `src/output/`          | Human output and the JSON envelope                                         |
 | `test/fixtures/`       | Sample user repos: not installable, ignored by Biome and `tsc`             |
 
@@ -63,7 +63,7 @@ A new architecture decision needs a new ADR.
 - With `--json`, stdout is one envelope written by `writeJsonEnvelope()` and nothing else. Adding
   an optional `data` field is fine; changing or removing one is a breaking change.
 - Commands write through `ProgramIO`, never directly to `process.stdout` or `console`.
-- Coolify API calls and formats stay in `src/targets/coolify/`; what commands need from a host goes
+- A host's API calls and formats stay in its own `src/targets/<host>/`; what commands need from a host goes
   through the `Target` interface. Outside `src/targets/`, get a target from `createTarget()` and read
   `target.*` with `manifestHost()`.
 - Except `deploy.integration.test.ts`, tests never reach the network: pass a

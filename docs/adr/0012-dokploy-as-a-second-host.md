@@ -116,7 +116,10 @@ value, when a value:
 
 - contains `${`: Compose would expand it, and Dokploy leaves no way to escape
   it;
+- contains a carriage return: dotenv turns it into a line feed;
 - contains `'`, `"` and a backtick together: no dotenv quoting can hold it.
+
+A value on several lines, such as a PEM key, goes through intact (#163).
 
 Dokploy has no equivalent of Coolify's locked variables: anyone with access to
 the application can read them. `docs/deploy.md` says so.
@@ -240,10 +243,6 @@ host of the manifest. `check` stays offline.
 
 Not covered by the spike:
 
-- multi-line values, such as a PEM key, through Dokploy's `.env` (#163). Until
-  it is checked, `deploy` refuses them by name;
-- `overview.domains` and the default environment in `project.all`, read in
-  Dokploy's code only (#163);
 - a Let's Encrypt certificate, a backup started by its schedule and the restore
   screen (#167).
 

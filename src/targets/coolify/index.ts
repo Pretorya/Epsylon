@@ -4,6 +4,6 @@
  * Source path: `docs/spikes/coolify-build-context.md`.
  */
 export { CoolifyClient } from "./client.js";
-export { coolifyApiRoot, publicHttpsUrl } from "./inputs.js";
+export { coolifyApiRoot } from "./inputs.js";
 export type { CoolifyTargetOptions } from "./target.js";
 export { CoolifyTarget } from "./target.js";

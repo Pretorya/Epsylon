@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { runDeploy } from "../src/commands/deploy.js";
 import { MANIFEST_MISSING } from "../src/commands/plan.js";
 import { writeManifestFile } from "../src/manifest/document.js";
+import { coolifyBlock } from "../src/manifest/host.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { buildProgram } from "../src/program.js";
 import { CoolifyTarget } from "../src/targets/coolify/index.js";
@@ -277,7 +278,7 @@ describe("epsylon deploy", () => {
 
     it("applies the same rule when an update attaches the hostname", async () => {
       const manifest = sampleManifest();
-      manifest.target.coolify.applicationUuid = SERVICE;
+      coolifyBlock(manifest).applicationUuid = SERVICE;
       const { fetch, calls } = recordedFetch((call) => {
         if (call.method === "PATCH" && call.url.endsWith(`/applications/${SERVICE}`)) {
           return conflict;
@@ -305,7 +306,7 @@ describe("epsylon deploy", () => {
 
   it("uses COOLIFY_URL when the manifest URL is null and does not double /api/v1", async () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.apiUrl = null;
+    coolifyBlock(manifest).apiUrl = null;
     const cwd = writeProject(manifest);
     const { fetch, calls } = recordedFetch(happyPath());
     const result = await deploy(
@@ -352,7 +353,7 @@ describe("epsylon deploy", () => {
 
   it("updates an existing service and skips the URL when Coolify already has it", async () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.applicationUuid = SERVICE;
+    coolifyBlock(manifest).applicationUuid = SERVICE;
     const cwd = writeProject(manifest);
     const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
     const { fetch, calls } = recordedFetch(happyPath({ domains: ["https://app.example.com"] }));
@@ -384,7 +385,7 @@ describe("epsylon deploy", () => {
 
   it("attaches the URL on update when the hostname is not already present", async () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.applicationUuid = SERVICE;
+    coolifyBlock(manifest).applicationUuid = SERVICE;
     const cwd = writeProject(manifest);
     const { fetch, calls } = recordedFetch(happyPath({ domains: [] }));
     const result = await deploy(cwd, baseEnv({ COOLIFY_DOMAIN: "http://app.example.com" }), fetch);
@@ -400,7 +401,7 @@ describe("epsylon deploy", () => {
 
   it("updates without the domain while Coolify has not loaded the compose file yet", async () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.applicationUuid = SERVICE;
+    coolifyBlock(manifest).applicationUuid = SERVICE;
     const cwd = writeProject(manifest);
     const notLoaded = {
       status: 422,
@@ -434,7 +435,7 @@ describe("epsylon deploy", () => {
 
   it("does not retry an update for another validation error", async () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.applicationUuid = SERVICE;
+    coolifyBlock(manifest).applicationUuid = SERVICE;
     const cwd = writeProject(manifest);
     const { fetch, calls } = recordedFetch((call) => {
       if (call.method === "PATCH" && call.url.endsWith(`/applications/${SERVICE}`)) {
@@ -457,7 +458,7 @@ describe("epsylon deploy", () => {
 
   it("treats a hostname without a scheme as already attached", async () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.applicationUuid = SERVICE;
+    coolifyBlock(manifest).applicationUuid = SERVICE;
     const cwd = writeProject(manifest);
     const { fetch, calls } = recordedFetch(happyPath({ domains: ["app.example.com"] }));
     await deploy(cwd, baseEnv(), fetch);
@@ -619,7 +620,7 @@ describe("epsylon deploy", () => {
 
     it("asks for the deploy ability on a 403", async () => {
       const manifest = cronManifest();
-      manifest.target.coolify.applicationUuid = SERVICE;
+      coolifyBlock(manifest).applicationUuid = SERVICE;
       const { fetch } = recordedFetch((call) => {
         if (call.method === "POST" && call.url.endsWith("/scheduled-tasks")) {
           return { status: 403, json: { message: "Forbidden." } };
@@ -655,7 +656,7 @@ describe("epsylon deploy", () => {
 
     it("updates a key application with the SSH URL and never sends the key on PATCH", async () => {
       const manifest = sampleManifest();
-      manifest.target.coolify.applicationUuid = SERVICE;
+      coolifyBlock(manifest).applicationUuid = SERVICE;
       const { fetch, calls } = recordedFetch(happyPath({ deployKey: true }));
       const result = await deploy(
         writeProject(manifest),
@@ -687,7 +688,7 @@ describe("epsylon deploy", () => {
 
     it("stops before PATCH when the run and the application disagree on the key", async () => {
       const manifest = sampleManifest();
-      manifest.target.coolify.applicationUuid = SERVICE;
+      coolifyBlock(manifest).applicationUuid = SERVICE;
 
       const toKey = recordedFetch(happyPath({ deployKey: false }));
       const switching = await deploy(
@@ -755,7 +756,7 @@ describe("epsylon deploy", () => {
 
   it("creates an application when the saved uuid is not an application", async () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.applicationUuid = SERVICE;
+    coolifyBlock(manifest).applicationUuid = SERVICE;
     const cwd = writeProject(manifest);
     const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
     const created = "123e4567-e89b-12d3-a456-426614174001";
@@ -819,6 +820,7 @@ describe("epsylon deploy", () => {
       command: "deploy",
       status: "success",
       data: {
+        host: "coolify",
         serviceUuid: SERVICE,
         created: true,
         url: "https://app.example.com",
@@ -834,7 +836,7 @@ describe("epsylon deploy", () => {
 
   it("warns on stderr when the Coolify URL is plain http, and still deploys", async () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.apiUrl = "http://203.0.113.7:8000";
+    coolifyBlock(manifest).apiUrl = "http://203.0.113.7:8000";
     const cwd = writeProject(manifest);
     const { fetch } = recordedFetch(happyPath());
     const result = await deploy(cwd, baseEnv(), fetch, true);
@@ -864,7 +866,7 @@ describe("epsylon deploy", () => {
 
   it("sends the variables before it redeploys an existing application (#59)", async () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.applicationUuid = SERVICE;
+    coolifyBlock(manifest).applicationUuid = SERVICE;
     const cwd = writeProject(manifest);
     const { fetch, calls } = recordedFetch(happyPath());
     expect((await deploy(cwd, baseEnv(), fetch)).code).toBe(0);
@@ -909,7 +911,7 @@ describe("epsylon deploy", () => {
 
   it("fails an update when the deploy answer has no entry for the application", async () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.applicationUuid = SERVICE;
+    coolifyBlock(manifest).applicationUuid = SERVICE;
     const cwd = writeProject(manifest);
     const { fetch } = recordedFetch((call) => {
       if (call.url.includes("/deploy?uuid=")) {
@@ -940,7 +942,7 @@ describe("epsylon deploy", () => {
     expect(calls[probeIndex]?.authorization).toBeNull();
 
     const manifest = sampleManifest();
-    manifest.target.coolify.applicationUuid = SERVICE;
+    coolifyBlock(manifest).applicationUuid = SERVICE;
     const json = await deploy(writeProject(manifest), baseEnv(), fetch, true, { wait: true });
     expect(JSON.parse(json.stdout).data.wait).toEqual({
       deploymentStatus: "finished",
@@ -995,7 +997,7 @@ describe("epsylon deploy", () => {
     expect(created.calls.some((call) => call.method === "POST")).toBe(false);
     expect(created.calls.map((call) => call.method)).toEqual(["GET", "GET"]);
 
-    manifest.target.coolify.applicationUuid = SERVICE;
+    coolifyBlock(manifest).applicationUuid = SERVICE;
     const statusFetch = recordedFetch(happyPath());
     const status = await new CoolifyTarget({ fetch: statusFetch.fetch }).status({
       cwd,

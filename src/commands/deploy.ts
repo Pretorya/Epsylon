@@ -13,16 +13,11 @@ import { ManifestValidationError } from "../manifest/errors.js";
 import { type ManifestHost, manifestHost } from "../manifest/host.js";
 import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
+import { type Clock, realClock } from "../targets/clock.js";
 import { createTarget } from "../targets/create.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
 import type { TargetDeployResult } from "../targets/target.js";
-import {
-  DEFAULT_WAIT_TIMEOUT_SECONDS,
-  realClock,
-  type WaitClock,
-  type WaitResult,
-  waitForDeployment,
-} from "./deploy-wait.js";
+import { DEFAULT_WAIT_TIMEOUT_SECONDS, type WaitResult, waitForDeployment } from "./deploy-wait.js";
 import { MANIFEST_MISSING } from "./plan.js";
 import { stepByName } from "./steps.js";
 
@@ -43,7 +38,7 @@ export interface DeployDependencies {
   fetch?: typeof fetch;
   env?: NodeJS.ProcessEnv;
   /** Time source and sleep for `--wait`; tests pass a fake one. */
-  clock?: WaitClock;
+  clock?: Clock;
 }
 
 export function registerDeploy(program: Command, io: ProgramIO): void {
@@ -111,13 +106,14 @@ export async function runDeploy(
       envFile = readEnvFile(resolve(options.envFile), options.envFile, manifest);
       writeEnvFileNotes(io, options.envFile, envFile, host);
     }
-    const target = createTarget(manifest, { fetch: deps.fetch });
+    const target = createTarget(manifest, { fetch: deps.fetch, clock: deps.clock });
     const input = {
       cwd,
       manifest,
       env: envFile === undefined ? env : mergeEnv(env, envFile.values),
       takeOverDomain: options.takeOverDomain === true,
       createDatabase: options.createDatabase === true,
+      ...(options.wait === true ? { deploymentIdTimeoutSeconds: timeoutSeconds } : {}),
     };
     for (const warning of target.warnings(input)) {
       io.writeErr(`Warning: ${warning}\n`);
@@ -136,6 +132,11 @@ export async function runDeploy(
       writeHuman(io, result, host, target.sharedDomainNote);
     }
     let waited: WaitResult | undefined;
+    if (options.wait === true && result.deploymentUuid === null) {
+      throw new DeployFailedError(
+        `${host.label} did not start the deployment within ${timeoutSeconds} s. It is still queued.`,
+      );
+    }
     if (options.wait === true && result.deploymentUuid !== null && result.url !== null) {
       if (!json) {
         io.writeOut(
@@ -158,6 +159,7 @@ export async function runDeploy(
     }
     if (json) {
       const data: JsonObject = {
+        host: host.id,
         serviceUuid: result.serviceUuid,
         created: result.created,
         url: result.url,
@@ -230,6 +232,8 @@ function writeHuman(
   io.writeOut(`${verb} ${host.label} application ${result.serviceUuid}.\n`);
   if (result.deploymentUuid !== null) {
     io.writeOut(`Started ${host.label} deployment ${result.deploymentUuid}.\n`);
+  } else {
+    io.writeOut(`Queued a ${host.label} deployment. It has not started yet.\n`);
   }
   if (result.url !== null) {
     io.writeOut(`Public URL: ${result.url}\n`);

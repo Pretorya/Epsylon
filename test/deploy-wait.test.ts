@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { type WaitClock, waitForDeployment } from "../src/commands/deploy-wait.js";
+import { waitForDeployment } from "../src/commands/deploy-wait.js";
+import type { Clock } from "../src/targets/clock.js";
 import { DeployFailedError } from "../src/targets/errors.js";
 import type { DeploymentStatus } from "../src/targets/target.js";
 
 const URL_UNDER_TEST = "https://app.example.com";
 
 /** A clock that only moves when the code sleeps. */
-function fakeClock(): WaitClock & { slept: number } {
+function fakeClock(): Clock & { slept: number } {
   let now = 0;
   const clock = {
     slept: 0,
