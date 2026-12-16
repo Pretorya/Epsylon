@@ -53,6 +53,7 @@ user repo -> detectors -> epsylon.yaml -> generators -> .epsylon/*
 | `deploy`, credentials, private git, packaging | 0006, 0007       |
 | Vercel crons                                  | 0009             |
 | Postgres and backups                          | 0011             |
+| Dokploy as a host                             | 0012             |
 
 Observed Coolify API behaviour is in `docs/spikes/`; check there before assuming an endpoint works.
 A new architecture decision needs a new ADR.
