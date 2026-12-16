@@ -1,6 +1,6 @@
-import { coolifyBlock } from "../../manifest/host.js";
+import { coolifyBlock, manifestHost } from "../../manifest/host.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
-import { isEuDestination } from "../../rules/evaluators/declared.js";
+import { requireBackupSchedule, requireEuBackup } from "../backups.js";
 import { DeployPrerequisiteError } from "../errors.js";
 import type { BackupChange, BackupStatus } from "../target.js";
 import type { CoolifyBackupBody, CoolifyClient, CoolifyS3Storage } from "./client.js";
@@ -28,33 +28,14 @@ export function backupSpec(manifest: ManifestV1): BackupSpec | null {
   if (backup === undefined) {
     return null;
   }
-  if (!manifest.database.postgres.detected) {
-    throw new DeployPrerequisiteError(
-      "target.coolify.backup is set, but no Postgres was detected, so there is no Coolify database to back up. Remove the block, or run epsylon init --update if the app now uses Postgres.",
-    );
-  }
-  const schedule = backup.schedule.trim().split(/\s+/).join(" ");
-  if (schedule.split(" ").length !== 5) {
-    throw new DeployPrerequisiteError(
-      `target.coolify.backup.schedule "${backup.schedule}" is not five cron fields.`,
-    );
-  }
+  const host = manifestHost(manifest);
+  const schedule = requireBackupSchedule(manifest, host, backup.schedule);
   if (!Number.isInteger(backup.retentionDays) || backup.retentionDays <= 0) {
     throw new DeployPrerequisiteError(
       "target.coolify.backup.retentionDays must be a whole number of days above 0.",
     );
   }
-  const region = manifest.compliance.backup?.destinationRegion ?? null;
-  if (region === null || region === "") {
-    throw new DeployPrerequisiteError(
-      "target.coolify.backup is set, but compliance.backup.destinationRegion is not. Declare where the bucket is (an EU country code such as FR, or a region such as eu-west-3 or fr-par): deploy only sends backups to the EU.",
-    );
-  }
-  if (!isEuDestination(region)) {
-    throw new DeployPrerequisiteError(
-      `compliance.backup.destinationRegion ${region} is not in the EU: deploy only sends backups to the EU. Use a bucket in the EU and declare its region.`,
-    );
-  }
+  requireEuBackup(manifest, host);
   return { storage: backup.storage.trim(), schedule, retentionDays: backup.retentionDays };
 }
 

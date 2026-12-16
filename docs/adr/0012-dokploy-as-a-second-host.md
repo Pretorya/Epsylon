@@ -172,7 +172,7 @@ Two things differ:
   nothing to protect: it is accepted and changes nothing.
 
 Creating the database does not start it. `deploy` starts it when Dokploy
-reports it as `idle`. It stops with `DEPLOY_PREREQUISITE` when `postgresId` is
+reports it as `idle` or `error`. It stops with `DEPLOY_PREREQUISITE` when `postgresId` is
 not found or the database has an external port, as on Coolify.
 
 ### Backups
@@ -243,8 +243,7 @@ host of the manifest. `check` stays offline.
 
 Not covered by the spike:
 
-- a Let's Encrypt certificate, a backup started by its schedule and the restore
-  screen (#167).
+- a Let's Encrypt certificate and Dokploy's restore screen (#167).
 
 #163 implements the application, #164 Postgres and backups, #165 crons and
 drift, #166 the generated files, rules and docs.
