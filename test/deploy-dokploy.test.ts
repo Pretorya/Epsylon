@@ -58,6 +58,7 @@ class FakeDokploy {
   postgres: Record<string, unknown> | null = null;
   backups: Record<string, unknown>[] = [];
   backupRuns: Deployment[] = [];
+  schedules: Record<string, unknown>[] = [];
   /** Lists of deployments answered before the new one appears. */
   queueReads = 0;
   finalStatus = "done";
@@ -179,6 +180,27 @@ class FakeDokploy {
       }
       case "backup.remove":
         this.backups = this.backups.filter((backup) => backup.backupId !== body.backupId);
+        return Response.json({});
+      case "schedule.list":
+        return Response.json(this.schedules);
+      case "schedule.create":
+        this.schedules.push({
+          timezone: null,
+          shellType: "bash",
+          deployments: [],
+          ...body,
+          scheduleId: `schedule-${this.schedules.length + 1}`,
+        });
+        return Response.json(this.schedules.at(-1));
+      case "schedule.update":
+        this.schedules = this.schedules.map((schedule) =>
+          schedule.scheduleId === body.scheduleId ? { ...schedule, ...body } : schedule,
+        );
+        return Response.json({});
+      case "schedule.delete":
+        this.schedules = this.schedules.filter(
+          (schedule) => schedule.scheduleId !== body.scheduleId,
+        );
         return Response.json({});
       case "deployment.allByType":
         return Response.json(this.backupRuns);
@@ -422,14 +444,6 @@ describe("epsylon deploy on Dokploy (#163)", () => {
     const result = await deploy(cwd, {});
     expect(result.stderr).toContain('must be ".." so Dokploy builds');
     expect(result.stderr).toContain("epsylon plan");
-  });
-
-  it("warns that crons are not supported yet", async () => {
-    const crons = sampleManifest();
-    crons.vercel.crons = [{ path: "/api/cron", schedule: "0 5 * * *" }];
-    const warned = await deploy(await project(crons), {});
-    expect(warned.code).toBe(0);
-    expect(warned.stderr).toContain("vercel.crons are not scheduled");
   });
 
   it("generates the Valkey password once", async () => {
@@ -676,6 +690,186 @@ describe("backups on Dokploy (#164)", () => {
   });
 });
 
+describe("vercel.crons on Dokploy (#165)", () => {
+  it("creates one UTC schedule per cron after the deployment, without the secret", async () => {
+    const cwd = await project(cronManifest(["/api/a", "0 5 * * *"], ["/api/b?x=1", "*/5 * * * *"]));
+    const result = await deploy(cwd, { json: true });
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout).data.crons).toEqual({
+      tasks: [
+        { path: "/api/a", schedule: "0 5 * * *", taskUuid: "schedule-1", action: "created" },
+        { path: "/api/b?x=1", schedule: "*/5 * * * *", taskUuid: "schedule-2", action: "created" },
+      ],
+      warnings: [],
+    });
+    expect(dokploy.procedures("POST").slice(-3)).toEqual([
+      "compose.deploy",
+      "schedule.create",
+      "schedule.create",
+    ]);
+    expect(dokploy.schedules[0]).toMatchObject({
+      name: "epsylon cron /api/a",
+      cronExpression: "0 5 * * *",
+      command: `wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0.0.1:3000/api/a'`,
+      scheduleType: "compose",
+      composeId: COMPOSE,
+      serviceName: "app",
+      shellType: "sh",
+      timezone: "UTC",
+      enabled: true,
+    });
+  });
+
+  it("updates, keeps a pause, deletes what is gone and leaves the user's schedules", async () => {
+    const cwd = await project(cronManifest(["/api/a", "0 5 * * *"], ["/api/b", "0 6 * * *"]));
+    await deploy(cwd, {});
+    const [a, b] = dokploy.schedules;
+    dokploy.schedules = [
+      { ...a, enabled: false, cronExpression: "0 1 * * *" },
+      { ...b, timezone: null },
+      { ...a, scheduleId: "twin" },
+      { ...a, scheduleId: "gone", name: "epsylon cron /api/old" },
+      { ...a, scheduleId: "theirs", name: "nightly report" },
+    ];
+    const result = await deploy(cwd, { json: true });
+    const { tasks } = JSON.parse(result.stdout).data.crons;
+    expect(
+      tasks.map((task: { taskUuid: string; action: string }) => [task.taskUuid, task.action]),
+    ).toEqual([
+      ["schedule-1", "updated"],
+      ["schedule-2", "unchanged"],
+      ["twin", "deleted"],
+      ["gone", "deleted"],
+    ]);
+    expect(dokploy.schedules).toMatchObject([
+      { scheduleId: "schedule-1", enabled: false, cronExpression: "0 5 * * *" },
+      { scheduleId: "schedule-2" },
+      { scheduleId: "theirs", name: "nightly report" },
+    ]);
+  });
+
+  it("refuses a schedule Dokploy would accept and never run", async () => {
+    const result = await deploy(await project(cronManifest(["/api/a", "0 5 * * ?"])), {});
+    expect(result.stderr).toContain(
+      'Cron /api/a: the schedule "0 5 * * ?" is not a cron expression',
+    );
+    expect(dokploy.calls).toEqual([]);
+  });
+
+  it("names the deployment when the sync fails, and saves the application", async () => {
+    dokploy.failures.set("schedule.create", { status: 400, body: { message: "no" } });
+    const cwd = await project(cronManifest(["/api/a", "0 5 * * *"]));
+    const result = await deploy(cwd, {});
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("Deployment dep-1 started, but the schedules");
+    expect(readManifestFile(join(cwd, "epsylon.yaml")).target.dokploy?.composeId).toBe(COMPOSE);
+  });
+
+  it("shows the last run and the failures in a row in status", async () => {
+    const cwd = await project(cronManifest(["/api/a", "0 5 * * *"]));
+    await deploy(cwd, {});
+    expect((await status(cwd, {})).stdout).toContain(
+      "Cron /api/a (0 5 * * *): enabled, last run never",
+    );
+    const run = (status: string) => ({ deploymentId: status, title: "", status, createdAt: "x" });
+    dokploy.schedules = dokploy.schedules.map((schedule) => ({
+      ...schedule,
+      deployments: [run("error"), run("error"), run("done"), run("error")],
+    }));
+    expect((await status(cwd, {})).stdout).toContain(
+      "Cron /api/a (0 5 * * *): enabled, last run failed, 2 failed runs in a row",
+    );
+  });
+});
+
+describe("epsylon status --drift on Dokploy (#165)", () => {
+  const env = { DOKPLOY_DOMAIN: HOST };
+
+  function everything(): ManifestV1 {
+    const manifest = backupManifest();
+    manifest.vercel.crons = [{ path: "/api/a", schedule: "0 5 * * *" }];
+    return manifest;
+  }
+
+  it("finds nothing after a deploy, and changes nothing", async () => {
+    const cwd = await project(everything());
+    await deploy(cwd, {});
+    dokploy.calls = [];
+    const result = await status(cwd, { drift: true, strict: true }, env);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("Drift: none.");
+    expect(result.code).toBe(0);
+    expect(dokploy.procedures("POST")).toEqual([]);
+  });
+
+  it("reports every kind of difference by name, then nothing after deploy", async () => {
+    const cwd = await project(everything());
+    await deploy(cwd, {});
+    if (dokploy.compose !== null) {
+      dokploy.compose.env = String(dokploy.compose.env)
+        .replace(/^API_SECRET=.*\n/m, "")
+        .replace(/^DATABASE_URL=.*$/m, "DATABASE_URL=");
+    }
+    dokploy.domains = [{ host: "old.example.com", https: true, enabled: true, serviceName: "app" }];
+    dokploy.schedules = dokploy.schedules.flatMap((schedule) => [
+      { ...schedule, cronExpression: "0 1 * * *", timezone: "Europe/Paris", enabled: false },
+      { ...schedule, scheduleId: "old", name: "epsylon cron /api/old" },
+      { ...schedule, scheduleId: "theirs", name: "nightly report" },
+    ]);
+    dokploy.backups = dokploy.backups.map((backup) => ({
+      ...backup,
+      keepLatestCount: 3,
+      enabled: false,
+    }));
+    dokploy.postgres = { ...dokploy.postgres, externalPort: 5433 };
+    const result = await status(cwd, { drift: true, strict: true, json: true }, env);
+    expect(result.code).toBe(1);
+    const { data, errors } = JSON.parse(result.stdout);
+    expect(errors).toMatchObject([{ code: "DRIFT_DETECTED" }]);
+    expect(
+      data.drift.items.map(({ kind, item }: { kind: string; item: string }) => [kind, item]),
+    ).toEqual([
+      ["variable-missing", "API_SECRET"],
+      ["variable-missing", "DATABASE_URL"],
+      ["domain-missing", HOST],
+      ["domain-extra", "https://old.example.com"],
+      ["cron-changed", "/api/a"],
+      ["cron-disabled", "/api/a"],
+      ["cron-extra", "/api/old"],
+      ["database-public", POSTGRES],
+      ["backup-changed", "backup-1"],
+      ["backup-disabled", "backup-1"],
+    ]);
+    expect(result.stdout).toContain("time zone Europe/Paris, not UTC");
+    expect(result.stdout).toContain("keeps 3 dumps, not 7");
+    expect(result.stdout).not.toContain(SECRET);
+    expect(result.stdout).not.toContain(databasePassword());
+  });
+
+  it("reports what is gone, and skips domains without DOKPLOY_DOMAIN", async () => {
+    const cwd = await project(everything());
+    await deploy(cwd, {});
+    dokploy.schedules = [];
+    dokploy.backups = [];
+    const missing = await status(cwd, { drift: true });
+    expect(missing.code).toBe(0);
+    expect(missing.stdout).toContain("cron-missing: No scheduled task for cron /api/a.");
+    expect(missing.stdout).toContain(`backup-missing: No backup schedule of database ${POSTGRES}`);
+    expect(missing.stdout).toContain("skipped domains: DOKPLOY_DOMAIN is not set");
+  });
+
+  it("reports a Postgres that was detected after the last deploy", async () => {
+    const cwd = await project();
+    await deploy(cwd, {});
+    const manifest = postgresManifest();
+    manifest.target = readManifestFile(join(cwd, "epsylon.yaml")).target;
+    writeManifestFile(join(cwd, "epsylon.yaml"), manifest);
+    expect((await status(cwd, { drift: true }, env)).stdout).toContain(
+      "database-missing: Postgres was detected but no Dokploy database is saved.",
+    );
+  });
+});
+
 describe("following a Dokploy deployment", () => {
   it("finds it by its new id and waits for the URL", async () => {
     dokploy.queueReads = 4;
@@ -735,11 +929,10 @@ describe("epsylon status on Dokploy", () => {
     expect(result.stdout).toContain("Server (Dokploy URL host dokploy.example.com): 203.0.113.7");
   });
 
-  it("explains a missing id, a deleted application and --drift", async () => {
+  it("explains a missing id and a deleted application", async () => {
     const cwd = await project();
     expect((await status(cwd, {})).stderr).toContain("target.dokploy.composeId is not set");
     await deploy(cwd, {});
-    expect((await status(cwd, { drift: true })).stderr).toContain("does not support Dokploy yet");
     dokploy.compose = null;
     expect((await status(cwd, {})).stderr).toContain(
       `Dokploy application ${COMPOSE} was not found`,
@@ -762,6 +955,12 @@ function postgresManifest(): ManifestV1 {
     hints: { envVarNames: ["DATABASE_URL", "PGHOST", "POSTGRES_URL"] },
   };
   manifest.environment.variables.push({ name: "DATABASE_URL", required: true, secret: true });
+  return manifest;
+}
+
+function cronManifest(...crons: [path: string, schedule: string][]): ManifestV1 {
+  const manifest = sampleManifest();
+  manifest.vercel.crons = crons.map(([path, schedule]) => ({ path, schedule }));
   return manifest;
 }
 
@@ -814,11 +1013,15 @@ async function deploy(
   return { code, ...output.read() };
 }
 
-async function status(cwd: string, options: Partial<Parameters<typeof runStatus>[0]>) {
+async function status(
+  cwd: string,
+  options: Partial<Parameters<typeof runStatus>[0]>,
+  env: NodeJS.ProcessEnv = {},
+) {
   const output = capture();
   const code = await runStatus({ cwd, ...options }, output.io, {
     fetch: dokploy.fetch,
-    env: { DOKPLOY_URL: "https://dokploy.example.com", DOKPLOY_API_KEY: KEY },
+    env: { DOKPLOY_URL: "https://dokploy.example.com", DOKPLOY_API_KEY: KEY, ...env },
     probe: {
       resolve: async () => ["203.0.113.7"],
       https: async () => ({

@@ -126,6 +126,14 @@ export function selectEnvironment(
   return only.id;
 }
 
+/**
+ * Dokploy accepts any text as a schedule and never runs an invalid one. This catches characters
+ * that no cron field has; the caller checks that there are five fields.
+ */
+export function isCronExpression(schedule: string): boolean {
+  return schedule.split(" ").every((field) => /^[\dA-Za-z*,/-]+$/.test(field));
+}
+
 /** Dokploy names containers after it: lowercase, digits and dashes, with room for its suffix. */
 export function appNameFor(projectName: string): string {
   const slug = projectName

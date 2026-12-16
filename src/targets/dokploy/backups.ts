@@ -9,7 +9,9 @@ import {
   type DokployBackup,
   type DokployClient,
   type DokployPostgres,
+  runStatus,
 } from "./client.js";
+import { isCronExpression } from "./inputs.js";
 
 /**
  * The backup schedule `deploy` keeps on Epsylon's Dokploy Postgres (ADR-0012). It belongs to
@@ -26,9 +28,6 @@ export interface BackupSpec {
 /** Folder of the dumps in the bucket. Dokploy adds the database's own name after it. */
 const PREFIX = "epsylon";
 
-/** Dokploy accepts any text as a schedule and never runs an invalid one. */
-const CRON_FIELD = /^[\dA-Za-z*,/-]+$/;
-
 /** The schedule from `target.dokploy.backup`, or `null` without one. Checked before any call. */
 export function backupSpec(manifest: ManifestV1): BackupSpec | null {
   const backup = dokployBlock(manifest).backup;
@@ -37,7 +36,7 @@ export function backupSpec(manifest: ManifestV1): BackupSpec | null {
   }
   const host = manifestHost(manifest);
   const schedule = requireBackupSchedule(manifest, host, backup.schedule);
-  if (!schedule.split(" ").every((field) => CRON_FIELD.test(field))) {
+  if (!isCronExpression(schedule)) {
     throw new DeployPrerequisiteError(
       `${host.fields.backup}.schedule "${backup.schedule}" is not a cron expression.`,
     );
@@ -100,7 +99,7 @@ export async function backupStatus(
       last === undefined
         ? null
         : {
-            status: RUN_STATUSES[last.status] ?? last.status,
+            status: runStatus(last.status),
             size: null,
             createdAt: last.createdAt,
             key: null,
@@ -108,10 +107,8 @@ export async function backupStatus(
   };
 }
 
-/** The words `status` already uses for Coolify's runs. */
-const RUN_STATUSES: Readonly<Record<string, string>> = { done: "success", error: "failed" };
-
-function ownBackups(database: DokployPostgres, destinationId: string): DokployBackup[] {
+/** The schedules of `database` that upload to the manifest's destination: Epsylon's. */
+export function ownBackups(database: DokployPostgres, destinationId: string): DokployBackup[] {
   return database.backups.filter((backup) => backup.destinationId === destinationId);
 }
 

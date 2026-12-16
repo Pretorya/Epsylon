@@ -5,12 +5,8 @@ import type {
   CoolifyScheduledTask,
   CoolifyScheduledTaskBody,
 } from "../../src/targets/coolify/client.js";
-import {
-  CRON_TASK_PREFIX,
-  cronTaskSpecs,
-  syncCronTasks,
-  timezoneWarnings,
-} from "../../src/targets/coolify/crons.js";
+import { cronTaskSpecs, syncCronTasks, timezoneWarnings } from "../../src/targets/coolify/crons.js";
+import { CRON_TASK_PREFIX } from "../../src/targets/crons.js";
 import { DeployPrerequisiteError } from "../../src/targets/errors.js";
 
 function manifest(crons: { path: string; schedule: string }[]) {

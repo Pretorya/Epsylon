@@ -16,6 +16,7 @@ import {
 import { connectionValues, generateDatabasePassword, withSecretHidden } from "../postgres.js";
 import type {
   BackupStatus,
+  CronTaskChange,
   CronTaskStatus,
   DatabaseChange,
   DatabaseStatus,
@@ -35,7 +36,9 @@ import {
   type DokployDeployment,
   type DokployPostgres,
 } from "./client.js";
+import { type ScheduleSpec, scheduleSpecs, scheduleStatuses, syncSchedules } from "./crons.js";
 import { createDatabase, savedDatabase, startDatabase } from "./database.js";
+import { computeDrift } from "./drift.js";
 import { EnvTextError, mergeEnvText, readEnvText } from "./env-text.js";
 import {
   appNameFor,
@@ -83,6 +86,8 @@ interface DeployPlan {
   /** The saved database, or `null` without one. */
   database: DokployPostgres | null;
   backup: BackupSpec | null;
+  /** The schedules to keep for `vercel.crons`. */
+  schedules: ScheduleSpec[];
   /** Domains the application already has, as URLs. */
   domains: string[];
   attachDomain: boolean;
@@ -177,8 +182,8 @@ export class DokployTarget implements Target {
     return { host: new URL(apiUrlOf(input)).hostname, source: "dokploy-url" };
   }
 
-  async cronTasks(): Promise<CronTaskStatus[]> {
-    return [];
+  async cronTasks(input: TargetDeployInput, applicationId: string): Promise<CronTaskStatus[]> {
+    return await scheduleStatuses(this.clientFor(input), applicationId);
   }
 
   async database(input: TargetDeployInput): Promise<DatabaseStatus | null> {
@@ -218,8 +223,27 @@ export class DokployTarget implements Target {
     return database;
   }
 
-  async drift(): Promise<DriftReport> {
-    throw new DeployPrerequisiteError("status --drift does not support Dokploy yet.");
+  async drift(input: TargetDeployInput): Promise<DriftReport> {
+    const client = this.clientFor(input);
+    const id = requireComposeId(input.manifest);
+    const application = await client.findCompose(id);
+    if (application === null) {
+      throw new DeployFailedError(`Dokploy application ${id} was not found.`);
+    }
+    let serviceName = "app";
+    try {
+      serviceName = readDeployFiles(input.cwd, "dokploy", DOKPLOY_NAMES.label).serviceName;
+    } catch {
+      // No generated Compose file here: the service name plan writes.
+    }
+    const databaseId = dokployBlock(input.manifest).postgresId ?? null;
+    const state = {
+      variables: filledNames(application),
+      domains: await attachedUrls(client, id),
+      schedules: await client.listSchedules(id),
+      database: databaseId === null ? null : await client.findPostgres(databaseId),
+    };
+    return computeDrift(input.manifest, input.env, state, serviceName);
   }
 
   /** Every check and every read. Nothing in Dokploy has changed when this throws. */
@@ -241,6 +265,7 @@ export class DokployTarget implements Target {
     rejectUnsafeValues(values);
     const git = requireGitSource(env);
     const backup = backupSpec(manifest);
+    const schedules = scheduleSpecs(manifest, serviceName);
 
     const client = this.clientFor(input);
     await refuseCloud(client);
@@ -276,6 +301,7 @@ export class DokployTarget implements Target {
       secret,
       database,
       backup,
+      schedules,
       domains,
       attachDomain,
       domainConflicts,
@@ -343,6 +369,7 @@ export class DokployTarget implements Target {
     try {
       const env = mergedVariables(plan.existing, values);
       const deploymentUuid = await this.configureAndDeploy(input, plan, created.id, env);
+      const tasks = await syncCrons(plan, created.id, deploymentUuid);
       return {
         serviceUuid: created.id,
         created: plan.existing === null,
@@ -350,7 +377,7 @@ export class DokployTarget implements Target {
         domains: plan.attachDomain ? [...plan.domains, plan.publicUrl] : plan.domains,
         deploymentUuid,
         domainConflicts: plan.domainConflicts,
-        crons: { tasks: [], warnings: cronWarnings(input.manifest) },
+        crons: { tasks, warnings: [] },
         database: change,
         backup: null,
       };
@@ -539,7 +566,7 @@ function withEnvText<T>(existing: DokployCompose | null, read: () => T): T {
     if (error instanceof EnvTextError) {
       const where = existing === null ? "" : ` of Dokploy application ${existing.id}`;
       throw new DeployPrerequisiteError(
-        `The variables${where} were not changed: ${error.message}. Fix it, then deploy again.`,
+        `The variables${where} cannot be read or changed safely: ${error.message}. Fix it, then run the command again.`,
       );
     }
     throw error;
@@ -552,10 +579,30 @@ async function attachedUrls(client: DokployClient, id: string): Promise<string[]
     .map(({ host, https }) => `${https ? "https" : "http"}://${host}`);
 }
 
-function cronWarnings(manifest: ManifestV1): string[] {
-  return manifest.vercel.crons.length === 0
-    ? []
-    : ["vercel.crons are not scheduled: epsylon does not support them on Dokploy yet."];
+/** The names the application has a value for. */
+function filledNames(application: DokployCompose): Set<string> {
+  return new Set(
+    [...currentVariables(application)].filter(([, value]) => value !== "").map(([name]) => name),
+  );
+}
+
+/**
+ * Sync the schedules after the deployment started, as on Coolify (ADR-0009). A failure does not
+ * stop the deployment; the next `deploy` finishes the sync.
+ */
+async function syncCrons(
+  plan: DeployPlan,
+  composeId: string,
+  deploymentId: string | null,
+): Promise<CronTaskChange[]> {
+  try {
+    return await syncSchedules(plan.client, composeId, plan.schedules);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "request failed";
+    throw new DeployFailedError(
+      `${deploymentId === null ? "A deployment is queued" : `Deployment ${deploymentId} started`}, but the schedules for vercel.crons were not synced: ${detail} Run epsylon deploy again to finish the sync.`,
+    );
+  }
 }
 
 function knownStatus(deployment: DokployDeployment): DeploymentStatus {
