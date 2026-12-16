@@ -15,8 +15,37 @@ export interface DokployCompose {
   appName: string;
   env: string;
   createEnvFile: boolean;
+  environmentId: string | null;
   /** Set when the application runs on a remote server. */
   serverId: string | null;
+}
+
+/** A backup schedule of a database. Its destination comes without keys there. */
+export interface DokployBackup {
+  id: string;
+  destinationId: string;
+  schedule: string;
+  enabled: boolean;
+  keepLatestCount: number | null;
+  database: string;
+  prefix: string;
+  serviceName: string | null;
+  /** Not read, but `backup.update` refuses a body without it. */
+  metadata: unknown;
+}
+
+/** Fields Epsylon reads from `postgres.one`. `password` is secret: never print or log it. */
+export interface DokployPostgres {
+  id: string;
+  name: string;
+  /** Its hostname on Dokploy's network. */
+  appName: string;
+  password: string;
+  /** `idle`, `running`, `done` or `error`. */
+  status: string | null;
+  externalPort: number | null;
+  serverId: string | null;
+  backups: DokployBackup[];
 }
 
 export interface DokployDomain {
@@ -105,16 +134,8 @@ export class DokployClient {
 
   /** `null` when Dokploy answers 404. */
   async findCompose(id: string): Promise<DokployCompose | null> {
-    let body: unknown;
-    try {
-      body = await this.get("compose.one", { composeId: id });
-    } catch (error) {
-      if (error instanceof DokployApiError && error.status === 404) {
-        return null;
-      }
-      throw error;
-    }
-    return parseCompose(body);
+    const body = await this.getOrNull("compose.one", { composeId: id });
+    return body === null ? null : parseCompose(body);
   }
 
   async createCompose(input: {
@@ -152,6 +173,71 @@ export class DokployClient {
   /** Replaces the whole text: merge first (`env-text.ts`). */
   async saveEnvironment(id: string, env: string): Promise<void> {
     await this.post("compose.saveEnvironment", { composeId: id, env, createEnvFile: true });
+  }
+
+  /** `null` when Dokploy answers 404. */
+  async findPostgres(id: string): Promise<DokployPostgres | null> {
+    const body = await this.getOrNull("postgres.one", { postgresId: id });
+    return body === null ? null : parsePostgres(body);
+  }
+
+  async createPostgres(input: {
+    name: string;
+    appName: string;
+    environmentId: string;
+    databaseName: string;
+    databaseUser: string;
+    databasePassword: string;
+    dockerImage: string;
+  }): Promise<DokployPostgres> {
+    return parsePostgres(await this.post("postgres.create", input));
+  }
+
+  /** Pulls the image and answers once the database runs. */
+  async startPostgres(id: string): Promise<void> {
+    await this.post("postgres.deploy", { postgresId: id });
+  }
+
+  async createBackup(input: {
+    postgresId: string;
+    destinationId: string;
+    schedule: string;
+    keepLatestCount: number;
+    database: string;
+    prefix: string;
+  }): Promise<string> {
+    const body = await this.post("backup.create", {
+      ...input,
+      databaseType: "postgres",
+      backupType: "database",
+      enabled: true,
+    });
+    const id = isRecord(body) ? text(body.backupId) : null;
+    if (id === null) {
+      throw new DeployFailedError("Dokploy did not return a backup schedule id.");
+    }
+    return id;
+  }
+
+  /** Dokploy wants every field, so the ones that do not change are sent back as they were read. */
+  async updateBackup(backup: DokployBackup): Promise<void> {
+    const { id, ...fields } = backup;
+    await this.post("backup.update", {
+      backupId: id,
+      ...fields,
+      databaseType: "postgres",
+    });
+  }
+
+  async removeBackup(id: string): Promise<void> {
+    await this.post("backup.remove", { backupId: id });
+  }
+
+  /** Newest first. */
+  async listBackupRuns(backupId: string): Promise<DokployDeployment[]> {
+    return parseDeployments(
+      await this.get("deployment.allByType", { id: backupId, type: "backup" }),
+    );
   }
 
   async listDomains(composeId: string): Promise<DokployDomain[]> {
@@ -209,14 +295,18 @@ export class DokployClient {
 
   /** Newest first. Dokploy keeps the last ten. */
   async listDeployments(composeId: string): Promise<DokployDeployment[]> {
-    const body = await this.get("deployment.allByCompose", { composeId });
-    return records(body, "deployment list").flatMap((entry) => {
-      const id = text(entry.deploymentId);
-      const status = text(entry.status);
-      return id === null || status === null
-        ? []
-        : [{ id, status, title: text(entry.title) ?? "", createdAt: text(entry.createdAt) }];
-    });
+    return parseDeployments(await this.get("deployment.allByCompose", { composeId }));
+  }
+
+  private async getOrNull(procedure: string, query: Record<string, string>): Promise<unknown> {
+    try {
+      return await this.get(procedure, query);
+    } catch (error) {
+      if (error instanceof DokployApiError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   private async get(procedure: string, query: Record<string, string> = {}): Promise<unknown> {
@@ -318,8 +408,58 @@ function parseCompose(body: unknown): DokployCompose {
     appName,
     env: typeof body.env === "string" ? body.env : "",
     createEnvFile: body.createEnvFile !== false,
+    environmentId: text(body.environmentId),
     serverId: text(body.serverId),
   };
+}
+
+function parsePostgres(body: unknown): DokployPostgres {
+  const id = isRecord(body) ? text(body.postgresId) : null;
+  const appName = isRecord(body) ? text(body.appName) : null;
+  const password = isRecord(body) ? text(body.databasePassword) : null;
+  if (!isRecord(body) || id === null || appName === null || password === null) {
+    throw new DeployFailedError("Dokploy returned no Postgres database, or not its password.");
+  }
+  return {
+    id,
+    name: text(body.name) ?? id,
+    appName,
+    password,
+    status: text(body.applicationStatus),
+    externalPort: typeof body.externalPort === "number" ? body.externalPort : null,
+    serverId: text(body.serverId),
+    // A new database is returned without this list.
+    backups: (Array.isArray(body.backups) ? body.backups : []).filter(isRecord).flatMap((entry) => {
+      const backupId = text(entry.backupId);
+      const destinationId = text(entry.destinationId);
+      return backupId === null || destinationId === null
+        ? []
+        : [
+            {
+              id: backupId,
+              destinationId,
+              schedule: text(entry.schedule) ?? "",
+              enabled: entry.enabled === true,
+              keepLatestCount:
+                typeof entry.keepLatestCount === "number" ? entry.keepLatestCount : null,
+              database: text(entry.database) ?? "",
+              prefix: text(entry.prefix) ?? "",
+              serviceName: text(entry.serviceName),
+              metadata: entry.metadata ?? null,
+            },
+          ];
+    }),
+  };
+}
+
+function parseDeployments(body: unknown): DokployDeployment[] {
+  return records(body, "deployment list").flatMap((entry) => {
+    const id = text(entry.deploymentId);
+    const status = text(entry.status);
+    return id === null || status === null
+      ? []
+      : [{ id, status, title: text(entry.title) ?? "", createdAt: text(entry.createdAt) }];
+  });
 }
 
 /** Field names only: a validation error could otherwise repeat a value that was sent. */

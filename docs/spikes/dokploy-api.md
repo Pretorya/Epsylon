@@ -139,6 +139,8 @@ afterwards. `--wait` must keep requesting the URL, as it does today.
   destination and leaves the keys out. If the manifest names the destination
   by id, Epsylon never has to call `destination.*`.
 - `backup.create` answers `400 Destination not found` for a wrong id.
+- `backup.update` wants every field, `metadata` and `serviceName` included (both
+  can be `null`), or it answers `400` (#164).
 - The dump is `pg_dump -Fc | gzip`, at
   `<prefix>/<database appName>/<backup appName>-<timestamp>.sql.gz`.
 - Each run is a deployment: `deployment.allByType` with `type: backup`. It
@@ -190,6 +192,7 @@ without the private part. `sshKey.create` needs the `organizationId`.
 - A certificate from Let's Encrypt: the runs used `certificateType: none` and
   Traefik's own certificate.
 - A provider's S3: an `rclone serve s3` container stood in for it.
-- A backup started by its schedule, and the restore screen.
+- The restore screen. A backup started by its schedule was checked later, in
+  #164.
 - A remote server added to a self-hosted Dokploy (`serverId`).
 - An API key with limited permissions: the key was the owner's.
