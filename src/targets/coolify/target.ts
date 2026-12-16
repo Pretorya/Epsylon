@@ -1,6 +1,7 @@
 import { KV_PASSWORD, usesKv } from "../../generators/docker.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
+import { generateDatabasePassword, withSecretHidden } from "../postgres.js";
 import type {
   BackupChange,
   BackupStatus,
@@ -39,12 +40,7 @@ import {
   syncCronTasks,
   timezoneWarnings,
 } from "./crons.js";
-import {
-  connectionEnv,
-  generateDatabasePassword,
-  postgresBody,
-  withSecretHidden,
-} from "./database.js";
+import { connectionEnv, postgresBody } from "./database.js";
 import { computeDrift } from "./drift.js";
 import {
   blankToUndefined,
@@ -52,6 +48,7 @@ import {
   collectServiceEnv,
   domainAlreadyAttached,
   PRIVATE_KEY_ENV,
+  plainHttpWarning,
   readDeployFiles,
   requireGitSource,
   requirePublicUrl,
@@ -132,10 +129,18 @@ interface DatabaseStep {
  * `target.coolify.applicationUuid` stores the application uuid. This class does not write the manifest.
  */
 export class CoolifyTarget implements Target {
+  readonly sharedDomainNote = "Coolify routes the hostname to both until you remove it there.";
   private readonly fetchImpl: typeof fetch | undefined;
 
   constructor(options: CoolifyTargetOptions = {}) {
     this.fetchImpl = options.fetch;
+  }
+
+  warnings(input: TargetDeployInput): string[] {
+    const warning = plainHttpWarning(
+      resolveApiUrl(input.manifest.target.coolify.apiUrl, input.env.COOLIFY_URL),
+    );
+    return warning === null ? [] : [warning];
   }
 
   async validate(input: TargetDeployInput): Promise<void> {

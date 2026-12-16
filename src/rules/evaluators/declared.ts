@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, YAMLParseError } from "yaml";
+import { manifestHost } from "../../manifest/host.js";
 import { type RuleResult, ruleResult } from "../result.js";
 import type { RuleDefinition } from "../schema.js";
 import type { EvaluationInput } from "./static.js";
@@ -79,34 +80,35 @@ export function hostingRegionEu(rule: RuleDefinition, input: EvaluationInput): R
 }
 
 /**
- * Declared by default. With `target.coolify.backup`, `deploy` keeps the schedule and refuses to
+ * Declared by default. With a `backup` block for the host, `deploy` keeps the schedule and refuses to
  * sync it to a non-EU region (ADR-0011), so a pass rests on more than the declaration: `mixed`.
- * `check` stays offline and does not ask Coolify whether the schedule exists.
+ * `check` stays offline and does not ask the host whether the schedule exists.
  */
 export function backupsEu(rule: RuleDefinition, input: EvaluationInput): RuleResult {
   const destination = input.manifest.compliance.backup?.destinationRegion;
-  const managed = input.manifest.target.coolify.backup;
+  const host = manifestHost(input.manifest);
+  const managed = host.backup;
   if (destination === undefined || destination === null) {
     const message =
-      managed === undefined
+      managed === null
         ? "compliance.backup.destinationRegion is not set."
-        : "target.coolify.backup is set, but compliance.backup.destinationRegion is not: deploy refuses to sync the schedule.";
+        : `${host.fields.backup} is set, but compliance.backup.destinationRegion is not: deploy refuses to sync the schedule.`;
     return ruleResult(rule, "unverifiable", message);
   }
   if (!isEuDestination(destination)) {
     return ruleResult(rule, "fail", `Backup destination ${destination} is not in the EU.`);
   }
-  if (managed === undefined) {
+  if (managed === null) {
     return ruleResult(
       rule,
       "pass",
-      `Backup destination ${destination} is in the EU (declared; no target.coolify.backup, so epsylon does not manage the schedule).`,
+      `Backup destination ${destination} is in the EU (declared; no ${host.fields.backup}, so epsylon does not manage the schedule).`,
     );
   }
   return ruleResult(
     rule,
     "pass",
-    `epsylon deploy keeps a backup schedule (${managed.schedule}) to Coolify S3 storage ${managed.storage}, declared in ${destination}, in the EU.`,
+    `epsylon deploy keeps a backup schedule (${managed.schedule}) to ${host.label} S3 storage ${managed.storage}, declared in ${destination}, in the EU.`,
     undefined,
     "mixed",
   );

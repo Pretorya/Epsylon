@@ -50,6 +50,7 @@ describe("waitForDeployment", () => {
   it("waits for the deployment, then for the URL to answer", async () => {
     const clock = fakeClock();
     const result = await waitForDeployment({
+      hostLabel: "Coolify",
       deploymentUuid: "dep1",
       url: URL_UNDER_TEST,
       timeoutSeconds: 600,
@@ -66,6 +67,7 @@ describe("waitForDeployment", () => {
 
   it("accepts a redirect as an answer and a skipped deployment as done", async () => {
     const result = await waitForDeployment({
+      hostLabel: "Coolify",
       deploymentUuid: "dep1",
       url: URL_UNDER_TEST,
       timeoutSeconds: 60,
@@ -83,6 +85,7 @@ describe("waitForDeployment", () => {
     for (const status of ["failed", "cancelled-by-user"] as const) {
       const error = await failure(
         waitForDeployment({
+          hostLabel: "Coolify",
           deploymentUuid: "dep9",
           url: URL_UNDER_TEST,
           timeoutSeconds: 60,
@@ -101,6 +104,7 @@ describe("waitForDeployment", () => {
   it("stops at the timeout while the deployment still runs", async () => {
     const error = await failure(
       waitForDeployment({
+        hostLabel: "Coolify",
         deploymentUuid: "dep2",
         url: URL_UNDER_TEST,
         timeoutSeconds: 12,
@@ -117,6 +121,7 @@ describe("waitForDeployment", () => {
   it("stops at the timeout when the URL never answers, with the last reason", async () => {
     const error = await failure(
       waitForDeployment({
+        hostLabel: "Coolify",
         deploymentUuid: "dep3",
         url: URL_UNDER_TEST,
         timeoutSeconds: 12,
@@ -134,6 +139,7 @@ describe("waitForDeployment", () => {
     const network = new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND") });
     const error = await failure(
       waitForDeployment({
+        hostLabel: "Coolify",
         deploymentUuid: "dep4",
         url: URL_UNDER_TEST,
         timeoutSeconds: 5,

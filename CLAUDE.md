@@ -28,16 +28,16 @@ user repo -> detectors -> epsylon.yaml -> generators -> .epsylon/*
                                `-> targets/coolify (deploy, status)
 ```
 
-| Path                   | Role                                                                          |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `src/commands/`        | Thin orchestration and output, one file per command                           |
-| `src/detectors/`       | Read the user's repo, return manifest fragments                               |
-| `src/manifest/`        | Zod schema, read/write of `epsylon.yaml`, `init --update` merge               |
-| `src/generators/`      | Pure functions, manifest to files (Dockerfile, Compose, `MIGRATION.md`)       |
-| `src/rules/`, `rules/` | Evaluators in TypeScript; rule definitions in YAML, shipped in the package    |
-| `src/targets/`         | `target.ts` is the host-neutral interface, `coolify/` the only implementation |
-| `src/output/`          | Human output and the JSON envelope                                            |
-| `test/fixtures/`       | Sample user repos: not installable, ignored by Biome and `tsc`                |
+| Path                   | Role                                                                       |
+| ---------------------- | -------------------------------------------------------------------------- |
+| `src/commands/`        | Thin orchestration and output, one file per command                        |
+| `src/detectors/`       | Read the user's repo, return manifest fragments                            |
+| `src/manifest/`        | Zod schema, read/write of `epsylon.yaml`, `init --update` merge            |
+| `src/generators/`      | Pure functions, manifest to files (Dockerfile, Compose, `MIGRATION.md`)    |
+| `src/rules/`, `rules/` | Evaluators in TypeScript; rule definitions in YAML, shipped in the package |
+| `src/targets/`         | `target.ts`: host-neutral interface; `create.ts` picks a host; `coolify/`  |
+| `src/output/`          | Human output and the JSON envelope                                         |
+| `test/fixtures/`       | Sample user repos: not installable, ignored by Biome and `tsc`             |
 
 ## Decisions
 
@@ -64,7 +64,8 @@ A new architecture decision needs a new ADR.
   an optional `data` field is fine; changing or removing one is a breaking change.
 - Commands write through `ProgramIO`, never directly to `process.stdout` or `console`.
 - Coolify API calls and formats stay in `src/targets/coolify/`; what commands need from a host goes
-  through the `Target` interface.
+  through the `Target` interface. Outside `src/targets/`, get a target from `createTarget()` and read
+  `target.*` with `manifestHost()`.
 - Except `deploy.integration.test.ts`, tests never reach the network: pass a
   fake `fetch` through the command's dependencies.
 - Never print, log or write a secret's value: names only.

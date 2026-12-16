@@ -1,3 +1,4 @@
+import { manifestHost } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { cutoverSection } from "./cutover.js";
 import {
@@ -9,7 +10,7 @@ import {
   KV_SERVICE,
   kvUrlNames,
 } from "./docker.js";
-import { postgresCopySection } from "./postgres-copy.js";
+import { databaseUuidOr, postgresCopySection } from "./postgres-copy.js";
 import {
   convertRouting,
   generateRoutingFile,
@@ -108,17 +109,17 @@ ${localRunSection(manifest)}`;
  * stops until this is done. Empty otherwise.
  */
 function moveDatabaseSection(manifest: ManifestV1): string {
-  const coolify = manifest.target.coolify;
+  const host = manifestHost(manifest);
   if (
     !manifest.database.postgres.detected ||
-    coolify.applicationUuid === null ||
-    (coolify.databaseUuid ?? null) !== null
+    host.applicationId === null ||
+    host.databaseId !== null
   ) {
     return "";
   }
-  const uuid = coolify.applicationUuid;
+  const uuid = host.applicationId;
   const dump = `/var/lib/docker/volumes/${uuid}_postgres-data/_data/epsylon-move.dump`;
-  const dbUuid = coolify.databaseUuid ?? "<target.coolify.databaseUuid>";
+  const dbUuid = databaseUuidOr(manifest);
   return `## Move Postgres out of the Compose file
 
 Coolify application \`${uuid}\` was deployed by epsylon 0.3 or earlier, with Postgres inside its Compose file. Since 0.4, Postgres is a standalone Coolify database that Coolify can back up and restore (ADR-0011), and \`epsylon deploy\` stops until you move the data. These steps need no shell on the server. Steps 3 and 4 are a maintenance window: the app runs on an empty database in between.
@@ -179,7 +180,7 @@ To restore, pick a dump: \`epsylon status --json\` gives the newest in \`data.ba
 - through the API, with \`COOLIFY_URL\` and a \`COOLIFY_TOKEN\` that has the deploy ability:
 
 \`\`\`bash
-DB_UUID=${manifest.target.coolify.databaseUuid ?? "<target.coolify.databaseUuid>"}
+DB_UUID=${databaseUuidOr(manifest)}
 STORAGE_UUID=<uuid of the S3 storage>
 DUMP_PATH=<data.backup.lastRun.key>
 curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" -H "Content-Type: application/json" -d "{\\"source\\":\\"s3\\",\\"s3_storage_uuid\\":\\"$STORAGE_UUID\\",\\"path\\":\\"$DUMP_PATH\\",\\"replace_existing\\":true}" "$COOLIFY_URL/api/v1/databases/$DB_UUID/imports"

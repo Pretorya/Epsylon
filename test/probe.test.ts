@@ -40,7 +40,7 @@ describe("probeHostname", () => {
       ),
     );
     expect(result).toMatchObject({ addresses: ["203.0.113.7"], pointsToServer: true, ok: true });
-    expect(describeProbe(result)).toEqual([
+    expect(describeProbe(result, "Coolify")).toEqual([
       "Probe shop.example.com: ready.",
       "  DNS: 203.0.113.7",
       "  Server (Coolify URL host coolify.example.com): 203.0.113.7",
@@ -70,7 +70,7 @@ describe("probeHostname", () => {
       fakes(records, TRUSTED),
     );
     expect(none.pointsToServer).toBe(false);
-    expect(describeProbe(none)[1]).toBe("  DNS: no A or AAAA record");
+    expect(describeProbe(none, "Coolify")[1]).toBe("  DNS: no A or AAAA record");
   });
 
   it("is not ready on an untrusted certificate, an error status or no HTTPS answer", async () => {
@@ -90,7 +90,7 @@ describe("probeHostname", () => {
       }),
     );
     expect(untrusted.ok).toBe(false);
-    expect(describeProbe(untrusted).at(-1)).toBe(
+    expect(describeProbe(untrusted, "Coolify").at(-1)).toBe(
       "  Certificate: not trusted (ERR_TLS_CERT_ALTNAME_INVALID)",
     );
 
@@ -107,7 +107,7 @@ describe("probeHostname", () => {
       fakes(records, { error: "connect ECONNREFUSED" }),
     );
     expect(silent.ok).toBe(false);
-    expect(describeProbe(silent).at(-1)).toBe("  HTTPS: connect ECONNREFUSED");
+    expect(describeProbe(silent, "Coolify").at(-1)).toBe("  HTTPS: connect ECONNREFUSED");
   });
 });
 

@@ -1,10 +1,10 @@
 import { KV_PASSWORD, usesKv } from "../../generators/docker.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
+import { connectionVariableNames } from "../postgres.js";
 import type { DriftItem, DriftReport } from "../target.js";
 import { backupSpec } from "./backups.js";
 import type { CoolifyApplication, CoolifyClient } from "./client.js";
 import { CRON_TASK_PREFIX, cronTaskSpecs } from "./crons.js";
-import { connectionVariableNames } from "./database.js";
 import {
   blankToUndefined,
   COOLIFY_DOMAIN,

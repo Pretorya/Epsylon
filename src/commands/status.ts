@@ -4,9 +4,10 @@ import type { Command } from "commander";
 import type { ProgramIO } from "../io.js";
 import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
 import { ManifestValidationError } from "../manifest/errors.js";
+import { manifestHost } from "../manifest/host.js";
 import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
-import { CoolifyTarget } from "../targets/coolify/index.js";
+import { createTarget } from "../targets/create.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
 import type { BackupStatus, CronTaskStatus, DeploymentSummary } from "../targets/target.js";
 import { MANIFEST_MISSING } from "./plan.js";
@@ -61,8 +62,8 @@ export function registerStatus(program: Command, io: ProgramIO): void {
 }
 
 /**
- * Reads the application named by `target.coolify.applicationUuid` and its most recent
- * deployment. Changes nothing. Needs `COOLIFY_TOKEN` and the Coolify URL, like `deploy`.
+ * Reads the application saved in the manifest and its most recent deployment. Changes nothing.
+ * Needs the host's API credentials and URL, like `deploy`.
  */
 export async function runStatus(
   options: StatusOptions,
@@ -85,15 +86,16 @@ export async function runStatus(
 
   try {
     const manifest = readManifestFile(manifestPath);
-    if (manifest.target.coolify.applicationUuid === null) {
+    const host = manifestHost(manifest);
+    if (host.applicationId === null) {
       return fail(
         io,
         json,
         "DEPLOY_PREREQUISITE",
-        "target.coolify.applicationUuid is not set. Run epsylon deploy first: it saves the application uuid.",
+        `${host.fields.application} is not set. Run epsylon deploy first: it saves the application uuid.`,
       );
     }
-    const target = new CoolifyTarget(deps.fetch === undefined ? {} : { fetch: deps.fetch });
+    const target = createTarget(manifest, { fetch: deps.fetch });
     const input = { cwd, manifest, env };
     const application = await target.status(input);
     const last = await target.lastDeployment(input, application.serviceUuid);
@@ -151,7 +153,7 @@ export async function runStatus(
           ? [{ code: PROBE_FAILED, message: probeMessage(probe) }]
           : []),
         ...(driftFailed && drift !== undefined
-          ? [{ code: DRIFT_DETECTED, message: driftMessage(drift.items.length) }]
+          ? [{ code: DRIFT_DETECTED, message: driftMessage(drift.items.length, host.label) }]
           : []),
       ];
       writeJsonEnvelope(io, {
@@ -161,7 +163,7 @@ export async function runStatus(
         ...(errors.length > 0 ? { errors } : {}),
       });
     } else {
-      io.writeOut(`Coolify application ${application.serviceUuid}.\n`);
+      io.writeOut(`${host.label} application ${application.serviceUuid}.\n`);
       io.writeOut(
         `Domains: ${application.domains.length === 0 ? "none" : application.domains.join(", ")}\n`,
       );
@@ -176,10 +178,10 @@ export async function runStatus(
         );
       }
       if (backup !== null) {
-        io.writeOut(`${describeBackup(backup)}\n`);
+        io.writeOut(`${describeBackup(backup, host.label)}\n`);
       }
       if (probe !== undefined) {
-        io.writeOut(`${describeProbe(probe).join("\n")}\n`);
+        io.writeOut(`${describeProbe(probe, host.label).join("\n")}\n`);
         if (probeFailed) {
           io.writeErr(`${probeMessage(probe)}\n`);
         }
@@ -197,7 +199,7 @@ export async function runStatus(
           io.writeOut(`  skipped ${reason}\n`);
         }
         if (driftFailed) {
-          io.writeErr(`${driftMessage(drift.items.length)}\n`);
+          io.writeErr(`${driftMessage(drift.items.length, host.label)}\n`);
         }
       }
     }
@@ -253,13 +255,13 @@ function probeMessage(probe: ProbeResult): string {
   return `${probe.hostname} is not ready: ${reasons.join("; ")}.`;
 }
 
-function driftMessage(count: number): string {
-  return `${count} ${count === 1 ? "difference" : "differences"} between epsylon.yaml and Coolify. Run epsylon deploy to apply the manifest, or update epsylon.yaml.`;
+function driftMessage(count: number, hostLabel: string): string {
+  return `${count} ${count === 1 ? "difference" : "differences"} between epsylon.yaml and ${hostLabel}. Run epsylon deploy to apply the manifest, or update epsylon.yaml.`;
 }
 
-function describeBackup(backup: BackupStatus): string {
+function describeBackup(backup: BackupStatus, hostLabel: string): string {
   if (backup.uuid === null) {
-    return `Backup to S3 storage ${backup.storage}: no schedule in Coolify. Run epsylon deploy.`;
+    return `Backup to S3 storage ${backup.storage}: no schedule in ${hostLabel}. Run epsylon deploy.`;
   }
   const state = backup.enabled === false ? ", disabled" : "";
   const last = backup.lastRun;
