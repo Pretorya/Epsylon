@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MANIFEST_EXISTS } from "../src/commands/init.js";
 import { readManifestFile } from "../src/manifest/document.js";
+import { coolifyBlock } from "../src/manifest/host.js";
 import { buildProgram } from "../src/program.js";
 
 const fixtures = join(import.meta.dirname, "fixtures");
@@ -46,7 +47,7 @@ describe("epsylon init", () => {
     });
     expect(manifest.database.postgres.detected).toBe(true);
     expect(manifest.compliance.hosting.region).toBeNull();
-    expect(manifest.target.coolify).toEqual({
+    expect(coolifyBlock(manifest)).toEqual({
       apiUrl: null,
       teamSlug: null,
       applicationUuid: null,
@@ -215,7 +216,7 @@ describe("epsylon init --update", () => {
     expect(text).toContain("# Paris");
     expect(text).not.toContain("rewrites");
     const manifest = readManifestFile(join(cwd, "epsylon.yaml"));
-    expect(manifest.target.coolify.applicationUuid).toBe("abc123def456");
+    expect(coolifyBlock(manifest).applicationUuid).toBe("abc123def456");
     expect(manifest.compliance.hosting.region).toBe("FR");
     expect(manifest.vercel.crons).toEqual([{ path: "/api/cron", schedule: "0 5 * * *" }]);
     const variables = Object.fromEntries(manifest.environment.variables.map((v) => [v.name, v]));
@@ -339,7 +340,7 @@ describe("epsylon init --update", () => {
     );
     const { exitCode } = await run("init", "--update", "--cwd", cwd);
     expect(exitCode).toBe(0);
-    const coolify = readManifestFile(join(cwd, "epsylon.yaml")).target.coolify;
+    const coolify = coolifyBlock(readManifestFile(join(cwd, "epsylon.yaml")));
     expect(coolify.databaseUuid).toBe("db123def456");
     expect(coolify.backup).toEqual({ storage: "scw-fr", schedule: "0 3 * * *", retentionDays: 30 });
   });

@@ -503,12 +503,90 @@
             "applicationUuid"
           ],
           "additionalProperties": false
+        },
+        "dokploy": {
+          "type": "object",
+          "properties": {
+            "apiUrl": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uri"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dokploy URL. No API key and no userinfo."
+            },
+            "composeId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Compose application saved by deploy after it creates it. Keep the quotes."
+            },
+            "postgresId": {
+              "description": "Postgres database saved by deploy after it creates it. Keep the quotes.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "backup": {
+              "type": "object",
+              "properties": {
+                "destinationId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "description": "A Dokploy S3 destination, by id. Create it in Dokploy."
+                },
+                "schedule": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Five-field cron expression, in the Dokploy server's time zone."
+                },
+                "keepLast": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "How many dumps Dokploy keeps in S3."
+                }
+              },
+              "required": [
+                "destinationId",
+                "schedule",
+                "keepLast"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "apiUrl",
+            "composeId"
+          ],
+          "additionalProperties": false
         }
       },
-      "required": [
-        "coolify"
-      ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1
     }
   },
   "required": [

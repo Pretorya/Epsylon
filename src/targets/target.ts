@@ -14,6 +14,11 @@ export interface TargetDeployInput {
    * in the Compose volume (ADR-0011). Off by default: `deploy` stops instead.
    */
   createDatabase?: boolean;
+  /**
+   * How long `deploy` looks for the id of the deployment it started, on a host that does not
+   * return it (ADR-0012). 30 seconds by default; `--wait` raises it.
+   */
+  deploymentIdTimeoutSeconds?: number;
 }
 
 export interface DatabaseChange {
@@ -94,7 +99,7 @@ export interface TargetDeployResult {
   domains: readonly string[];
   /**
    * Deployment started after the environment variables were sent.
-   * `null` from `status`, which does not deploy.
+   * `null` from `status`, which does not deploy, and when the host had not started it yet.
    */
   deploymentUuid: string | null;
   /**
@@ -112,8 +117,8 @@ export interface TargetDeployResult {
 
 export interface ServerHost {
   host: string;
-  /** `server`: Coolify's server address. `coolify-url`: the API host, for Coolify's own machine. */
-  source: "server" | "coolify-url";
+  /** `server`: the server's address. `<host>-url`: the API's host, when it runs the apps itself. */
+  source: "server" | "coolify-url" | "dokploy-url";
 }
 
 export interface CronTaskChange {

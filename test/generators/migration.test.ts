@@ -12,6 +12,7 @@ import {
   generatePlanFiles,
   MIGRATION_RELATIVE_PATH,
 } from "../../src/generators/migration.js";
+import { coolifyBlock } from "../../src/manifest/host.js";
 import { type ManifestV1, manifestV1Schema } from "../../src/manifest/schema.js";
 
 const snapshots = join(dirname(fileURLToPath(import.meta.url)), "snapshots");
@@ -33,7 +34,7 @@ describe("migration runbook", () => {
 
   it("moves a 0.3 Postgres with no shell on the server (#144)", () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.applicationUuid = "sjytzcrf42hqkh65uk7k5sde";
+    coolifyBlock(manifest).applicationUuid = "sjytzcrf42hqkh65uk7k5sde";
     const runbook = generateMigration(manifest);
     const section = runbook.slice(runbook.indexOf("## Move Postgres out of the Compose file"));
     expect(section).toContain("Execute Now");
@@ -45,7 +46,7 @@ describe("migration runbook", () => {
       /docker cp|\bscp\b|\bssh\b/,
     );
 
-    manifest.target.coolify.databaseUuid = "db00000000000000000000001";
+    coolifyBlock(manifest).databaseUuid = "db00000000000000000000001";
     expect(generateMigration(manifest)).not.toContain("## Move Postgres out of the Compose file");
   });
 

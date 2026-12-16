@@ -1,18 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { type ManifestV1, manifestV1Schema } from "../../src/manifest/schema.js";
-import { coolifyApiRoot, publicHttpsUrl } from "../../src/targets/coolify/index.js";
+import { coolifyApiRoot } from "../../src/targets/coolify/index.js";
 import {
+  COOLIFY_DOMAIN,
+  COOLIFY_NAMES,
   collectServiceEnv,
-  GIT_REPOSITORY_ENV,
   gitRepositoryForCoolify,
-  gitRepositoryForDeployKey,
-  gitRepositoryUrlForCreate,
-  normalizeGitRepository,
-  plainHttpWarning,
+  PRIVATE_KEY_ENV,
   requireGitSource,
   selectUuid,
 } from "../../src/targets/coolify/inputs.js";
 import { DeployPrerequisiteError } from "../../src/targets/errors.js";
+import {
+  GIT_REPOSITORY_ENV,
+  gitRepositoryForDeployKey,
+  gitRepositoryUrlForCreate,
+  normalizeGitRepository,
+  plainHttpWarning,
+  publicHttpsUrl,
+} from "../../src/targets/inputs.js";
 
 describe("Coolify API root", () => {
   it("appends /api/v1 to an origin", () => {
@@ -42,8 +48,12 @@ describe("Coolify API root", () => {
 
 describe("plain http warning", () => {
   it("warns for http to another machine only, without changing the URL", () => {
-    expect(plainHttpWarning("http://203.0.113.7:8000")).toContain("http://203.0.113.7:8000");
-    expect(plainHttpWarning("http://coolify.example.com/api/v1")).toContain("clear text");
+    expect(plainHttpWarning("http://203.0.113.7:8000", COOLIFY_NAMES)).toContain(
+      "http://203.0.113.7:8000",
+    );
+    expect(plainHttpWarning("http://coolify.example.com/api/v1", COOLIFY_NAMES)).toContain(
+      "clear text",
+    );
     for (const url of [
       "https://coolify.example.com",
       "http://localhost:8000",
@@ -51,7 +61,7 @@ describe("plain http warning", () => {
       "http://[::1]:8000",
       "not a url",
     ]) {
-      expect(plainHttpWarning(url)).toBeNull();
+      expect(plainHttpWarning(url, COOLIFY_NAMES)).toBeNull();
     }
   });
 });
@@ -95,22 +105,22 @@ describe("git repository URL", () => {
       "https://github.com/https://github.com/Pretorya/epsylon-dogfood-app.git",
       "Pretorya/epsylon-dogfood-app",
     ]) {
-      expect(gitRepositoryForDeployKey(input)).toBe(
+      expect(gitRepositoryForDeployKey(input, PRIVATE_KEY_ENV)).toBe(
         "git@github.com:Pretorya/epsylon-dogfood-app.git",
       );
     }
-    expect(gitRepositoryForDeployKey("git@gitlab.example.com:team/app.git")).toBe(
+    expect(gitRepositoryForDeployKey("git@gitlab.example.com:team/app.git", PRIVATE_KEY_ENV)).toBe(
       "git@gitlab.example.com:team/app.git",
     );
-    expect(gitRepositoryForDeployKey("ssh://git@gitea.example.com:2222/team/app.git")).toBe(
-      "ssh://git@gitea.example.com:2222/team/app.git",
-    );
-    expect(() => gitRepositoryForDeployKey("https://gitlab.example.com/team/app.git")).toThrow(
-      DeployPrerequisiteError,
-    );
-    expect(() => gitRepositoryForDeployKey("https://github.com/only-owner")).toThrow(
-      DeployPrerequisiteError,
-    );
+    expect(
+      gitRepositoryForDeployKey("ssh://git@gitea.example.com:2222/team/app.git", PRIVATE_KEY_ENV),
+    ).toBe("ssh://git@gitea.example.com:2222/team/app.git");
+    expect(() =>
+      gitRepositoryForDeployKey("https://gitlab.example.com/team/app.git", PRIVATE_KEY_ENV),
+    ).toThrow(DeployPrerequisiteError);
+    expect(() =>
+      gitRepositoryForDeployKey("https://github.com/only-owner", PRIVATE_KEY_ENV),
+    ).toThrow(DeployPrerequisiteError);
   });
 
   it("uses the SSH form for create and update when a key uuid is set", () => {
@@ -142,14 +152,22 @@ describe("git repository URL", () => {
 
 describe("public HTTPS URL", () => {
   it("adds https to a bare hostname and upgrades http", () => {
-    expect(publicHttpsUrl("app.example.com")).toBe("https://app.example.com");
-    expect(publicHttpsUrl("http://app.example.com")).toBe("https://app.example.com");
-    expect(publicHttpsUrl("https://app.example.com")).toBe("https://app.example.com");
+    expect(publicHttpsUrl("app.example.com", COOLIFY_DOMAIN)).toBe("https://app.example.com");
+    expect(publicHttpsUrl("http://app.example.com", COOLIFY_DOMAIN)).toBe(
+      "https://app.example.com",
+    );
+    expect(publicHttpsUrl("https://app.example.com", COOLIFY_DOMAIN)).toBe(
+      "https://app.example.com",
+    );
   });
 
   it("rejects a path", () => {
-    expect(() => publicHttpsUrl("app.example.com/admin")).toThrow(DeployPrerequisiteError);
-    expect(() => publicHttpsUrl("https://app.example.com/admin")).toThrow(DeployPrerequisiteError);
+    expect(() => publicHttpsUrl("app.example.com/admin", COOLIFY_DOMAIN)).toThrow(
+      DeployPrerequisiteError,
+    );
+    expect(() => publicHttpsUrl("https://app.example.com/admin", COOLIFY_DOMAIN)).toThrow(
+      DeployPrerequisiteError,
+    );
   });
 });
 

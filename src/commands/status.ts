@@ -125,6 +125,7 @@ export async function runStatus(
 
     if (json) {
       const data: JsonObject = {
+        host: host.id,
         applicationUuid: application.serviceUuid,
         domains: [...application.domains],
         lastDeployment:

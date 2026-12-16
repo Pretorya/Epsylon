@@ -1,16 +1,13 @@
 import { KV_PASSWORD, usesKv } from "../../generators/docker.js";
+import { coolifyBlock } from "../../manifest/host.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
+import { blankToUndefined, domainAlreadyAttached, publicHttpsUrl } from "../inputs.js";
 import { connectionVariableNames } from "../postgres.js";
 import type { DriftItem, DriftReport } from "../target.js";
 import { backupSpec } from "./backups.js";
 import type { CoolifyApplication, CoolifyClient } from "./client.js";
 import { CRON_TASK_PREFIX, cronTaskSpecs } from "./crons.js";
-import {
-  blankToUndefined,
-  COOLIFY_DOMAIN,
-  domainAlreadyAttached,
-  publicHttpsUrl,
-} from "./inputs.js";
+import { COOLIFY_DOMAIN } from "./inputs.js";
 
 /**
  * `status --drift` (#143): what the Coolify application no longer has, or has differently, compared
@@ -32,7 +29,7 @@ export async function computeDrift(
   if (domain === undefined) {
     skipped.push(`domains: ${COOLIFY_DOMAIN} is not set, so there is no expected hostname`);
   } else {
-    items.push(...domainDrift(publicHttpsUrl(domain), application.domains));
+    items.push(...domainDrift(publicHttpsUrl(domain, COOLIFY_DOMAIN), application.domains));
   }
 
   items.push(...(await cronDrift(client, manifest, application.uuid, serviceName)));
@@ -52,7 +49,7 @@ async function variableDrift(
       .map((variable) => variable.name),
   );
   const postgres = manifest.database.postgres.detected;
-  if (postgres && (manifest.target.coolify.databaseUuid ?? null) !== null) {
+  if (postgres && (coolifyBlock(manifest).databaseUuid ?? null) !== null) {
     for (const name of connectionVariableNames(manifest)) {
       expected.add(name);
     }
@@ -63,7 +60,7 @@ async function variableDrift(
     expected.delete("REDIS_URL");
     expected.delete("KV_URL");
   }
-  if (postgres && (manifest.target.coolify.databaseUuid ?? null) === null) {
+  if (postgres && (coolifyBlock(manifest).databaseUuid ?? null) === null) {
     // Set by deploy once the database exists; reported under the database instead.
     for (const name of connectionVariableNames(manifest)) {
       expected.delete(name);
@@ -163,7 +160,7 @@ async function databaseDrift(client: CoolifyClient, manifest: ManifestV1): Promi
   if (!manifest.database.postgres.detected) {
     return [];
   }
-  const uuid = manifest.target.coolify.databaseUuid ?? null;
+  const uuid = coolifyBlock(manifest).databaseUuid ?? null;
   if (uuid === null) {
     return [
       {

@@ -151,7 +151,7 @@ function restoreSection(manifest: ManifestV1): string {
   if (!manifest.database.postgres.detected) {
     return "";
   }
-  const backup = manifest.target.coolify.backup;
+  const backup = manifest.target.coolify?.backup;
   const schedule =
     backup === undefined
       ? `No backup is configured. Add a \`target.coolify.backup\` block to \`epsylon.yaml\` and \`epsylon deploy\` keeps a Coolify backup schedule that dumps the database to an S3 storage in the EU:

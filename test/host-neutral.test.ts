@@ -6,12 +6,13 @@ import { manifestHost } from "../src/manifest/host.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { CoolifyTarget } from "../src/targets/coolify/index.js";
 import { createTarget } from "../src/targets/create.js";
+import { DokployTarget } from "../src/targets/dokploy/index.js";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 
-/** Files that may name an implementation, relative to `src/` (ADR-0012). */
+/** The only file that may import every host, relative to `src/` (ADR-0012). */
 const FACTORY = "targets/create.ts";
-const COOLIFY = "targets/coolify/";
+const HOST_DIRECTORIES = ["targets/coolify/", "targets/dokploy/"];
 
 function sourceFiles(): { path: string; text: string }[] {
   return readdirSync(SRC, { recursive: true, encoding: "utf8" })
@@ -23,15 +24,15 @@ function sourceFiles(): { path: string; text: string }[] {
 }
 
 describe("host neutrality (ADR-0012)", () => {
-  it("lets only the factory import a host implementation", () => {
+  it.each(HOST_DIRECTORIES)("lets only the factory import %s", (host) => {
     const offenders = sourceFiles()
-      .filter(({ path }) => path !== FACTORY && !path.startsWith(COOLIFY))
+      .filter(({ path }) => path !== FACTORY && !path.startsWith(host))
       .filter(({ path, text }) =>
         [...text.matchAll(/from "(\.[^"]+)"/g)].some(([, specifier = ""]) =>
           relative(SRC, resolve(SRC, dirname(path), specifier))
             .split(sep)
             .join("/")
-            .startsWith(COOLIFY),
+            .startsWith(host),
         ),
       )
       .map(({ path }) => path);
@@ -49,6 +50,8 @@ describe("host neutrality (ADR-0012)", () => {
   it("creates the target of the manifest's host", () => {
     const manifest = manifestWith({ apiUrl: null, teamSlug: null, applicationUuid: null });
     expect(createTarget(manifest)).toBeInstanceOf(CoolifyTarget);
+    manifest.target = { dokploy: { apiUrl: null, composeId: null } };
+    expect(createTarget(manifest)).toBeInstanceOf(DokployTarget);
   });
 
   it("reads the saved ids and the backup, or null", () => {

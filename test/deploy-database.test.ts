@@ -10,6 +10,7 @@ import {
   writeDatabaseUuid,
   writeManifestFile,
 } from "../src/manifest/document.js";
+import { coolifyBlock } from "../src/manifest/host.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { DEPLOY_FAILED, DEPLOY_PREREQUISITE } from "../src/targets/errors.js";
 
@@ -115,8 +116,8 @@ describe("deploy with a standalone Coolify Postgres", () => {
     const data = JSON.parse(result.stdout).data;
     expect(data.database).toEqual({ uuid: DB, action: "created" });
     const saved = readManifestFile(join(cwd, "epsylon.yaml"));
-    expect(saved.target.coolify.databaseUuid).toBe(DB);
-    expect(saved.target.coolify.applicationUuid).toBe(APP);
+    expect(coolifyBlock(saved).databaseUuid).toBe(DB);
+    expect(coolifyBlock(saved).applicationUuid).toBe(APP);
   });
 
   it("stops before any call when a connection variable comes from the environment", async () => {
@@ -130,7 +131,7 @@ describe("deploy with a standalone Coolify Postgres", () => {
 
   it("refuses a 0.3 deployment without --create-database and changes nothing", async () => {
     const manifest = postgresManifest();
-    manifest.target.coolify.applicationUuid = APP;
+    coolifyBlock(manifest).applicationUuid = APP;
     const cwd = writeProject(manifest);
     const { fetch, calls } = fakeCoolify();
     const result = await deploy(cwd, fetch, { json: true });
@@ -141,12 +142,12 @@ describe("deploy with a standalone Coolify Postgres", () => {
     expect(error.message).toContain("Move Postgres out of the Compose file");
     expect(error.message).toContain("--create-database");
     expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
-    expect(readManifestFile(join(cwd, "epsylon.yaml")).target.coolify.databaseUuid).toBeUndefined();
+    expect(coolifyBlock(readManifestFile(join(cwd, "epsylon.yaml"))).databaseUuid).toBeUndefined();
   });
 
   it("creates the database for a 0.3 deployment with --create-database", async () => {
     const manifest = postgresManifest();
-    manifest.target.coolify.applicationUuid = APP;
+    coolifyBlock(manifest).applicationUuid = APP;
     const cwd = writeProject(manifest);
     const { fetch, calls } = fakeCoolify();
     const result = await deploy(cwd, fetch, { createDatabase: true });
@@ -170,8 +171,8 @@ describe("deploy with a standalone Coolify Postgres", () => {
 
   it("keeps an existing database and does not send the connection variables again", async () => {
     const manifest = postgresManifest();
-    manifest.target.coolify.applicationUuid = APP;
-    manifest.target.coolify.databaseUuid = DB;
+    coolifyBlock(manifest).applicationUuid = APP;
+    coolifyBlock(manifest).databaseUuid = DB;
     const cwd = writeProject(manifest);
     const { fetch, calls } = fakeCoolify({ envKeys: ["DATABASE_URL", "API_TOKEN"] });
     const result = await deploy(cwd, fetch, { json: true });
@@ -191,8 +192,8 @@ describe("deploy with a standalone Coolify Postgres", () => {
     [{ envKeys: ["API_TOKEN"] }, "DATABASE_URL is missing"],
   ] as [FakeOptions, string][])("stops on a database it cannot use (%o)", async (options, text) => {
     const manifest = postgresManifest();
-    manifest.target.coolify.applicationUuid = APP;
-    manifest.target.coolify.databaseUuid = DB;
+    coolifyBlock(manifest).applicationUuid = APP;
+    coolifyBlock(manifest).databaseUuid = DB;
     const cwd = writeProject(manifest);
     const { fetch, calls } = fakeCoolify(options);
     const result = await deploy(cwd, fetch, { json: true });
@@ -220,8 +221,8 @@ describe("deploy with a standalone Coolify Postgres", () => {
     );
     expect(result.stdout).not.toContain(password);
     const saved = readManifestFile(join(cwd, "epsylon.yaml"));
-    expect(saved.target.coolify.databaseUuid).toBe(DB);
-    expect(saved.target.coolify.applicationUuid).toBeNull();
+    expect(coolifyBlock(saved).databaseUuid).toBe(DB);
+    expect(coolifyBlock(saved).applicationUuid).toBeNull();
   });
 
   it("does nothing with databases when Postgres was not detected", async () => {
@@ -247,7 +248,7 @@ describe("deploy with a standalone Coolify Postgres", () => {
 describe("deploy with a backup schedule (ADR-0011, #139)", () => {
   function withBackup(): ManifestV1 {
     const manifest = postgresManifest();
-    manifest.target.coolify.backup = {
+    coolifyBlock(manifest).backup = {
       storage: "scw-fr",
       schedule: "0 3 * * *",
       retentionDays: 30,
@@ -291,13 +292,13 @@ describe("deploy with a backup schedule (ADR-0011, #139)", () => {
   it.each([
     [
       (m: ManifestV1) => {
-        if (m.target.coolify.backup) m.target.coolify.backup.schedule = "@daily";
+        Object.assign(coolifyBlock(m).backup ?? {}, { schedule: "@daily" });
       },
       "five cron fields",
     ],
     [
       (m: ManifestV1) => {
-        if (m.target.coolify.backup) m.target.coolify.backup.retentionDays = 0;
+        Object.assign(coolifyBlock(m).backup ?? {}, { retentionDays: 0 });
       },
       "above 0",
     ],
@@ -361,7 +362,7 @@ describe("deploy with a backup schedule (ADR-0011, #139)", () => {
 
   it("finds the storage by uuid too", async () => {
     const manifest = withBackup();
-    if (manifest.target.coolify.backup) manifest.target.coolify.backup.storage = STORAGE.uuid;
+    Object.assign(coolifyBlock(manifest).backup ?? {}, { storage: STORAGE.uuid });
     const cwd = writeProject(manifest);
     const { fetch } = fakeCoolify();
     expect((await deploy(cwd, fetch)).code).toBe(0);
@@ -369,8 +370,8 @@ describe("deploy with a backup schedule (ADR-0011, #139)", () => {
 
   it("updates its schedule, deletes a duplicate and leaves other storages alone", async () => {
     const manifest = withBackup();
-    manifest.target.coolify.applicationUuid = APP;
-    manifest.target.coolify.databaseUuid = DB;
+    coolifyBlock(manifest).applicationUuid = APP;
+    coolifyBlock(manifest).databaseUuid = DB;
     const cwd = writeProject(manifest);
     const { fetch, calls } = fakeCoolify({
       backups: [
@@ -412,8 +413,8 @@ describe("deploy with a backup schedule (ADR-0011, #139)", () => {
 
   it("leaves an up-to-date schedule alone", async () => {
     const manifest = withBackup();
-    manifest.target.coolify.applicationUuid = APP;
-    manifest.target.coolify.databaseUuid = DB;
+    coolifyBlock(manifest).applicationUuid = APP;
+    coolifyBlock(manifest).databaseUuid = DB;
     const cwd = writeProject(manifest);
     const { fetch, calls } = fakeCoolify({
       backups: [
@@ -441,13 +442,13 @@ describe("deploy with a backup schedule (ADR-0011, #139)", () => {
     const error = JSON.parse(result.stdout).errors[0];
     expect(error.code).toBe(DEPLOY_FAILED);
     expect(error.message).toContain(`Deployment ${DEPLOYMENT} started, but the backup schedule`);
-    expect(readManifestFile(join(cwd, "epsylon.yaml")).target.coolify.databaseUuid).toBe(DB);
+    expect(coolifyBlock(readManifestFile(join(cwd, "epsylon.yaml"))).databaseUuid).toBe(DB);
   });
 
   it("shows the last run in status, with the S3 key to restore", async () => {
     const manifest = withBackup();
-    manifest.target.coolify.applicationUuid = APP;
-    manifest.target.coolify.databaseUuid = DB;
+    coolifyBlock(manifest).applicationUuid = APP;
+    coolifyBlock(manifest).databaseUuid = DB;
     const cwd = writeProject(manifest);
     const { fetch } = fakeCoolify({
       backups: [
@@ -514,7 +515,7 @@ describe("deploy with the Valkey service (#141)", () => {
 
   it("does not replace the password an existing application already has", async () => {
     const manifest = kvManifest();
-    manifest.target.coolify.applicationUuid = APP;
+    coolifyBlock(manifest).applicationUuid = APP;
     const cwd = writeProject(manifest);
     const kept = fakeCoolify({ envKeys: ["API_TOKEN", "KV_PASSWORD"] });
     expect((await deploy(cwd, kept.fetch)).code).toBe(0);
@@ -527,7 +528,7 @@ describe("deploy with the Valkey service (#141)", () => {
 
   it("sends a KV_PASSWORD from the shell as given", async () => {
     const manifest = kvManifest();
-    manifest.target.coolify.applicationUuid = APP;
+    coolifyBlock(manifest).applicationUuid = APP;
     const cwd = writeProject(manifest);
     const { fetch, calls } = fakeCoolify({ envKeys: ["KV_PASSWORD"] });
     const result = await deploy(cwd, fetch, { env: { KV_PASSWORD: "chosen-by-me" } });
@@ -544,9 +545,9 @@ describe("deploy with the Valkey service (#141)", () => {
 describe("status --drift (#143)", () => {
   function deployed(): ManifestV1 {
     const manifest = postgresManifest();
-    manifest.target.coolify.applicationUuid = APP;
-    manifest.target.coolify.databaseUuid = DB;
-    manifest.target.coolify.backup = {
+    coolifyBlock(manifest).applicationUuid = APP;
+    coolifyBlock(manifest).databaseUuid = DB;
+    coolifyBlock(manifest).backup = {
       storage: "scw-fr",
       schedule: "0 3 * * *",
       retentionDays: 30,
@@ -663,8 +664,8 @@ describe("status --drift (#143)", () => {
 describe("status with a standalone Coolify Postgres", () => {
   it("shows the database", async () => {
     const manifest = postgresManifest();
-    manifest.target.coolify.applicationUuid = APP;
-    manifest.target.coolify.databaseUuid = DB;
+    coolifyBlock(manifest).applicationUuid = APP;
+    coolifyBlock(manifest).databaseUuid = DB;
     const cwd = writeProject(manifest);
     const { fetch } = fakeCoolify();
 
@@ -686,7 +687,7 @@ describe("writeDatabaseUuid", () => {
     const cwd = mkdtempSync(join(tmpdir(), "epsylon-dbuuid-"));
     const path = join(cwd, "epsylon.yaml");
     const manifest = postgresManifest();
-    manifest.target.coolify.applicationUuid = APP;
+    coolifyBlock(manifest).applicationUuid = APP;
     writeFileSync(path, `# kept\n${serializeManifestYaml(manifest)}`, "utf8");
 
     writeDatabaseUuid(path, DB);
@@ -695,7 +696,7 @@ describe("writeDatabaseUuid", () => {
     expect(first).toContain(`    applicationUuid: ${APP}\n    databaseUuid: ${DB}\n`);
 
     writeDatabaseUuid(path, "db00000000000000000000002");
-    expect(readManifestFile(path).target.coolify.databaseUuid).toBe("db00000000000000000000002");
+    expect(coolifyBlock(readManifestFile(path)).databaseUuid).toBe("db00000000000000000000002");
     expect(readFileSync(path, "utf8").match(/databaseUuid/g)).toHaveLength(1);
   });
 
