@@ -34,6 +34,21 @@ export interface DokployBackup {
   metadata: unknown;
 }
 
+/** A scheduled command in one service of an application. */
+export interface DokploySchedule {
+  id: string;
+  name: string;
+  cronExpression: string;
+  command: string;
+  serviceName: string | null;
+  shellType: string;
+  /** `null` is UTC. */
+  timezone: string | null;
+  enabled: boolean;
+  /** Newest first. Dokploy keeps the last ten. */
+  runs: DokployDeployment[];
+}
+
 /** Fields Epsylon reads from `postgres.one`. `password` is secret: never print or log it. */
 export interface DokployPostgres {
   id: string;
@@ -298,6 +313,63 @@ export class DokployClient {
     return parseDeployments(await this.get("deployment.allByCompose", { composeId }));
   }
 
+  async listSchedules(composeId: string): Promise<DokploySchedule[]> {
+    const body = await this.get("schedule.list", { id: composeId, scheduleType: "compose" });
+    return records(body, "schedule list").flatMap((entry) => {
+      const id = text(entry.scheduleId);
+      const name = text(entry.name);
+      return id === null || name === null
+        ? []
+        : [
+            {
+              id,
+              name,
+              cronExpression: text(entry.cronExpression) ?? "",
+              command: text(entry.command) ?? "",
+              serviceName: text(entry.serviceName),
+              shellType: text(entry.shellType) ?? "bash",
+              timezone: text(entry.timezone),
+              enabled: entry.enabled === true,
+              runs: Array.isArray(entry.deployments) ? parseDeployments(entry.deployments) : [],
+            },
+          ];
+    });
+  }
+
+  async createSchedule(
+    composeId: string,
+    schedule: Omit<DokploySchedule, "id" | "enabled" | "runs">,
+  ): Promise<string> {
+    const body = await this.post("schedule.create", {
+      ...schedule,
+      scheduleType: "compose",
+      composeId,
+      enabled: true,
+    });
+    const id = isRecord(body) ? text(body.scheduleId) : null;
+    if (id === null) {
+      throw new DeployFailedError("Dokploy did not return a schedule id.");
+    }
+    return id;
+  }
+
+  async updateSchedule(
+    composeId: string,
+    id: string,
+    schedule: Omit<DokploySchedule, "id" | "runs">,
+  ): Promise<void> {
+    await this.post("schedule.update", {
+      ...schedule,
+      scheduleId: id,
+      scheduleType: "compose",
+      composeId,
+    });
+  }
+
+  async deleteSchedule(id: string): Promise<void> {
+    await this.post("schedule.delete", { scheduleId: id });
+  }
+
   private async getOrNull(procedure: string, query: Record<string, string>): Promise<unknown> {
     try {
       return await this.get(procedure, query);
@@ -393,6 +465,13 @@ export class DokployClient {
     return this.apiKey === "" ? message : message.replaceAll(this.apiKey, "[redacted]");
   }
 }
+
+/** A backup or cron run in the words `status` already uses for Coolify's. */
+export function runStatus(status: string): string {
+  return RUN_STATUSES[status] ?? status;
+}
+
+const RUN_STATUSES: Readonly<Record<string, string>> = { done: "success", error: "failed" };
 
 /** A network error or a 5xx: retried on reads, then rethrown as `DeployFailedError`. */
 class TransientApiError extends Error {}
