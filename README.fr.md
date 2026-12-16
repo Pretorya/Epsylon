@@ -3,7 +3,8 @@
 [English](README.md) · Français
 
 Migrer une application Next.js hébergée sur Vercel vers une infrastructure
-européenne souveraine avec [Coolify](https://coolify.io), conforme par défaut.
+européenne souveraine avec [Coolify](https://coolify.io), avec des contrôles
+techniques liés au RGPD.
 
 Installation : `npm install -g epsylon` (Node.js 24 ou plus). Le parcours
 Coolify complet, avec les variables d'environnement et

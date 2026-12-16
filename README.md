@@ -3,7 +3,7 @@
 English · [Français](README.fr.md)
 
 Migrate a Vercel-hosted Next.js app to sovereign European infrastructure with
-[Coolify](https://coolify.io), compliant by default.
+[Coolify](https://coolify.io), with technical GDPR checks along the way.
 
 `init`, `plan`, `check`, `deploy`, and `status` are implemented. Since the
 [0.1.0 release](docs/release/0.1.0.md) (latest: [0.4.0](docs/release/0.4.0.md)), install with `npm install -g epsylon`
