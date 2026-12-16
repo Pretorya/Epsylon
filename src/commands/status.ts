@@ -31,7 +31,7 @@ interface StatusOptions {
   strict?: boolean;
 }
 
-/** `status --drift --strict` found differences between `epsylon.yaml` and Coolify. */
+/** `status --drift --strict` found differences between `epsylon.yaml` and the host. */
 export const DRIFT_DETECTED = "DRIFT_DETECTED";
 
 /** `status --probe` found the hostname not pointing at the server, or HTTPS not ready. */
@@ -52,9 +52,9 @@ export function registerStatus(program: Command, io: ProgramIO): void {
     .option("--cwd <path>", "read the manifest in another directory", process.cwd())
     .option(
       "--probe [hostname]",
-      "check that the hostname (default: the application's domain) resolves to the Coolify server and answers HTTPS with a trusted certificate",
+      "check that the hostname (default: the application's domain) resolves to the server and answers HTTPS with a trusted certificate",
     )
-    .option("--drift", "list what differs between epsylon.yaml and the Coolify application")
+    .option("--drift", "list what differs between epsylon.yaml and the deployed application")
     .option("--strict", "with --drift, exit 1 when anything differs (for CI)")
     .action(async (options: StatusOptions) => {
       process.exitCode = await runStatus(options, io);

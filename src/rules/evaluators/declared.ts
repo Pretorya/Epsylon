@@ -156,13 +156,14 @@ export function dataVolumesIdentified(rule: RuleDefinition, input: EvaluationInp
   if (compose.status !== "ok") {
     return ruleResult(rule, "unverifiable", compose.message, PLAN_REMEDIATION);
   }
+  const { label: hostLabel } = manifestHost(input.manifest);
   const managedPostgres = input.manifest.database.postgres.detected;
   if (compose.databases.length === 0 && compose.namedVolumes.length === 0) {
     if (managedPostgres) {
       return ruleResult(
         rule,
         "pass",
-        "Postgres data is in the volume of the standalone Coolify database kept by epsylon deploy (ADR-0011).",
+        `Postgres data is in the volume of the standalone ${hostLabel} database kept by epsylon deploy (ADR-0011).`,
       );
     }
     return ruleResult(rule, "not_applicable", "No data service or named volume to identify.");
@@ -175,7 +176,7 @@ export function dataVolumesIdentified(rule: RuleDefinition, input: EvaluationInp
   const listed = compose.namedVolumes.join(", ");
   const postgresNote =
     managedPostgres && compose.databases.length === 0
-      ? " Postgres data is in the standalone Coolify database volume."
+      ? ` Postgres data is in the standalone ${hostLabel} database volume.`
       : "";
   return ruleResult(rule, "pass", `Named data volume: ${listed}.${postgresNote}`);
 }

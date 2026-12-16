@@ -51,7 +51,8 @@ target:
 
 `epsylon init --target <coolify|dokploy>` writes the block; the default stays
 `coolify`. `init --update` keeps `target.*` (ADR-0010), so `--target` with
-`--update` is `INIT_FAILED`. Moving an application from one host to the other
+`--update` is `INIT_FAILED`. `init --force` without `--target` keeps the host of the
+manifest it replaces, so that it does not change by accident. Moving an application from one host to the other
 is out of scope: replacing the block by hand starts a new deployment, and the
 old one stays where it is.
 

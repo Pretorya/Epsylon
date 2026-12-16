@@ -119,7 +119,7 @@ describe("declared evaluators", () => {
     const missing = backupsEu(definition, input(managed(null)));
     expect(missing).toMatchObject({ outcome: "unverifiable", evidence: "declared" });
     expect(missing.message).toContain("deploy refuses to sync the schedule");
-    expect(missing.remediation).toContain("target.coolify.backup");
+    expect(missing.remediation).toContain("{backup}");
   });
 
   it("log-retention-bounded: null retention is unverifiable and a number passes", () => {

@@ -3,26 +3,30 @@
 English · [Français](README.fr.md)
 
 Migrate a Vercel-hosted Next.js app to sovereign European infrastructure with
-[Coolify](https://coolify.io), with technical GDPR checks along the way.
+[Coolify](https://coolify.io) or a self-hosted
+[Dokploy](https://dokploy.com), with technical GDPR checks along the way.
 
 `init`, `plan`, `check`, `deploy`, and `status` are implemented. Since the
 [0.1.0 release](docs/release/0.1.0.md) (latest: [0.4.0](docs/release/0.4.0.md)), install with `npm install -g epsylon`
 (or run from this repository with `pnpm dev`). The Coolify path, including the
 environment variables and `target.coolify.applicationUuid`, is
-[docs/deploy.md](docs/deploy.md) ([français](docs/deploy.fr.md)).
+[docs/deploy.md](docs/deploy.md) ([français](docs/deploy.fr.md)). For Dokploy,
+run `epsylon init --target dokploy` and follow
+[docs/deploy-dokploy.md](docs/deploy-dokploy.md)
+([français](docs/deploy-dokploy.fr.md)); it needs Epsylon 0.5.
 
 ## Commands
 
 To run `check` on every pull request, copy the workflow in
 [docs/ci/github-actions.md](docs/ci/github-actions.md).
 
-| Command          | What it does                                                                |
-| ---------------- | --------------------------------------------------------------------------- |
-| `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                          |
-| `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook    |
-| `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…)   |
-| `epsylon deploy` | Creates or updates the Coolify application; `--wait` waits until it is live |
-| `epsylon status` | Shows the Coolify application, its domains and its last deployment          |
+| Command          | What it does                                                              |
+| ---------------- | ------------------------------------------------------------------------- |
+| `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                        |
+| `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook  |
+| `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…) |
+| `epsylon deploy` | Creates or updates the application; `--wait` waits until it is live       |
+| `epsylon status` | Shows the application, its domains and its last deployment                |
 
 Every command accepts `--json` for CI or other tools. In a release pipeline,
 run `epsylon check --strict` so an unverifiable error-severity rule fails the

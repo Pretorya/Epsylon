@@ -10,6 +10,7 @@ import {
   KV_SERVICE,
   kvUrlNames,
 } from "./docker.js";
+import { DOKPLOY_ENVIRONMENT_NOTES, dokployRestoreSection } from "./dokploy-runbook.js";
 import { databaseUuidOr, postgresCopySection } from "./postgres-copy.js";
 import {
   convertRouting,
@@ -111,6 +112,7 @@ ${localRunSection(manifest)}`;
 function moveDatabaseSection(manifest: ManifestV1): string {
   const host = manifestHost(manifest);
   if (
+    host.id !== "coolify" ||
     !manifest.database.postgres.detected ||
     host.applicationId === null ||
     host.databaseId !== null
@@ -150,6 +152,9 @@ Coolify application \`${uuid}\` was deployed by epsylon 0.3 or earlier, with Pos
 function restoreSection(manifest: ManifestV1): string {
   if (!manifest.database.postgres.detected) {
     return "";
+  }
+  if (manifestHost(manifest).id === "dokploy") {
+    return dokployRestoreSection(manifest);
   }
   const backup = manifest.target.coolify?.backup;
   const schedule =
@@ -207,7 +212,7 @@ function objectStorageSection(manifest: ManifestV1): string {
 
 ### Variables
 
-\`epsylon init\` declared these names; set them in Coolify or pass them with \`--env-file\`:
+\`epsylon init\` declared these names; set them in ${manifestHost(manifest).label} or pass them with \`--env-file\`:
 
 | Name | Value | Secret |
 | --- | --- | --- |
@@ -314,20 +319,23 @@ Freeze uploads first, as for the database, and copy again what changed before th
 }
 
 function localRunSection(manifest: ManifestV1): string {
+  const host = manifestHost(manifest);
+  // `plan` writes the build context for where the host resolves it (ADR-0012).
+  const compose = `docker compose${host.id === "coolify" ? " --project-directory ." : ""} -f .epsylon/docker-compose.yml`;
   if (!manifest.database.postgres.detected) {
     return `From the repository root, with secret values in the environment and not in the generated files:
 
 \`\`\`bash
-docker compose --project-directory . -f .epsylon/docker-compose.yml up --build
+${compose} up --build
 \`\`\`
 `;
   }
-  return `From the repository root, with secret values in the environment and not in the generated files. \`.epsylon/docker-compose.local.yml\` adds the Postgres service that Coolify runs as a standalone database:
+  return `From the repository root, with secret values in the environment and not in the generated files. \`.epsylon/docker-compose.local.yml\` adds the Postgres service that ${host.label} runs as a standalone database:
 
 \`\`\`bash
 read -rsp 'Local Postgres password: ' POSTGRES_PASSWORD && echo && export POSTGRES_PASSWORD
 printf -v DATABASE_URL 'postgres://epsylon%s@postgres:5432/epsylon' ":$POSTGRES_PASSWORD" && export DATABASE_URL
-docker compose --project-directory . -f .epsylon/docker-compose.yml -f .epsylon/docker-compose.local.yml up --build
+${compose} -f .epsylon/docker-compose.local.yml up --build
 \`\`\`
 `;
 }
@@ -358,7 +366,7 @@ function blockingGuidance(packageName: string, manifest: ManifestV1): string {
     case "@vercel/blob":
       return 'Replace it with S3-compatible object storage in the EU: see "Object storage" below.';
     case "@vercel/postgres":
-      return "Point the app at `DATABASE_URL`, which `epsylon deploy` sets for the Coolify Postgres it creates. Remove the package before deploy.";
+      return `Point the app at \`DATABASE_URL\`, which \`epsylon deploy\` sets for the ${manifestHost(manifest).label} Postgres it creates. Remove the package before deploy.`;
     default:
       return "Replace this package before deploy. No specific replacement is recorded.";
   }
@@ -376,7 +384,7 @@ function kvGuidance(manifest: ManifestV1): string {
     rest.length === 0
       ? ""
       : ` Then remove ${rest.map((name) => `\`${name}\``).join(", ")} from \`environment.variables\` in \`epsylon.yaml\`: Valkey has no REST API, and \`deploy\` would ask for their values.`;
-  return `\`plan\` adds a Valkey service (\`${KV_SERVICE}\`, \`${KV_IMAGE}\`, Redis-compatible) to \`.epsylon/docker-compose.yml\`: no published port, a password, data in the \`kv-data\` volume with append-only persistence. It sets ${urls} on the app to \`redis://default:\${KV_PASSWORD}@${KV_SERVICE}:6379\`. \`epsylon deploy\` generates \`${KV_PASSWORD}\` once and keeps it in Coolify; set it in the shell only to choose it yourself. Do not set ${urls} yourself.
+  return `\`plan\` adds a Valkey service (\`${KV_SERVICE}\`, \`${KV_IMAGE}\`, Redis-compatible) to \`.epsylon/docker-compose.yml\`: no published port, a password, data in the \`kv-data\` volume with append-only persistence. It sets ${urls} on the app to \`redis://default:\${KV_PASSWORD}@${KV_SERVICE}:6379\`. \`epsylon deploy\` generates \`${KV_PASSWORD}\` once and keeps it in ${manifestHost(manifest).label}; set it in the shell only to choose it yourself. Do not set ${urls} yourself.
 
 **Replace the client.** \`@vercel/kv\` talks to Upstash over REST, which Valkey does not have. Use a Redis client with \`REDIS_URL\`, for example \`redis\` (node-redis):
 
@@ -393,7 +401,7 @@ await kv.set("visits", 1);
 
 \`@vercel/kv\` stores JSON and decodes it on read; a Redis client returns strings, so wrap objects with \`JSON.stringify\` and \`JSON.parse\`. Remove \`@vercel/kv\` from \`package.json\`, and keep \`KV_URL\` in \`epsylon.yaml\`: once the package is gone, that name is what keeps the Valkey service in the Compose file (\`epsylon init --update\` keeps it).${restLine}
 
-**Copy the keys if they matter.** Most KV data is cache, sessions or rate limits and rebuilds on its own. Epsylon does not copy keys. To keep them, run a copy (\`redis-cli --scan\` with \`DUMP\` and \`RESTORE\`, or a Redis replication tool) from a container on the Coolify server: the \`${KV_SERVICE}\` service has no public port, and the source is the Upstash URL in \`KV_URL\` on Vercel, over TLS. Freeze writes first, as for the database.`;
+**Copy the keys if they matter.** Most KV data is cache, sessions or rate limits and rebuilds on its own. Epsylon does not copy keys. To keep them, run a copy (\`redis-cli --scan\` with \`DUMP\` and \`RESTORE\`, or a Redis replication tool) from a container on the ${manifestHost(manifest).label} server: the \`${KV_SERVICE}\` service has no public port, and the source is the Upstash URL in \`KV_URL\` on Vercel, over TLS. Freeze writes first, as for the database.`;
 }
 
 function advisoryGuidance(packageName: string): string {
@@ -406,13 +414,14 @@ function advisoryGuidance(packageName: string): string {
 }
 
 function environmentSection(manifest: ManifestV1): string {
+  const { id, label } = manifestHost(manifest);
   const variables = manifest.environment.variables;
   const lines: string[] = [];
   if (variables.length === 0) {
     lines.push("No environment variable names were detected.");
   } else {
     lines.push(
-      "Set these names in Coolify or in the shell before `docker compose up`. This file does not contain values.",
+      `Set these names in ${label} or in the shell before \`docker compose up\`. This file does not contain values.`,
       "",
       "| Name | Required | Secret |",
       "| --- | --- | --- |",
@@ -446,8 +455,11 @@ function environmentSection(manifest: ManifestV1): string {
   if (manifest.database.postgres.detected) {
     lines.push(
       "",
-      'On Coolify, `epsylon deploy` creates the Postgres database and sets `DATABASE_URL` (and the other connection names it detected) on the application: do not set them yourself. For a local run, see "Local run".',
+      `On ${label}, \`epsylon deploy\` creates the Postgres database and sets \`DATABASE_URL\` (and the other connection names it detected) on the application: do not set them yourself. For a local run, see "Local run".`,
     );
+  }
+  if (id === "dokploy") {
+    lines.push("", ...DOKPLOY_ENVIRONMENT_NOTES);
   }
   return `${lines.join("\n")}\n`;
 }
@@ -456,8 +468,13 @@ function cronSection(manifest: ManifestV1): string {
   if (manifest.vercel.crons.length === 0) {
     return "No Vercel crons were detected.\n";
   }
+  const { id, label } = manifestHost(manifest);
+  const timezone =
+    id === "dokploy"
+      ? "The schedules run in UTC, as on Vercel."
+      : `${label} evaluates the schedule in the server's time zone; Vercel uses UTC, and \`deploy\` warns when they differ.`;
   const lines = [
-    "`epsylon deploy` keeps one Coolify scheduled task per cron, named `epsylon cron <path>`. Each run calls `GET <path>` inside the `app` container with `Authorization: Bearer $CRON_SECRET`, as Vercel does. Coolify evaluates the schedule in the server's time zone; Vercel uses UTC, and `deploy` warns when they differ.",
+    `\`epsylon deploy\` keeps one ${label} scheduled task per cron, named \`epsylon cron <path>\`. Each run calls \`GET <path>\` inside the \`app\` container with \`Authorization: Bearer $CRON_SECRET\`, as Vercel does. ${timezone}`,
     "",
     "| Path | Schedule |",
     "| --- | --- |",
@@ -476,7 +493,7 @@ function cronSection(manifest: ManifestV1): string {
 
 function edgeSection(manifest: ManifestV1): string {
   const middleware = manifest.vercel.edge.middleware
-    ? "detected. On Coolify this file runs in the Node.js runtime, not the Vercel Edge runtime. APIs that exist only on Edge need a Node replacement."
+    ? `detected. On ${manifestHost(manifest).label} this file runs in the Node.js runtime, not the Vercel Edge runtime. APIs that exist only on Edge need a Node replacement.`
     : "not detected.";
   const routes = manifest.vercel.edge.edgeRoutes;
   const routeLines =

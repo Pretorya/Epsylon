@@ -47,10 +47,10 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
     .description(stepByName("deploy").description)
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "read the manifest in another directory", process.cwd())
-    .option("--wait", "wait for the Coolify deployment to finish and the public URL to answer")
+    .option("--wait", "wait for the deployment to finish and the public URL to answer")
     .option(
       "--take-over-domain",
-      "attach COOLIFY_DOMAIN even if another Coolify resource uses it (both then serve it)",
+      "attach the hostname even if another resource of the host uses it",
     )
     .option(
       "--env-file <path>",
@@ -58,7 +58,7 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
     )
     .option(
       "--create-database",
-      "create the Coolify Postgres for an application whose data is still in its Compose volume (see MIGRATION.md)",
+      "Coolify: create the Postgres for an application whose data is still in its Compose volume (see MIGRATION.md)",
     )
     .option(
       "--timeout <seconds>",
@@ -70,7 +70,7 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
 }
 
 /**
- * Create or update the Coolify Compose service described by `epsylon.yaml` and `.epsylon/`.
+ * Create or update the Compose application described by `epsylon.yaml` and `.epsylon/`.
  * A create saves the application's id in the manifest and leaves the rest of the file as it was.
  */
 export async function runDeploy(

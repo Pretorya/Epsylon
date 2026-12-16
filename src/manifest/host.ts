@@ -1,7 +1,8 @@
 import type { ManifestV1 } from "./schema.js";
 
 /** A deployment host Epsylon supports: the name of its block under `target` (ADR-0012). */
-export type HostId = "coolify" | "dokploy";
+export const HOST_IDS = ["coolify", "dokploy"] as const;
+export type HostId = (typeof HOST_IDS)[number];
 
 /** API credentials of the hosts. Never copied onto the application, whatever the manifest lists. */
 export const HOST_CREDENTIAL_VARIABLES: readonly string[] = ["COOLIFY_TOKEN", "DOKPLOY_API_KEY"];

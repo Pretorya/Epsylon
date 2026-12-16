@@ -1,0 +1,171 @@
+# Déployer une application Next.js sur Dokploy
+
+[English](deploy-dokploy.md) · Français
+
+Ce guide couvre ce qui est propre à Dokploy. Les commandes, `--env-file`,
+`--wait`, `--json` et `check --strict` fonctionnent comme dans le
+[guide Coolify](deploy.fr.md). Il ne certifie pas la conformité au RGPD :
+`check` signale seulement des manques techniques.
+
+## Ce qui est pris en charge
+
+Un Dokploy **auto-hébergé** qui fait tourner les applications sur sa propre
+machine, vérifié en v0.31.12. `deploy` s'arrête avec un message sur :
+
+- Dokploy Cloud ;
+- une application ou une base sur un serveur distant.
+
+Les stacks Swarm ne sont pas prises en charge. Epsylon ne déplace pas une
+application de Coolify vers Dokploy.
+
+## Ordre
+
+```bash
+epsylon init --target dokploy
+epsylon plan
+epsylon check
+# commiter et pousser .epsylon/ avant deploy
+epsylon deploy --wait
+```
+
+`init --target dokploy` écrit un bloc `target.dokploy` dans `epsylon.yaml`.
+`deploy` y enregistre les identifiants de ce qu'il crée, entre guillemets :
+gardez-les, car YAML lit un identifiant comme `12e5` comme un nombre.
+`init --force` garde l'hébergeur du fichier qu'il remplace, sauf si vous passez
+`--target`.
+
+```yaml
+target:
+  dokploy:
+    apiUrl: null        # ou DOKPLOY_URL
+    composeId: null     # l'application, enregistrée par deploy
+    postgresId: null    # la base, enregistrée par deploy
+```
+
+Le fichier Compose généré est propre à un hébergeur : Dokploy résout
+`build.context` depuis `.epsylon/`, Coolify depuis la racine du dépôt. Après un
+changement d'hébergeur, relancez `epsylon plan` et commitez.
+
+## Avant le premier déploiement
+
+Dans Dokploy :
+
+1. Créez un projet. `deploy` utilise son environnement par défaut.
+2. Créez une clé d'API (Profile, API/CLI Keys).
+3. Pour un dépôt privé, créez une paire de clés qui lui est réservée, ajoutez la
+   clé publique au dépôt comme **clé de déploiement en lecture seule**, et la
+   paire dans Dokploy (SSH Keys).
+
+Dans le dépôt, ajoutez `.epsylon/.env` au fichier `.dockerignore`. Dokploy écrit
+les variables dans ce fichier, dans son clone, avant le build, et `COPY . .` le
+prendrait dans les couches de build. L'image finale ne le contient pas.
+
+## Environnement
+
+À définir dans l'environnement du processus. Aucune n'est écrite dans
+`epsylon.yaml` ni dans `.epsylon/`.
+
+| Variable | Obligatoire | Rôle |
+| --- | --- | --- |
+| `DOKPLOY_API_KEY` | oui | Clé d'API. Jamais copiée sur l'application. |
+| `DOKPLOY_URL` | si `target.dokploy.apiUrl` vaut `null` | Origine de Dokploy, par exemple `https://dokploy.example.com`. Utilisez `https://` : `deploy` avertit pour une URL `http://` vers une autre machine, car la clé et les secrets circuleraient en clair. |
+| `DOKPLOY_DOMAIN` | oui | Nom d'hôte public, sans chemin ni port. |
+| `EPSYLON_GIT_REPOSITORY` | oui | URL git que Dokploy clone. Avec une clé SSH, la forme SSH (une URL HTTPS github.com est convertie). |
+| `EPSYLON_GIT_BRANCH` | oui | Branche qui contient déjà `.epsylon/`. |
+| `DOKPLOY_ENVIRONMENT_ID` | si la clé voit plusieurs projets | Où créer l'application. Il figure dans l'adresse de la page de l'environnement, après `/environment/`. |
+| `DOKPLOY_SSH_KEY_ID` | pour un dépôt privé | Identifiant d'une clé SSH enregistrée dans Dokploy. |
+
+Cette commande liste les clés SSH par identifiant, sans leur partie privée :
+
+```bash
+curl -fsS -H "x-api-key: $DOKPLOY_API_KEY" "$DOKPLOY_URL/api/sshKey.all" \
+  | node -e 'for (const { sshKeyId, name } of JSON.parse(require("node:fs").readFileSync(0))) console.log(sshKeyId, name)'
+```
+
+## Ce que fait `deploy`
+
+- **Application.** Une application Docker Compose, clonée depuis git. `--wait`
+  suit le déploiement jusqu'à ce que l'URL réponde.
+- **Variables.** Dokploy les garde dans un seul texte. `deploy` pose celles dont
+  il a une valeur et laisse le reste, y compris les variables et commentaires
+  que vous avez ajoutés. Il refuse, en donnant son nom, une valeur qui contient
+  `${` (Docker Compose la remplacerait), un retour chariot, ou à la fois `'`,
+  `"` et un accent grave. Dokploy ne verrouille pas les secrets : toute personne
+  qui a accès à l'application peut les lire.
+- **Domaine.** `deploy` attache `DOKPLOY_DOMAIN` en HTTPS avec Let's Encrypt. Il
+  ne retire jamais un domaine : après la bascule, retirez vous-même le nom de
+  test dans Dokploy.
+- **Nom d'hôte déjà utilisé.** Dokploy ne prévient pas, et l'application
+  déployée en dernier peut recevoir tout le trafic. `deploy` cherche d'abord
+  dans l'instance et s'arrête en nommant l'autre service. `--take-over-domain`
+  attache quand même le nom. Une clé aux accès limités ne voit pas tous les
+  services.
+- **Crons.** Une tâche planifiée par entrée de `vercel.crons`, nommée
+  `epsylon cron <chemin>`, en UTC comme sur Vercel. Une tâche que vous avez mise
+  en pause le reste, et celles que vous avez créées ne sont pas touchées.
+
+## Postgres
+
+Quand `init` a détecté Postgres, `deploy` crée `<project.name>-postgres`
+(`postgres:16-alpine`) sans port externe, la démarre et pose les variables de
+connexion sur l'application. Il ne modifie et ne supprime jamais une base
+existante, et s'arrête si la base a un port externe.
+
+Si vous supprimez une variable de connexion dans Dokploy, le `deploy` suivant la
+remet. `--create-database` concerne Coolify et ne change rien ici.
+
+Tout service de l'instance présent sur le réseau partagé de Dokploy peut
+atteindre le port de la base. Il lui faut quand même le mot de passe.
+
+### Sauvegardes
+
+Créez d'abord la destination S3 dans Dokploy (S3 Destinations), puis ajoutez :
+
+```yaml
+target:
+  dokploy:
+    backup:
+      destinationId: "<id>"
+      schedule: "0 3 * * *" # cinq champs, fuseau du serveur Dokploy
+      keepLast: 30          # un nombre de copies, pas de jours
+compliance:
+  backup:
+    destinationRegion: FR   # où se trouve le bucket ; doit être dans l'UE
+```
+
+Cette commande liste les destinations par identifiant. La réponse de Dokploy
+contient aussi leurs clés secrètes, donc gardez le filtre :
+
+```bash
+curl -fsS -H "x-api-key: $DOKPLOY_API_KEY" "$DOKPLOY_URL/api/destination.all" \
+  | node -e 'for (const { destinationId, name, region } of JSON.parse(require("node:fs").readFileSync(0))) console.log(destinationId, name, region)'
+```
+
+Epsylon n'appelle jamais cette route. `deploy` maintient une planification vers
+cette destination, ne touche pas aux autres et ne relance jamais celle que vous
+avez mise en pause. `status` affiche la dernière exécution ; Dokploy n'en donne
+ni la taille ni le fichier.
+
+L'API de Dokploy n'a pas de restauration. `MIGRATION.md` (« Restore a backup »)
+donne l'écran et la commande.
+
+## `status`
+
+`status`, `--probe`, `--drift` et `--strict` fonctionnent comme dans le
+[guide Coolify](deploy.fr.md#status), avec ces différences :
+
+- `--probe` compare le nom d'hôte à l'adresse de `DOKPLOY_URL`, la machine qui
+  fait tourner les applications. Si un proxy ou un CDN est placé devant Dokploy,
+  la vérification ne voit pas le vrai serveur.
+- Les échecs d'affilée sont comptés sur les dix dernières exécutions, les seules
+  que Dokploy garde.
+- `--drift` ne voit pas un autre service qui aurait pris votre nom d'hôte.
+
+Avec `--json`, `data.host` vaut `dokploy`. Les autres champs gardent leur nom :
+`serviceUuid`, `applicationUuid` et `database.uuid` contiennent des identifiants
+Dokploy.
+
+## Bascule
+
+Suivez la liste « Cutover » de `MIGRATION.md`. La copie des données demande un
+accès SSH au serveur Dokploy, car son API n'a pas d'import.
