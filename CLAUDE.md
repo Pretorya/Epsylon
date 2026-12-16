@@ -71,8 +71,8 @@ A new architecture decision needs a new ADR.
 - Never print, log or write a secret's value: names only.
 - `deploy` changes or deletes only the Coolify resources Epsylon manages.
 - `check` reports technical gaps. Never write that it certifies GDPR compliance.
-- Code, comments, commits and docs are in English. `README.md` and `docs/deploy.md` have French
-  versions (`README.fr.md`, `docs/deploy.fr.md`): update both together.
+- Code, comments, commits and docs are in English. `README.md`, `docs/deploy.md` and
+  `docs/deploy-dokploy.md` have French versions (`*.fr.md`): update both together.
 
 ## Git
 

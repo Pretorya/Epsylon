@@ -28,6 +28,32 @@ afterEach(() => {
   process.exitCode = undefined;
 });
 
+describe("epsylon init --target (ADR-0012)", () => {
+  it("writes the host's block, and --force keeps it", async () => {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    const path = join(cwd, "epsylon.yaml");
+    expect((await run("init", "--target", "dokploy", "--cwd", cwd)).exitCode).toBe(0);
+    expect(readManifestFile(path).target).toEqual({ dokploy: { apiUrl: null, composeId: null } });
+
+    await run("init", "--force", "--cwd", cwd);
+    expect(readManifestFile(path).target).toHaveProperty("dokploy");
+    await run("init", "--force", "--target", "coolify", "--cwd", cwd);
+    expect(readManifestFile(path).target).toHaveProperty("coolify");
+    writeFileSync(path, "not: a manifest");
+    await run("init", "--force", "--cwd", cwd);
+    expect(readManifestFile(path).target).toHaveProperty("coolify");
+  });
+
+  it("refuses an unknown host, and --update with --target", async () => {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    const unknown = await run("init", "--target", "heroku", "--cwd", cwd);
+    expect(unknown.exitCode).toBe(1);
+    expect(unknown.stderr).toContain('Unknown host "heroku". --target takes coolify or dokploy.');
+    const update = await run("init", "--update", "--target", "dokploy", "--json", "--cwd", cwd);
+    expect(JSON.parse(update.stdout).errors[0].code).toBe("INIT_FAILED");
+  });
+});
+
 describe("epsylon init", () => {
   it("writes a valid manifest for the minimal fixture and refuses a second run", async () => {
     const cwd = copyFixture("next-postgres-vercel-minimal");
@@ -226,6 +252,21 @@ describe("epsylon init --update", () => {
 
     const again = await run("init", "--update", "--cwd", cwd);
     expect(again.stdout).toContain("is up to date");
+  });
+
+  it("keeps a Dokploy target (ADR-0012)", async () => {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    await run("init", "--target", "dokploy", "--cwd", cwd);
+    const path = join(cwd, "epsylon.yaml");
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8")
+        .replace("composeId: null", 'composeId: "12e5"')
+        .replace("nextVersion: 15.1.0", "nextVersion: 14.0.0"),
+    );
+    const updated = await run("init", "--update", "--cwd", cwd);
+    expect(updated.stdout).toContain("~ /stack/nextVersion 14.0.0 -> 15.1.0");
+    expect(readManifestFile(path).target).toEqual({ dokploy: { apiUrl: null, composeId: "12e5" } });
   });
 
   it("removes a cron gone from vercel.json and reports it", async () => {

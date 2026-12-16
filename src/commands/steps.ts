@@ -8,8 +8,11 @@ export const steps = [
     description: "Generate the Dockerfile, docker-compose.yml and migration runbook",
   },
   { name: "check", description: "Run the compliance checks and print a report" },
-  { name: "deploy", description: "Deploy the generated configuration to a Coolify instance" },
-  { name: "status", description: "Show the Coolify application and its last deployment" },
+  {
+    name: "deploy",
+    description: "Deploy the generated configuration to a Coolify or Dokploy instance",
+  },
+  { name: "status", description: "Show the deployed application and its last deployment" },
 ] as const satisfies readonly CommandStep[];
 
 export type StepName = (typeof steps)[number]["name"];

@@ -14,6 +14,7 @@ import {
   writeManifestFile,
 } from "../manifest/document.js";
 import { ManifestValidationError, manifestIssuesToErrors } from "../manifest/errors.js";
+import { HOST_IDS, type HostId, manifestHost } from "../manifest/host.js";
 import { MANIFEST_SCHEMA_VERSION, type ManifestV1, manifestV1Schema } from "../manifest/schema.js";
 import { type ManifestChange, type ManifestKept, updateManifest } from "../manifest/update.js";
 import type { JsonObject } from "../output/json.js";
@@ -29,6 +30,8 @@ interface InitOptions {
   force?: boolean;
   update?: boolean;
   dryRun?: boolean;
+  /** Host to write in the manifest, as typed on the command line. */
+  target?: string;
   cwd?: string;
 }
 
@@ -40,6 +43,10 @@ export function registerInit(program: Command, io: ProgramIO): void {
     .option("--force", "overwrite an existing epsylon.yaml")
     .option("--update", "refresh an existing epsylon.yaml from the repository, keeping your edits")
     .option("--dry-run", "with --update, print the changes without writing them")
+    .option(
+      "--target <host>",
+      `host to deploy to: ${HOST_IDS.join(" or ")} (default: coolify, or with --force the host already in epsylon.yaml)`,
+    )
     .option("--cwd <path>", "analyse another directory", process.cwd())
     .action((options: InitOptions) => {
       process.exitCode = runInit(options, io);
@@ -62,6 +69,23 @@ export function runInit(options: InitOptions, io: ProgramIO): number {
   if (options.update === true && options.force === true) {
     return fail(io, json, "INIT_FAILED", "--update and --force cannot be used together.");
   }
+  if (options.update === true && options.target !== undefined) {
+    return fail(
+      io,
+      json,
+      "INIT_FAILED",
+      "--update keeps the target of epsylon.yaml, so it cannot be used with --target.",
+    );
+  }
+  const requested = HOST_IDS.find((id) => id === options.target);
+  if (options.target !== undefined && requested === undefined) {
+    return fail(
+      io,
+      json,
+      "INIT_FAILED",
+      `Unknown host "${options.target}". --target takes ${HOST_IDS.join(" or ")}.`,
+    );
+  }
   if (options.update === true) {
     return runUpdate(cwd, filePath, manifestPath, options.dryRun === true, json, io);
   }
@@ -72,7 +96,7 @@ export function runInit(options: InitOptions, io: ProgramIO): number {
   }
 
   try {
-    const manifest = buildManifest(cwd);
+    const manifest = buildManifest(cwd, requested ?? existingHost(filePath));
     writeManifestFile(filePath, manifest);
     const warnings = detectionWarnings(manifest.stack.packageManager, manifest.stack.nextVersion);
     if (json) {
@@ -111,7 +135,9 @@ function runUpdate(
     const source = readFileSync(filePath, "utf8");
     const existing = parseManifestYaml(source);
     const readable = vercelConfigReadable(cwd);
-    const update = updateManifest(existing, buildManifest(cwd), { vercelConfigReadable: readable });
+    const update = updateManifest(existing, buildManifest(cwd, manifestHost(existing).id), {
+      vercelConfigReadable: readable,
+    });
     const parsed = manifestV1Schema.safeParse(update.manifest);
     if (!parsed.success) {
       throw new ManifestValidationError(manifestIssuesToErrors(parsed.error.issues));
@@ -217,7 +243,21 @@ function failWith(io: ProgramIO, json: boolean, error: unknown): number {
   return fail(io, json, "INIT_FAILED", message);
 }
 
-function buildManifest(cwd: string) {
+/** The host of the manifest `--force` replaces, so that it does not change by accident. */
+function existingHost(filePath: string): HostId {
+  try {
+    return manifestHost(parseManifestYaml(readFileSync(filePath, "utf8"))).id;
+  } catch {
+    return "coolify";
+  }
+}
+
+const EMPTY_TARGETS: Readonly<Record<HostId, ManifestV1["target"]>> = {
+  coolify: { coolify: { apiUrl: null, teamSlug: null, applicationUuid: null } },
+  dokploy: { dokploy: { apiUrl: null, composeId: null } },
+};
+
+function buildManifest(cwd: string, host: HostId) {
   const draft = mergeFragments(
     detectStack(cwd),
     detectDatabase(cwd),
@@ -226,7 +266,7 @@ function buildManifest(cwd: string) {
     {
       schemaVersion: MANIFEST_SCHEMA_VERSION,
       compliance: { hosting: { region: null } },
-      target: { coolify: { apiUrl: null, teamSlug: null, applicationUuid: null } },
+      target: EMPTY_TARGETS[host],
     },
   );
   const parsed = manifestV1Schema.safeParse(draft);
@@ -237,8 +277,8 @@ function buildManifest(cwd: string) {
 }
 
 /**
- * Vercel sends `Authorization: Bearer $CRON_SECRET` to cron routes, and the Coolify tasks do the
- * same (ADR-0009), so declare it as an optional secret when there are crons.
+ * Vercel sends `Authorization: Bearer $CRON_SECRET` to cron routes, and the host's scheduled tasks do
+ * the same (ADR-0009), so declare it as an optional secret when there are crons.
  */
 function withCronSecret(manifest: ManifestV1): ManifestV1 {
   const variables = manifest.environment.variables;

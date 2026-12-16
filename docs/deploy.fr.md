@@ -2,7 +2,8 @@
 
 [English](deploy.md) · Français
 
-Ce guide va d'un dépôt Next.js à une application en HTTPS sur Coolify. Il ne
+Ce guide va d'un dépôt Next.js à une application en HTTPS sur Coolify. Pour
+Dokploy, voir [deploy-dokploy.fr.md](deploy-dokploy.fr.md). Il ne
 certifie pas la conformité au RGPD : `check` signale seulement des manques
 techniques.
 
@@ -28,7 +29,7 @@ epsylon deploy
 
 | Commande | Résultat |
 | --- | --- |
-| `init` | Écrit `epsylon.yaml`. Refuse un dépôt qui n'est pas en Next.js. `--update` met à jour un manifeste existant à partir du dépôt et garde `target`, `compliance`, le nom du projet et vos variables (`--dry-run` affiche seulement les changements). `--force` le remplace entièrement, `applicationUuid` compris. |
+| `init` | Écrit `epsylon.yaml`. Refuse un dépôt qui n'est pas en Next.js. `--update` met à jour un manifeste existant à partir du dépôt et garde `target`, `compliance`, le nom du projet et vos variables (`--dry-run` affiche seulement les changements). `--force` le remplace entièrement, `applicationUuid` compris. `--target dokploy` écrit un manifeste pour [Dokploy](deploy-dokploy.fr.md). |
 | `plan` | Écrit `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml` et `.epsylon/MIGRATION.md`, `.epsylon/docker-compose.local.yml` si Postgres est détecté, ainsi que `.epsylon/vercel-routing.mjs` quand `vercel.json` a des redirections, en-têtes ou réécritures (à importer dans `next.config`, voir `MIGRATION.md`). Aucune valeur secrète n'y est écrite. |
 | `check` | Évalue les règles fournies et affiche un rapport. `--report` écrit aussi `.epsylon/COMPLIANCE.md`. |
 | `deploy` | Crée ou met à jour une application Coolify, et avec Postgres une base Coolify, et enregistre leurs identifiants. |
@@ -497,7 +498,7 @@ vert. Un workflow GitHub Actions à copier est dans
 ## Ce que ce guide ne couvre pas
 
 La modification des enregistrements DNS (voir « Bascule de la production »
-pour les étapes), une source GitHub App et Dokploy sont hors de ce parcours. Epsylon ne copie pas non plus les données de la base : si Postgres est
+pour les étapes) et une source GitHub App sont hors de ce parcours. Epsylon ne copie pas non plus les données de la base : si Postgres est
 détecté, `MIGRATION.md` (« Copy the data ») donne les étapes `pg_dump` et
 d'import et un contrôle du nombre de lignes à faire vous-même. Le TLS est assuré par le proxy de Coolify,
 qui termine `https://` pour `COOLIFY_DOMAIN`. Epsylon ne met pas ce proxy en

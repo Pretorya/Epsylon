@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { parse, YAMLParseError } from "yaml";
 import { isSecretEnvName } from "../../detectors/env-scan.js";
+import { manifestHost } from "../../manifest/host.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { loadThirdPartyCatalogue, type ThirdPartyPackage } from "../catalog.js";
 import { type RuleResult, ruleResult } from "../result.js";
@@ -109,7 +110,9 @@ export function databaseNotPublic(rule: RuleDefinition, input: EvaluationInput):
       return ruleResult(
         rule,
         "pass",
-        "Postgres runs as a standalone Coolify database that epsylon deploy creates with is_public false (ADR-0011).",
+        manifestHost(input.manifest).id === "dokploy"
+          ? "Postgres runs as a standalone Dokploy database that epsylon deploy creates with no external port (ADR-0012)."
+          : "Postgres runs as a standalone Coolify database that epsylon deploy creates with is_public false (ADR-0011).",
       );
     }
     return ruleResult(rule, "not_applicable", "No database service in the Compose file.");
