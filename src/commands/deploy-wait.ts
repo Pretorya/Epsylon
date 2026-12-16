@@ -24,11 +24,13 @@ const PROBE_POLL_MS = 5_000;
 const PROBE_REQUEST_MS = 10_000;
 
 /**
- * Follows one Coolify deployment until it ends, then requests the public URL until it answers
+ * Follows one deployment until it ends, then requests the public URL until it answers
  * 2xx or 3xx. Both phases share one deadline. A failed, cancelled, or late deployment and a URL
  * that never answers are `DEPLOY_FAILED` errors that name the deployment.
  */
 export async function waitForDeployment(options: {
+  /** Name of the host for messages, such as `Coolify`. */
+  hostLabel: string;
   deploymentUuid: string;
   url: string;
   timeoutSeconds: number;
@@ -36,14 +38,14 @@ export async function waitForDeployment(options: {
   fetch: typeof fetch;
   clock: WaitClock;
 }): Promise<WaitResult> {
-  const { deploymentUuid, url, clock } = options;
+  const { hostLabel, deploymentUuid, url, clock } = options;
   const deadline = clock.now() + options.timeoutSeconds * 1000;
 
   let status = await options.readStatus(deploymentUuid);
   while (status === "queued" || status === "in_progress") {
     if (clock.now() >= deadline) {
       throw new DeployFailedError(
-        `Coolify deployment ${deploymentUuid} did not finish within ${options.timeoutSeconds} s (still ${status}). It keeps running in Coolify.`,
+        `${hostLabel} deployment ${deploymentUuid} did not finish within ${options.timeoutSeconds} s (still ${status}). It keeps running in ${hostLabel}.`,
       );
     }
     await clock.sleep(DEPLOYMENT_POLL_MS);
@@ -51,7 +53,7 @@ export async function waitForDeployment(options: {
   }
   if (status === "failed" || status === "cancelled-by-user") {
     throw new DeployFailedError(
-      `Coolify deployment ${deploymentUuid} ended as ${status}. Read its logs in Coolify.`,
+      `${hostLabel} deployment ${deploymentUuid} ended as ${status}. Read its logs in ${hostLabel}.`,
     );
   }
 
@@ -64,7 +66,7 @@ export async function waitForDeployment(options: {
     last = typeof answer === "number" ? `HTTP ${answer}` : answer;
     if (clock.now() >= deadline) {
       throw new DeployFailedError(
-        `Coolify deployment ${deploymentUuid} ${status}, but ${url} did not answer within ${options.timeoutSeconds} s (last: ${last}).`,
+        `${hostLabel} deployment ${deploymentUuid} ${status}, but ${url} did not answer within ${options.timeoutSeconds} s (last: ${last}).`,
       );
     }
     await clock.sleep(PROBE_POLL_MS);

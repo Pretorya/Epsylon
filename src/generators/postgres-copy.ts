@@ -1,5 +1,6 @@
+import { manifestHost } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
-import { databaseName } from "../targets/coolify/database.js";
+import { databaseName } from "../targets/postgres.js";
 import { POSTGRES_DB, POSTGRES_USER } from "./docker.js";
 
 /** One line per table, `schema.table count`, exact (not the `pg_stat` estimate). */
@@ -10,7 +11,7 @@ const COUNT_ROWS_SQL =
 const PROMPT_URL =
   "read -rsp 'Source database URL (direct connection): ' SOURCE_DATABASE_URL && echo && export SOURCE_DATABASE_URL";
 
-/** The standalone Coolify database `deploy` creates (ADR-0011, `database.ts`). */
+/** The standalone Coolify database `deploy` creates (ADR-0011, `targets/postgres.ts`). */
 const TARGET_IMAGE_MAJOR = 16;
 const TARGET_USER = POSTGRES_USER;
 const TARGET_DB = POSTGRES_DB;
@@ -119,8 +120,10 @@ export function importSteps(
   ];
 }
 
-function databaseUuidOr(manifest: ManifestV1): string {
-  return manifest.target.coolify.databaseUuid ?? "<target.coolify.databaseUuid>";
+/** The saved database id, or a placeholder naming its field in `epsylon.yaml`. */
+export function databaseUuidOr(manifest: ManifestV1): string {
+  const host = manifestHost(manifest);
+  return host.databaseId ?? `<${host.fields.database}>`;
 }
 
 function copySource(manifest: ManifestV1): CopySource {

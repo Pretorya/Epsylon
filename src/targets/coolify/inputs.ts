@@ -6,9 +6,10 @@ import {
   DOCKERFILE_RELATIVE_PATH,
   kvUrlNames,
 } from "../../generators/docker.js";
+import { HOST_CREDENTIAL_VARIABLES } from "../../manifest/host.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployPrerequisiteError } from "../errors.js";
-import { connectionVariableNames, rejectSuppliedConnectionValues } from "./database.js";
+import { connectionVariableNames, rejectSuppliedConnectionValues } from "../postgres.js";
 
 /** Sent to Coolify as the application URL. Never written to the manifest. */
 export const COOLIFY_DOMAIN = "COOLIFY_DOMAIN";
@@ -280,7 +281,7 @@ export function readDeployFiles(cwd: string): DeployFiles {
 
 /**
  * Values come from the process environment. Secret names are marked `is_shown_once`.
- * `COOLIFY_TOKEN` is the API credential and is never copied onto the service.
+ * The hosts' API credentials are never copied onto the service.
  * With Postgres, the connection variables are `deploy`'s to set (ADR-0011): they are left out
  * here, and a value for one of them in the environment stops the deploy.
  */
@@ -289,7 +290,7 @@ export function collectServiceEnv(manifest: ManifestV1, env: NodeJS.ProcessEnv):
   const items: ServiceEnv[] = [];
   const managed = new Set<string>();
   if (manifest.database.postgres.detected) {
-    rejectSuppliedConnectionValues(manifest, env);
+    rejectSuppliedConnectionValues(manifest, env, "Coolify");
     for (const name of connectionVariableNames(manifest)) {
       managed.add(name);
     }
@@ -306,7 +307,7 @@ export function collectServiceEnv(manifest: ManifestV1, env: NodeJS.ProcessEnv):
   }
 
   for (const variable of manifest.environment.variables) {
-    if (variable.name === "COOLIFY_TOKEN" || managed.has(variable.name)) {
+    if (HOST_CREDENTIAL_VARIABLES.includes(variable.name) || managed.has(variable.name)) {
       continue;
     }
     const value = env[variable.name];
