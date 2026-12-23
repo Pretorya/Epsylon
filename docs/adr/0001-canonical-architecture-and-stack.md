@@ -24,7 +24,7 @@ architecture before implementing detectors and generators.
 
 | In scope | Out of scope (MVP) |
 | --- | --- |
-| Vercel → Coolify migration path | Dokploy (later via `Target` interface) |
+| Vercel → Coolify migration path | Dokploy (later via `Target` interface; see [ADR-0012](./0012-dokploy-as-a-second-host.md)) |
 | Next.js + Postgres | Other frameworks or databases |
 | Generated config + written runbook | Automated data copy or DNS cutover |
 | Technical compliance report | GDPR certification |

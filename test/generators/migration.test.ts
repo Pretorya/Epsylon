@@ -12,6 +12,7 @@ import {
   generatePlanFiles,
   MIGRATION_RELATIVE_PATH,
 } from "../../src/generators/migration.js";
+import { coolifyBlock } from "../../src/manifest/host.js";
 import { type ManifestV1, manifestV1Schema } from "../../src/manifest/schema.js";
 
 const snapshots = join(dirname(fileURLToPath(import.meta.url)), "snapshots");
@@ -31,9 +32,40 @@ describe("migration runbook", () => {
     );
   });
 
+  it("matches the Dokploy snapshots and never names Coolify (#166)", () => {
+    const manifest = sampleManifest({
+      crons: [{ path: "/api/cron", schedule: "0 5 * * *" }],
+      middleware: true,
+      vendorServices: [
+        { package: "@vercel/blob", impact: "blocking" },
+        { package: "@vercel/kv", impact: "blocking" },
+        { package: "@vercel/postgres", impact: "blocking" },
+      ],
+    });
+    manifest.target = {
+      dokploy: {
+        apiUrl: null,
+        composeId: "app1",
+        postgresId: "pg1",
+        backup: { destinationId: "dest1", schedule: "0 3 * * *", keepLast: 30 },
+      },
+    };
+    const files = generatePlanFiles(manifest);
+    for (const { relativePath, contents } of files) {
+      expect(contents, relativePath).not.toMatch(/coolify/i);
+    }
+    const [, compose] = files;
+    expect(compose?.contents).toBe(
+      readFileSync(join(snapshots, "docker-compose.dokploy.yml"), "utf8"),
+    );
+    expect(generateMigration(manifest)).toBe(
+      readFileSync(join(snapshots, "MIGRATION.dokploy.md"), "utf8"),
+    );
+  });
+
   it("moves a 0.3 Postgres with no shell on the server (#144)", () => {
     const manifest = sampleManifest();
-    manifest.target.coolify.applicationUuid = "sjytzcrf42hqkh65uk7k5sde";
+    coolifyBlock(manifest).applicationUuid = "sjytzcrf42hqkh65uk7k5sde";
     const runbook = generateMigration(manifest);
     const section = runbook.slice(runbook.indexOf("## Move Postgres out of the Compose file"));
     expect(section).toContain("Execute Now");
@@ -45,7 +77,7 @@ describe("migration runbook", () => {
       /docker cp|\bscp\b|\bssh\b/,
     );
 
-    manifest.target.coolify.databaseUuid = "db00000000000000000000001";
+    coolifyBlock(manifest).databaseUuid = "db00000000000000000000001";
     expect(generateMigration(manifest)).not.toContain("## Move Postgres out of the Compose file");
   });
 

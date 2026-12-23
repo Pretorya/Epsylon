@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MANIFEST_EXISTS } from "../src/commands/init.js";
 import { readManifestFile } from "../src/manifest/document.js";
+import { coolifyBlock } from "../src/manifest/host.js";
 import { buildProgram } from "../src/program.js";
 
 const fixtures = join(import.meta.dirname, "fixtures");
@@ -27,6 +28,32 @@ afterEach(() => {
   process.exitCode = undefined;
 });
 
+describe("epsylon init --target (ADR-0012)", () => {
+  it("writes the host's block, and --force keeps it", async () => {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    const path = join(cwd, "epsylon.yaml");
+    expect((await run("init", "--target", "dokploy", "--cwd", cwd)).exitCode).toBe(0);
+    expect(readManifestFile(path).target).toEqual({ dokploy: { apiUrl: null, composeId: null } });
+
+    await run("init", "--force", "--cwd", cwd);
+    expect(readManifestFile(path).target).toHaveProperty("dokploy");
+    await run("init", "--force", "--target", "coolify", "--cwd", cwd);
+    expect(readManifestFile(path).target).toHaveProperty("coolify");
+    writeFileSync(path, "not: a manifest");
+    await run("init", "--force", "--cwd", cwd);
+    expect(readManifestFile(path).target).toHaveProperty("coolify");
+  });
+
+  it("refuses an unknown host, and --update with --target", async () => {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    const unknown = await run("init", "--target", "heroku", "--cwd", cwd);
+    expect(unknown.exitCode).toBe(1);
+    expect(unknown.stderr).toContain('Unknown host "heroku". --target takes coolify or dokploy.');
+    const update = await run("init", "--update", "--target", "dokploy", "--json", "--cwd", cwd);
+    expect(JSON.parse(update.stdout).errors[0].code).toBe("INIT_FAILED");
+  });
+});
+
 describe("epsylon init", () => {
   it("writes a valid manifest for the minimal fixture and refuses a second run", async () => {
     const cwd = copyFixture("next-postgres-vercel-minimal");
@@ -46,7 +73,7 @@ describe("epsylon init", () => {
     });
     expect(manifest.database.postgres.detected).toBe(true);
     expect(manifest.compliance.hosting.region).toBeNull();
-    expect(manifest.target.coolify).toEqual({
+    expect(coolifyBlock(manifest)).toEqual({
       apiUrl: null,
       teamSlug: null,
       applicationUuid: null,
@@ -215,7 +242,7 @@ describe("epsylon init --update", () => {
     expect(text).toContain("# Paris");
     expect(text).not.toContain("rewrites");
     const manifest = readManifestFile(join(cwd, "epsylon.yaml"));
-    expect(manifest.target.coolify.applicationUuid).toBe("abc123def456");
+    expect(coolifyBlock(manifest).applicationUuid).toBe("abc123def456");
     expect(manifest.compliance.hosting.region).toBe("FR");
     expect(manifest.vercel.crons).toEqual([{ path: "/api/cron", schedule: "0 5 * * *" }]);
     const variables = Object.fromEntries(manifest.environment.variables.map((v) => [v.name, v]));
@@ -225,6 +252,21 @@ describe("epsylon init --update", () => {
 
     const again = await run("init", "--update", "--cwd", cwd);
     expect(again.stdout).toContain("is up to date");
+  });
+
+  it("keeps a Dokploy target (ADR-0012)", async () => {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    await run("init", "--target", "dokploy", "--cwd", cwd);
+    const path = join(cwd, "epsylon.yaml");
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8")
+        .replace("composeId: null", 'composeId: "12e5"')
+        .replace("nextVersion: 15.1.0", "nextVersion: 14.0.0"),
+    );
+    const updated = await run("init", "--update", "--cwd", cwd);
+    expect(updated.stdout).toContain("~ /stack/nextVersion 14.0.0 -> 15.1.0");
+    expect(readManifestFile(path).target).toEqual({ dokploy: { apiUrl: null, composeId: "12e5" } });
   });
 
   it("removes a cron gone from vercel.json and reports it", async () => {
@@ -339,7 +381,7 @@ describe("epsylon init --update", () => {
     );
     const { exitCode } = await run("init", "--update", "--cwd", cwd);
     expect(exitCode).toBe(0);
-    const coolify = readManifestFile(join(cwd, "epsylon.yaml")).target.coolify;
+    const coolify = coolifyBlock(readManifestFile(join(cwd, "epsylon.yaml")));
     expect(coolify.databaseUuid).toBe("db123def456");
     expect(coolify.backup).toEqual({ storage: "scw-fr", schedule: "0 3 * * *", retentionDays: 30 });
   });

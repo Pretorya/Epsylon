@@ -3,7 +3,7 @@
 English · [Français](deploy.fr.md)
 
 This guide is the path from a Next.js repository to an HTTPS application on
-Coolify. It does not certify GDPR compliance. `check` reports technical gaps
+Coolify. For Dokploy, see [deploy-dokploy.md](deploy-dokploy.md). It does not certify GDPR compliance. `check` reports technical gaps
 only.
 
 Install:
@@ -28,7 +28,7 @@ epsylon deploy
 
 | Command | Result |
 | --- | --- |
-| `init` | Writes `epsylon.yaml`. Refuses a repository that is not Next.js. `--update` refreshes an existing manifest from the repository and keeps `target`, `compliance`, the project name and your variables (`--dry-run` prints the changes only). `--force` replaces it from scratch, `applicationUuid` included. |
+| `init` | Writes `epsylon.yaml`. Refuses a repository that is not Next.js. `--update` refreshes an existing manifest from the repository and keeps `target`, `compliance`, the project name and your variables (`--dry-run` prints the changes only). `--force` replaces it from scratch, `applicationUuid` included. `--target dokploy` writes a manifest for [Dokploy](deploy-dokploy.md). |
 | `plan` | Writes `.epsylon/Dockerfile`, `.epsylon/docker-compose.yml`, and `.epsylon/MIGRATION.md`, `.epsylon/docker-compose.local.yml` when Postgres was detected, plus `.epsylon/vercel-routing.mjs` when `vercel.json` has redirects, headers or rewrites (import it in `next.config`, see `MIGRATION.md`). Secret values are not written. |
 | `check` | Evaluates the bundled rules and prints a report. `--report` also writes `.epsylon/COMPLIANCE.md`. |
 | `deploy` | Creates or updates one Coolify application, and with Postgres one Coolify database, and saves their uuids. |
@@ -354,7 +354,7 @@ Last deployment: gbobed72wcfngzg2l8lptaik (finished, 2026-12-07T14:20:00Z)
 Cron /api/cron (0 5 * * *): enabled, last run success
 ```
 
-With `--json`, `data` holds `applicationUuid`, `domains`, `lastDeployment`
+With `--json`, `data` holds `host` (`coolify`), `applicationUuid`, `domains`, `lastDeployment`
 (`deploymentUuid`, `status`, `createdAt`, or `null` before the first deployment),
 and `crons`: Epsylon's scheduled tasks with `enabled`, `consecutiveFailures`,
 `disabledReason` and `lastRun`.
@@ -470,8 +470,8 @@ to copy is in [ci/github-actions.md](ci/github-actions.md).
 
 ## What this guide does not do
 
-Changing DNS records (see "Production cutover" for the steps), a GitHub App
-source, and Dokploy are outside this flow. Epsylon
+Changing DNS records (see "Production cutover" for the steps) and a GitHub App
+source are outside this flow. Epsylon
 does not copy database data either: with a detected Postgres, `MIGRATION.md`
 ("Copy the data") gives the `pg_dump` and import steps and a row count check
 to run yourself. TLS is the Coolify proxy

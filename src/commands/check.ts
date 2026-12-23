@@ -8,6 +8,7 @@ import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, exitCodeForStatus, writeJsonEnvelope } from "../output/json.js";
 import { aggregateCheck } from "../rules/aggregate.js";
 import { evaluateRules } from "../rules/evaluate.js";
+import { rulesForHost } from "../rules/host-text.js";
 import { loadBundledRules } from "../rules/load.js";
 import { COMPLIANCE_REPORT_RELATIVE_PATH, generateComplianceReport } from "../rules/report.js";
 import type { RuleResult } from "../rules/result.js";
@@ -55,7 +56,7 @@ export function runCheck(options: CheckOptions, io: ProgramIO): number {
 
   try {
     const manifest = readManifestFile(manifestPath);
-    const rules = loadBundledRules();
+    const rules = rulesForHost(loadBundledRules(), manifest);
     const results = evaluateRules(rules, { cwd, manifest });
     const { status, summary } = aggregateCheck(results, strict);
     let reportPath: string | undefined;

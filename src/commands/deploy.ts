@@ -10,19 +10,14 @@ import {
   writeDatabaseUuid,
 } from "../manifest/document.js";
 import { ManifestValidationError } from "../manifest/errors.js";
+import { type ManifestHost, manifestHost } from "../manifest/host.js";
 import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
-import { CoolifyTarget } from "../targets/coolify/index.js";
-import { plainHttpWarning, resolveApiUrl } from "../targets/coolify/inputs.js";
+import { type Clock, realClock } from "../targets/clock.js";
+import { createTarget } from "../targets/create.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
 import type { TargetDeployResult } from "../targets/target.js";
-import {
-  DEFAULT_WAIT_TIMEOUT_SECONDS,
-  realClock,
-  type WaitClock,
-  type WaitResult,
-  waitForDeployment,
-} from "./deploy-wait.js";
+import { DEFAULT_WAIT_TIMEOUT_SECONDS, type WaitResult, waitForDeployment } from "./deploy-wait.js";
 import { MANIFEST_MISSING } from "./plan.js";
 import { stepByName } from "./steps.js";
 
@@ -43,7 +38,7 @@ export interface DeployDependencies {
   fetch?: typeof fetch;
   env?: NodeJS.ProcessEnv;
   /** Time source and sleep for `--wait`; tests pass a fake one. */
-  clock?: WaitClock;
+  clock?: Clock;
 }
 
 export function registerDeploy(program: Command, io: ProgramIO): void {
@@ -52,10 +47,10 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
     .description(stepByName("deploy").description)
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "read the manifest in another directory", process.cwd())
-    .option("--wait", "wait for the Coolify deployment to finish and the public URL to answer")
+    .option("--wait", "wait for the deployment to finish and the public URL to answer")
     .option(
       "--take-over-domain",
-      "attach COOLIFY_DOMAIN even if another Coolify resource uses it (both then serve it)",
+      "attach the hostname even if another resource of the host uses it",
     )
     .option(
       "--env-file <path>",
@@ -63,7 +58,7 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
     )
     .option(
       "--create-database",
-      "create the Coolify Postgres for an application whose data is still in its Compose volume (see MIGRATION.md)",
+      "Coolify: create the Postgres for an application whose data is still in its Compose volume (see MIGRATION.md)",
     )
     .option(
       "--timeout <seconds>",
@@ -75,8 +70,8 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
 }
 
 /**
- * Create or update the Coolify Compose service described by `epsylon.yaml` and `.epsylon/`.
- * A create writes `target.coolify.applicationUuid` and leaves the rest of the file as it was.
+ * Create or update the Compose application described by `epsylon.yaml` and `.epsylon/`.
+ * A create saves the application's id in the manifest and leaves the rest of the file as it was.
  */
 export async function runDeploy(
   options: DeployOptions,
@@ -102,41 +97,46 @@ export async function runDeploy(
     );
   }
 
+  let host: ManifestHost | undefined;
   try {
     const manifest = readManifestFile(manifestPath);
+    host = manifestHost(manifest);
     let envFile: EnvFileValues | undefined;
     if (options.envFile !== undefined) {
       envFile = readEnvFile(resolve(options.envFile), options.envFile, manifest);
-      writeEnvFileNotes(io, options.envFile, envFile);
+      writeEnvFileNotes(io, options.envFile, envFile, host);
     }
-    const target = new CoolifyTarget(deps.fetch === undefined ? {} : { fetch: deps.fetch });
+    const target = createTarget(manifest, { fetch: deps.fetch, clock: deps.clock });
     const input = {
       cwd,
       manifest,
       env: envFile === undefined ? env : mergeEnv(env, envFile.values),
       takeOverDomain: options.takeOverDomain === true,
       createDatabase: options.createDatabase === true,
+      ...(options.wait === true ? { deploymentIdTimeoutSeconds: timeoutSeconds } : {}),
     };
-    const warning = plainHttpWarning(
-      resolveApiUrl(manifest.target.coolify.apiUrl, input.env.COOLIFY_URL),
-    );
-    if (warning !== null) {
+    for (const warning of target.warnings(input)) {
       io.writeErr(`Warning: ${warning}\n`);
     }
     const result = await target.deploy(input);
     try {
       if (result.database?.action === "created") {
-        saveDatabaseUuid(manifestPath, result.database.uuid);
+        saveDatabaseUuid(manifestPath, result.database.uuid, host);
       }
     } finally {
       if (result.created) {
-        saveCreatedUuid(manifestPath, result.serviceUuid);
+        saveCreatedUuid(manifestPath, result.serviceUuid, host);
       }
     }
     if (!json) {
-      writeHuman(io, result);
+      writeHuman(io, result, host, target.sharedDomainNote);
     }
     let waited: WaitResult | undefined;
+    if (options.wait === true && result.deploymentUuid === null) {
+      throw new DeployFailedError(
+        `${host.label} did not start the deployment within ${timeoutSeconds} s. It is still queued.`,
+      );
+    }
     if (options.wait === true && result.deploymentUuid !== null && result.url !== null) {
       if (!json) {
         io.writeOut(
@@ -144,6 +144,7 @@ export async function runDeploy(
         );
       }
       waited = await waitForDeployment({
+        hostLabel: host.label,
         deploymentUuid: result.deploymentUuid,
         url: result.url,
         timeoutSeconds,
@@ -158,6 +159,7 @@ export async function runDeploy(
     }
     if (json) {
       const data: JsonObject = {
+        host: host.id,
         serviceUuid: result.serviceUuid,
         created: result.created,
         url: result.url,
@@ -201,7 +203,7 @@ export async function runDeploy(
       return EXIT_ERROR;
     }
     if (error instanceof DeployPrerequisiteError || error instanceof DeployFailedError) {
-      return fail(io, json, error.code, savedUuidMessage(manifestPath, error));
+      return fail(io, json, error.code, savedUuidMessage(manifestPath, error, host));
     }
     const message = error instanceof Error ? error.message : "deploy failed";
     return fail(io, json, "DEPLOY_FAILED", message);
@@ -216,21 +218,28 @@ function parseTimeout(value: string | undefined): number | undefined {
   return Number.isInteger(seconds) && seconds > 0 ? seconds : undefined;
 }
 
-function writeHuman(io: ProgramIO, result: TargetDeployResult): void {
+function writeHuman(
+  io: ProgramIO,
+  result: TargetDeployResult,
+  host: ManifestHost,
+  sharedDomainNote: string,
+): void {
   if (result.database?.action === "created") {
-    io.writeOut(`Created Coolify database ${result.database.uuid}.\n`);
-    io.writeOut(`Saved target.coolify.databaseUuid in ${MANIFEST_FILENAME}.\n`);
+    io.writeOut(`Created ${host.label} database ${result.database.uuid}.\n`);
+    io.writeOut(`Saved ${host.fields.database} in ${MANIFEST_FILENAME}.\n`);
   }
   const verb = result.created ? "Created" : "Updated";
-  io.writeOut(`${verb} Coolify application ${result.serviceUuid}.\n`);
+  io.writeOut(`${verb} ${host.label} application ${result.serviceUuid}.\n`);
   if (result.deploymentUuid !== null) {
-    io.writeOut(`Started Coolify deployment ${result.deploymentUuid}.\n`);
+    io.writeOut(`Started ${host.label} deployment ${result.deploymentUuid}.\n`);
+  } else {
+    io.writeOut(`Queued a ${host.label} deployment. It has not started yet.\n`);
   }
   if (result.url !== null) {
     io.writeOut(`Public URL: ${result.url}\n`);
   }
   if (result.created) {
-    io.writeOut(`Saved target.coolify.applicationUuid in ${MANIFEST_FILENAME}.\n`);
+    io.writeOut(`Saved ${host.fields.application} in ${MANIFEST_FILENAME}.\n`);
   }
   for (const task of result.crons.tasks) {
     if (task.action !== "unchanged") {
@@ -248,9 +257,7 @@ function writeHuman(io: ProgramIO, result: TargetDeployResult): void {
     io.writeOut(`Deleted duplicate backup schedule ${uuid}.\n`);
   }
   for (const conflict of result.domainConflicts) {
-    io.writeErr(
-      `Warning: ${conflict}. Coolify routes the hostname to both until you remove it there.\n`,
-    );
+    io.writeErr(`Warning: ${conflict}. ${sharedDomainNote}\n`);
   }
   writeCronWarnings(io, result);
 }
@@ -261,24 +268,24 @@ function writeCronWarnings(io: ProgramIO, result: TargetDeployResult): void {
   }
 }
 
-function saveCreatedUuid(manifestPath: string, serviceUuid: string): void {
+function saveCreatedUuid(manifestPath: string, serviceUuid: string, host: ManifestHost): void {
   try {
     writeApplicationUuid(manifestPath, serviceUuid);
   } catch (error) {
     const detail = error instanceof Error ? error.message : "could not save the application uuid";
     throw new DeployFailedError(
-      `Coolify application ${serviceUuid} was created but target.coolify.applicationUuid was not saved. ${detail}`,
+      `${host.label} application ${serviceUuid} was created but ${host.fields.application} was not saved. ${detail}`,
     );
   }
 }
 
-function saveDatabaseUuid(manifestPath: string, databaseUuid: string): void {
+function saveDatabaseUuid(manifestPath: string, databaseUuid: string, host: ManifestHost): void {
   try {
     writeDatabaseUuid(manifestPath, databaseUuid);
   } catch (error) {
     const detail = error instanceof Error ? error.message : "could not save the database uuid";
     throw new DeployFailedError(
-      `Coolify database ${databaseUuid} was created but target.coolify.databaseUuid was not saved: set it by hand before the next deploy. ${detail}`,
+      `${host.label} database ${databaseUuid} was created but ${host.fields.database} was not saved: set it by hand before the next deploy. ${detail}`,
     );
   }
 }
@@ -286,24 +293,29 @@ function saveDatabaseUuid(manifestPath: string, databaseUuid: string): void {
 function savedUuidMessage(
   manifestPath: string,
   error: DeployPrerequisiteError | DeployFailedError,
+  host: ManifestHost | undefined,
 ): string {
+  if (host === undefined) {
+    return error.message;
+  }
   let message = error.message;
   if (error.databaseUuid !== undefined) {
     try {
       writeDatabaseUuid(manifestPath, error.databaseUuid);
-      message = `${message} Saved target.coolify.databaseUuid in ${MANIFEST_FILENAME}.`;
+      message = `${message} Saved ${host.fields.database} in ${MANIFEST_FILENAME}.`;
     } catch (saveError) {
       const detail = saveError instanceof Error ? saveError.message : "could not save it";
-      message = `${message} target.coolify.databaseUuid was not saved: set it to ${error.databaseUuid} by hand. ${detail}`;
+      message = `${message} ${host.fields.database} was not saved: set it to ${error.databaseUuid} by hand. ${detail}`;
     }
   }
-  return savedApplicationMessage(manifestPath, error, message);
+  return savedApplicationMessage(manifestPath, error, message, host);
 }
 
 function savedApplicationMessage(
   manifestPath: string,
   error: DeployPrerequisiteError | DeployFailedError,
   message: string,
+  host: ManifestHost,
 ): string {
   if (error.serviceUuid === undefined) {
     return message;
@@ -315,7 +327,7 @@ function savedApplicationMessage(
       saveError instanceof Error ? saveError.message : "could not save the application uuid";
     return `${message} ${detail}`;
   }
-  return `${message} Saved target.coolify.applicationUuid in ${MANIFEST_FILENAME}.`;
+  return `${message} Saved ${host.fields.application} in ${MANIFEST_FILENAME}.`;
 }
 
 function fail(io: ProgramIO, json: boolean, code: string, message: string): number {
@@ -340,13 +352,18 @@ function displayPath(filePath: string): string {
 }
 
 /** Names only, on stderr so `--json` stdout stays one envelope. Values are never printed. */
-function writeEnvFileNotes(io: ProgramIO, path: string, envFile: EnvFileValues): void {
+function writeEnvFileNotes(
+  io: ProgramIO,
+  path: string,
+  envFile: EnvFileValues,
+  host: ManifestHost,
+): void {
   if (envFile.ignored.length > 0) {
     io.writeErr(`Ignored in ${path} (not in epsylon.yaml): ${envFile.ignored.join(", ")}.\n`);
   }
   if (envFile.setByDeploy.length > 0) {
     io.writeErr(
-      `Ignored in ${path} (deploy sets them for the Coolify Postgres): ${envFile.setByDeploy.join(", ")}.\n`,
+      `Ignored in ${path} (deploy sets them for the ${host.label} Postgres): ${envFile.setByDeploy.join(", ")}.\n`,
     );
   }
   if (envFile.trackedByGit) {

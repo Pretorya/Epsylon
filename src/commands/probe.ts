@@ -62,7 +62,7 @@ export async function probeHostname(
   };
 }
 
-/** Bare hostname from a domain or URL Coolify reports (`https://app.example.com`). */
+/** Bare hostname from a domain or URL the host reports (`https://app.example.com`). */
 export function hostnameOf(value: string): string {
   const trimmed = value.trim();
   try {
@@ -73,11 +73,11 @@ export function hostnameOf(value: string): string {
 }
 
 /** Human lines, one per check. */
-export function describeProbe(result: ProbeResult): string[] {
+export function describeProbe(result: ProbeResult, hostLabel: string): string[] {
   const lines = [
     `Probe ${result.hostname}: ${result.ok ? "ready" : "not ready"}.`,
     `  DNS: ${result.addresses.length === 0 ? "no A or AAAA record" : result.addresses.join(", ")}`,
-    `  Server (${result.server.source === "server" ? "Coolify server" : "Coolify URL host"} ${result.server.host}): ${result.server.addresses.join(", ") || "not resolved"}`,
+    `  Server (${result.server.source === "server" ? `${hostLabel} server` : `${hostLabel} URL host`} ${result.server.host}): ${result.server.addresses.join(", ") || "not resolved"}`,
     `  Points to the server: ${result.pointsToServer ? "yes" : "no"}`,
   ];
   if ("error" in result.https) {

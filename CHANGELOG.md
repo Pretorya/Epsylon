@@ -2,6 +2,29 @@
 
 All notable changes to the published npm package are documented here.
 
+## [0.5.0] - 2026-12-23
+
+Dokploy becomes a second host, beside Coolify: the same commands create the application, its Postgres, its backups and its crons on a self-hosted Dokploy. Nothing changes for a Coolify project. Follow the new guide, [docs/deploy-dokploy.md](docs/deploy-dokploy.md). Checked on a live Dokploy and a live Coolify ([#167](https://github.com/Pretorya/Epsylon/issues/167)).
+
+### Added
+
+- **Dokploy as a host** ([ADR-0012](docs/adr/0012-dokploy-as-a-second-host.md)). `epsylon init --target dokploy` writes a `target.dokploy` block instead of `target.coolify`, and the block chooses the host. Self-hosted only, checked on Dokploy v0.31.12.
+- **`deploy` on Dokploy** creates or updates a Docker Compose application from a public or private git repository, with HTTPS. It keeps the variables added by hand, and refuses by name a value that Docker Compose would change. It stops when another service of the instance already has the hostname, unless `--take-over-domain` is passed.
+- **Postgres and backups on Dokploy.** `deploy` keeps one private Postgres beside the application and, with a `target.dokploy.backup` block (`destinationId`, `schedule`, `keepLast`), a backup schedule to an S3 destination in the EU. A deleted connection variable is set again.
+- **Crons, `status`, `--probe` and `--drift` on Dokploy**, as on Coolify. Crons run in UTC.
+- `MIGRATION.md` and `check` messages are written for the host of the manifest.
+- `deploy --json` and `status --json` add `data.host`: `coolify` or `dokploy`.
+
+### Changed
+
+- `init --force` keeps the host of the manifest it replaces, unless `--target` is passed.
+- The command help no longer speaks of Coolify only.
+
+### Compatibility
+
+- `schemaVersion` stays 1 and manifests from 0.1 to 0.4 stay valid. Epsylon 0.4 rejects a manifest with `target.dokploy`.
+- Not supported: Dokploy Cloud, applications on a remote server, Swarm stacks, and moving an application from Coolify to Dokploy.
+
 ## [0.4.0] - 2026-12-14
 
 After the cutover: Postgres becomes a Coolify database that is backed up to S3 in the EU, `init --update` refreshes a manifest without losing it, `@vercel/kv` and `@vercel/blob` get a migration path, and `status --drift` shows what changed in Coolify. Checked on a live Coolify ([#144](https://github.com/Pretorya/Epsylon/issues/144)).
@@ -117,6 +140,7 @@ First usable release for migrating a Vercel-style Next.js app to Coolify on sove
 - Normalize duplicated `EPSYLON_GIT_REPOSITORY` values.
 - Send GitHub `owner/repo` slug to Coolify to avoid doubled clone URLs.
 
+[0.5.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.2.0

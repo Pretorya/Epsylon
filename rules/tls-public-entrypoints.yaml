@@ -1,6 +1,6 @@
 id: tls-public-entrypoints
 severity: error
 description: Public entrypoints must terminate TLS.
-remediation: Attach an HTTPS hostname to the Coolify app before exposing it.
+remediation: Attach an HTTPS hostname to the {host} app before exposing it.
 evaluator: tlsPublicEntrypoints
 evidence: static

@@ -1,16 +1,12 @@
 import type { ManifestV1 } from "../../manifest/schema.js";
+import { CRON_TASK_PREFIX, cronJobs } from "../crons.js";
 import { DeployPrerequisiteError } from "../errors.js";
 import type { CronSyncResult, CronTaskChange, CronTaskStatus } from "../target.js";
 import type { CoolifyClient, CoolifyScheduledTask, CoolifyScheduledTaskBody } from "./client.js";
 
-/** Tasks whose name starts with this belong to Epsylon (ADR-0009). Others are never touched. */
-export const CRON_TASK_PREFIX = "epsylon cron ";
 /** Coolify stores `command` and `name` in 255-character columns; longer is a bare `500`. */
 const COOLIFY_TEXT_LIMIT = 255;
 const CRON_TIMEOUT_SECONDS = 300;
-/** The port of the generated image (`.epsylon/Dockerfile`). */
-const APP_PORT = 3000;
-
 export interface CronTaskSpec {
   path: string;
   schedule: string;
@@ -22,39 +18,24 @@ export interface CronTaskSpec {
  * schedule that is not five fields, an unsafe path, or a task Coolify cannot store.
  */
 export function cronTaskSpecs(manifest: ManifestV1, serviceName: string): CronTaskSpec[] {
-  const specs: CronTaskSpec[] = [];
-  const seen = new Set<string>();
-  for (const cron of manifest.vercel.crons) {
-    const schedule = cron.schedule.trim().split(/\s+/).join(" ");
-    if (schedule.split(" ").length !== 5) {
+  return cronJobs(manifest).map(({ path, schedule, name, command }) => {
+    if (command.length > COOLIFY_TEXT_LIMIT || name.length > COOLIFY_TEXT_LIMIT) {
       throw new DeployPrerequisiteError(
-        `Cron ${cron.path}: the schedule "${cron.schedule}" is not five cron fields, as Vercel requires.`,
+        `Cron ${path}: the path is too long for a Coolify scheduled task (${COOLIFY_TEXT_LIMIT} characters with the command).`,
       );
     }
-    if (!cron.path.startsWith("/") || /["'`\\\s\p{Cc}]/u.test(cron.path)) {
-      throw new DeployPrerequisiteError(
-        `Cron ${cron.path}: the path must start with / and have no quote, backslash, space or control character.`,
-      );
-    }
-    if (seen.has(cron.path)) {
-      continue;
-    }
-    seen.add(cron.path);
-    const task: CoolifyScheduledTaskBody = {
-      name: `${CRON_TASK_PREFIX}${cron.path}`,
-      command: `wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0.0.1:${APP_PORT}${cron.path}'`,
-      frequency: schedule,
-      container: serviceName,
-      timeout: CRON_TIMEOUT_SECONDS,
+    return {
+      path,
+      schedule,
+      task: {
+        name,
+        command,
+        frequency: schedule,
+        container: serviceName,
+        timeout: CRON_TIMEOUT_SECONDS,
+      },
     };
-    if (task.command.length > COOLIFY_TEXT_LIMIT || task.name.length > COOLIFY_TEXT_LIMIT) {
-      throw new DeployPrerequisiteError(
-        `Cron ${cron.path}: the path is too long for a Coolify scheduled task (${COOLIFY_TEXT_LIMIT} characters with the command).`,
-      );
-    }
-    specs.push({ path: cron.path, schedule, task });
-  }
-  return specs;
+  });
 }
 
 /**

@@ -2,9 +2,10 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { kvUrlNames } from "./generators/docker.js";
+import { HOST_CREDENTIAL_VARIABLES } from "./manifest/host.js";
 import type { ManifestV1 } from "./manifest/schema.js";
-import { connectionVariableNames } from "./targets/coolify/database.js";
 import { DeployPrerequisiteError } from "./targets/errors.js";
+import { connectionVariableNames } from "./targets/postgres.js";
 
 const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -110,7 +111,7 @@ export interface EnvFileValues {
   ignored: string[];
   /**
    * Connection variables in the file that `deploy` or the generated Compose file set themselves:
-   * the Coolify Postgres (ADR-0011) and the Valkey service (#141). Sorted; their values (usually
+   * the standalone Postgres (ADR-0011) and the Valkey service (#141). Sorted; their values (usually
    * the old services') are dropped.
    */
   setByDeploy: string[];
@@ -119,8 +120,8 @@ export interface EnvFileValues {
 }
 
 /**
- * Read `--env-file`. Only the manifest's variables are kept; everything else, `COOLIFY_*`
- * included, is ignored. With Postgres, the connection variables are dropped too: a file from
+ * Read `--env-file`. Only the manifest's variables are kept; everything else, the
+ * host's own settings included, is ignored. With Postgres, the connection variables are dropped too: a file from
  * `vercel env pull` holds the old database's URL, and `deploy` sets its own (ADR-0011).
  */
 export function readEnvFile(
@@ -139,7 +140,7 @@ export function readEnvFile(
   const allowed = new Set(
     manifest.environment.variables
       .map((variable) => variable.name)
-      .filter((name) => name !== "COOLIFY_TOKEN"),
+      .filter((name) => !HOST_CREDENTIAL_VARIABLES.includes(name)),
   );
   const managed = new Set([
     ...(manifest.database.postgres.detected ? connectionVariableNames(manifest) : []),

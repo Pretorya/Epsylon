@@ -20,7 +20,8 @@ const envVarName = z
 /** JSON object, used for vercel.json redirects, headers and rewrites copied verbatim. */
 const jsonObject = z.record(z.string(), z.json());
 
-const coolifyApiUrl = z.url().refine(
+/** API base URL of a host. No token and no userinfo. */
+const hostApiUrl = z.url().refine(
   (value) => {
     const url = new URL(value);
     return url.username === "" && url.password === "";
@@ -154,37 +155,79 @@ export const coolifyApplicationUuidSchema = z
   .max(64)
   .regex(/^[a-z0-9-]+$/i, "applicationUuid must be a Coolify application id");
 
-const targetSchema = z.strictObject({
-  coolify: z.strictObject({
-    apiUrl: coolifyApiUrl.nullable().meta({
-      description: "Coolify API base URL. No token and no userinfo.",
-    }),
-    teamSlug: z.string().min(1).nullable(),
-    applicationUuid: coolifyApplicationUuidSchema.nullable(),
-    /**
-     * Standalone Coolify Postgres kept by `deploy` (ADR-0011). Added in 0.4 and written by
-     * `deploy`; optional so earlier manifests stay valid with `schemaVersion` 1.
-     */
-    databaseUuid: coolifyApplicationUuidSchema.nullable().optional().meta({
-      description: "Coolify database uuid saved by deploy after it creates the Postgres database.",
-    }),
-    /** Backup schedule `deploy` keeps on the Coolify Postgres (ADR-0011). Added in 0.4. */
-    backup: z
-      .strictObject({
-        storage: z.string().min(1).meta({
-          description:
-            "A Coolify S3 storage, by name or uuid. Create it in Coolify; Epsylon never sees its secret.",
-        }),
-        schedule: z.string().min(1).meta({
-          description: "Five-field cron expression, in the Coolify server's time zone.",
-        }),
-        retentionDays: z.number().int().meta({
-          description: "How many days Coolify keeps the dumps in S3.",
-        }),
-      })
-      .optional(),
+const coolifySchema = z.strictObject({
+  apiUrl: hostApiUrl.nullable().meta({
+    description: "Coolify API base URL. No token and no userinfo.",
   }),
+  teamSlug: z.string().min(1).nullable(),
+  applicationUuid: coolifyApplicationUuidSchema.nullable(),
+  /**
+   * Standalone Coolify Postgres kept by `deploy` (ADR-0011). Added in 0.4 and written by
+   * `deploy`; optional so earlier manifests stay valid with `schemaVersion` 1.
+   */
+  databaseUuid: coolifyApplicationUuidSchema.nullable().optional().meta({
+    description: "Coolify database uuid saved by deploy after it creates the Postgres database.",
+  }),
+  /** Backup schedule `deploy` keeps on the Coolify Postgres (ADR-0011). Added in 0.4. */
+  backup: z
+    .strictObject({
+      storage: z.string().min(1).meta({
+        description:
+          "A Coolify S3 storage, by name or uuid. Create it in Coolify; Epsylon never sees its secret.",
+      }),
+      schedule: z.string().min(1).meta({
+        description: "Five-field cron expression, in the Coolify server's time zone.",
+      }),
+      retentionDays: z.number().int().meta({
+        description: "How many days Coolify keeps the dumps in S3.",
+      }),
+    })
+    .optional(),
 });
+
+/** Dokploy ids are nanoids: letters, digits, `-` and `_`. */
+export const dokployIdSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_-]+$/, "must be a Dokploy id");
+
+/** Added in 0.5 (ADR-0012). */
+const dokploySchema = z.strictObject({
+  apiUrl: hostApiUrl.nullable().meta({
+    description: "Dokploy URL. No API key and no userinfo.",
+  }),
+  composeId: dokployIdSchema.nullable().meta({
+    description: "Compose application saved by deploy after it creates it. Keep the quotes.",
+  }),
+  postgresId: dokployIdSchema.nullable().optional().meta({
+    description: "Postgres database saved by deploy after it creates it. Keep the quotes.",
+  }),
+  backup: z
+    .strictObject({
+      destinationId: dokployIdSchema.meta({
+        description: "A Dokploy S3 destination, by id. Create it in Dokploy.",
+      }),
+      schedule: z.string().min(1).meta({
+        description: "Five-field cron expression, in the Dokploy server's time zone.",
+      }),
+      keepLast: z.number().int().meta({
+        description: "How many dumps Dokploy keeps in S3.",
+      }),
+    })
+    .optional(),
+});
+
+/** Exactly one block: its name is the choice of host (ADR-0012). */
+const targetSchema = z
+  .strictObject({
+    coolify: coolifySchema.optional(),
+    dokploy: dokploySchema.optional(),
+  })
+  .refine((target) => (target.coolify === undefined) !== (target.dokploy === undefined), {
+    error: "target must have one block, coolify or dokploy: keep the one of your host",
+  })
+  .meta({ minProperties: 1, maxProperties: 1 });
 
 export const manifestV1Schema = z
   .strictObject({

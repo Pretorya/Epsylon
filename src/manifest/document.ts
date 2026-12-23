@@ -1,7 +1,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { parse, parseDocument, stringify, YAMLParseError } from "yaml";
 import { MANIFEST_INVALID, ManifestValidationError, manifestIssuesToErrors } from "./errors.js";
-import { coolifyApplicationUuidSchema, type ManifestV1, manifestV1Schema } from "./schema.js";
+import { HOST_ID_FIELDS, manifestHost } from "./host.js";
+import {
+  coolifyApplicationUuidSchema,
+  dokployIdSchema,
+  type ManifestV1,
+  manifestV1Schema,
+} from "./schema.js";
 
 export const MANIFEST_FILENAME = "epsylon.yaml";
 
@@ -57,26 +63,30 @@ export function writeManifestFields(
 }
 
 /**
- * Replaces only the `applicationUuid` line. Every other line stays as it was,
- * including comments. The value must match {@link coolifyApplicationUuidSchema}.
+ * Saves the application `deploy` created: replaces only the line of the host's field
+ * (`applicationUuid`, or `composeId` on Dokploy). Every other line stays as it was, comments
+ * included.
  */
 export function writeApplicationUuid(filePath: string, uuid: string): void {
-  writeTargetUuid(filePath, "applicationUuid", uuid);
+  writeHostId(filePath, "application", uuid);
 }
 
 /**
- * Saves `target.coolify.databaseUuid` (ADR-0011): replaces its line, or adds one right after
- * `applicationUuid` with the same indentation when an earlier manifest has none.
+ * Saves the database `deploy` created (ADR-0011): replaces the line of the host's field, or adds
+ * one right after the application's with the same indentation when an earlier manifest has none.
  */
 export function writeDatabaseUuid(filePath: string, uuid: string): void {
-  writeTargetUuid(filePath, "databaseUuid", uuid);
+  writeHostId(filePath, "database", uuid);
 }
 
-type TargetUuidField = "applicationUuid" | "databaseUuid";
-
-function writeTargetUuid(filePath: string, field: TargetUuidField, uuid: string): void {
-  const path = `/target/coolify/${field}`;
-  const parsed = coolifyApplicationUuidSchema.safeParse(uuid);
+function writeHostId(filePath: string, kind: "application" | "database", id: string): void {
+  const source = readFileSync(filePath, "utf8");
+  const before = parseManifestYaml(source);
+  const host = manifestHost(before).id;
+  const field = HOST_ID_FIELDS[host][kind];
+  const path = `/target/${host}/${field}`;
+  const schema = host === "coolify" ? coolifyApplicationUuidSchema : dokployIdSchema;
+  const parsed = schema.safeParse(id);
   if (!parsed.success) {
     throw new ManifestValidationError([
       {
@@ -87,11 +97,12 @@ function writeTargetUuid(filePath: string, field: TargetUuidField, uuid: string)
     ]);
   }
 
-  const source = readFileSync(filePath, "utf8");
-  const next = replaceOrInsertField(source, field, uuid, path);
-  const before = parseManifestYaml(source);
+  // YAML reads an unquoted Dokploy id such as `12e5` as a number (ADR-0012).
+  const value = host === "coolify" ? id : `"${id}"`;
+  const anchor = kind === "database" ? HOST_ID_FIELDS[host].application : null;
+  const next = replaceOrInsertField(source, field, value, anchor, path);
   const after = parseManifestYaml(next);
-  before.target.coolify[field] = uuid;
+  (before.target[host] as Record<string, unknown>)[field] = id;
   if (!sameManifest(before, after)) {
     throw new ManifestValidationError([
       {
@@ -104,10 +115,12 @@ function writeTargetUuid(filePath: string, field: TargetUuidField, uuid: string)
   writeFileSync(filePath, next, "utf8");
 }
 
+/** `anchorField`: where to insert a missing field, or `null` when it must already be there. */
 function replaceOrInsertField(
   source: string,
-  field: TargetUuidField,
-  uuid: string,
+  field: string,
+  value: string,
+  anchorField: string | null,
   path: string,
 ): string {
   const lines = (name: string) => [
@@ -116,16 +129,14 @@ function replaceOrInsertField(
   const matches = lines(field);
   const match = matches[0];
   if (matches.length === 1 && match?.index !== undefined) {
-    return `${source.slice(0, match.index)}${match[1] ?? ""}${uuid}${match[3] ?? ""}${source.slice(match.index + match[0].length)}`;
+    return `${source.slice(0, match.index)}${match[1] ?? ""}${value}${match[3] ?? ""}${source.slice(match.index + match[0].length)}`;
   }
-  const anchors = lines("applicationUuid");
+  const anchors = anchorField === null ? [] : lines(anchorField);
   const anchor = anchors[0];
-  if (field === "databaseUuid" && matches.length === 0 && anchors.length === 1) {
-    if (anchor?.index !== undefined) {
-      const indent = /^[ \t]*/.exec(anchor[0])?.[0] ?? "";
-      const end = anchor.index + anchor[0].length;
-      return `${source.slice(0, end)}\n${indent}databaseUuid: ${uuid}${source.slice(end)}`;
-    }
+  if (matches.length === 0 && anchors.length === 1 && anchor?.index !== undefined) {
+    const indent = /^[ \t]*/.exec(anchor[0])?.[0] ?? "";
+    const end = anchor.index + anchor[0].length;
+    return `${source.slice(0, end)}\n${indent}${field}: ${value}${source.slice(end)}`;
   }
   throw new ManifestValidationError([
     {
