@@ -244,7 +244,8 @@ host of the manifest. `check` stays offline.
 
 Not covered by the spike:
 
-- a Let's Encrypt certificate and Dokploy's restore screen (#167).
+- a Let's Encrypt certificate and Dokploy's restore screen. Both were checked in
+  the 0.5 dogfood (#167).
 
 #163 implements the application, #164 Postgres and backups, #165 crons and
 drift, #166 the generated files, rules and docs.
