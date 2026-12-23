@@ -169,3 +169,8 @@ Dokploy.
 
 Suivez la liste « Cutover » de `MIGRATION.md`. La copie des données demande un
 accès SSH au serveur Dokploy, car son API n'a pas d'import.
+
+Une fois que le DNS pointe vers le serveur, **rechargez Traefik** (Web Server,
+Traefik, Reload) si le certificat reste non fiable. Traefik le demande quand le
+nom est attaché, échoue tant que le DNS est encore chez Vercel, et ne réessaie
+pas tout seul.

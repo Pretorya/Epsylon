@@ -137,7 +137,7 @@ Delete your local `epsylon.dump` once the counts match: it holds all the data.
 
 Restoring replaces the current data. Either:
 
-- in Dokploy, open the database, then Backups, then Restore Backup, and choose the destination and the file; or
+- in Dokploy, open the database, then Backups, then Restore Backup, and choose the destination and the file, under `epsylon/<internal host>/`. A long file name can push the Restore button out of the window: scroll the window to the right; or
 - by hand, with the dump downloaded from the bucket (`epsylon/<internal host>/…sql.gz`) and SSH access to the server:
 
 ```bash
@@ -298,7 +298,7 @@ Epsylon does not change DNS. Follow these steps in order; [docs/deploy-dokploy.m
 4. **Freeze writes and copy the data.** Put the Vercel app in maintenance or read-only mode, then follow "Copy the data" and check that the row counts match.
 5. **Attach the production domain in Dokploy.** Run `epsylon deploy` again with `DOKPLOY_DOMAIN` set to the production hostname. Leave out `--wait` this time: the hostname cannot answer from Dokploy, and Dokploy cannot get its certificate, until DNS points at the server. The test hostname stays attached: remove it in Dokploy (the application's Domains) once you no longer use it, then deploy again.
 6. **Switch DNS.** At your DNS provider, point the production hostname at the Dokploy server: an `A` record to the server's IPv4 (and `AAAA` to its IPv6, if it has one). Remove the Vercel records: a `CNAME` to `cname.vercel-dns.com`, an `A` to Vercel's address, and any `AAAA` left behind.
-7. **Verify.** Run `epsylon status --probe <production hostname>` until it says `ready`: every address is the server's and HTTPS answers with a trusted certificate. It exits 1 with the reasons while it is not. If DNS is right but the certificate stays untrusted, reload Traefik in Dokploy (Web Server, Traefik, Reload) so that it asks for the certificate again.
+7. **Verify.** Run `epsylon status --probe <production hostname>` until it says `ready`: every address is the server's and HTTPS answers with a trusted certificate. It exits 1 with the reasons while it is not. If DNS is right but the certificate stays untrusted, reload Traefik in Dokploy (Web Server, Traefik, Reload). It asked for the certificate when the hostname was attached, before DNS moved, and does not ask again by itself, even after a new deploy.
 8. **Move the crons.** Remove `crons` from the Vercel project (or delete it), and resume the Dokploy tasks you paused (see "Cron jobs"), so each job runs once, on Dokploy.
 9. **Keep Vercel up for a while.** Leave the Vercel deployment running until the old TTL has passed twice, since some resolvers still send traffic there. Writes that reach it after the copy are not on Dokploy: keep it read-only. Then remove the domain from the Vercel project and shut it down.
 10. **Raise the TTL again.** Once the move is settled, set the TTL back to its usual value.

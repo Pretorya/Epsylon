@@ -70,7 +70,7 @@ export function cutoverSection(manifest: ManifestV1): string {
     "Run `epsylon status --probe <production hostname>` until it says `ready`: every address is the server's and HTTPS answers with a trusted certificate. It exits 1 with the reasons while it is not.",
     ...(dokploy
       ? [
-          "If DNS is right but the certificate stays untrusted, reload Traefik in Dokploy (Web Server, Traefik, Reload) so that it asks for the certificate again.",
+          "If DNS is right but the certificate stays untrusted, reload Traefik in Dokploy (Web Server, Traefik, Reload). It asked for the certificate when the hostname was attached, before DNS moved, and does not ask again by itself, even after a new deploy.",
         ]
       : []),
   );

@@ -164,3 +164,7 @@ With `--json`, `data.host` is `dokploy`. The other fields keep their names:
 
 Follow the "Cutover" checklist of `MIGRATION.md`. Copying the data needs SSH
 access to the Dokploy server, because its API has no import.
+
+Once DNS points at the server, **reload Traefik** (Web Server, Traefik, Reload) if
+the certificate stays untrusted. Traefik asks for it when the hostname is
+attached, fails while DNS is still on Vercel, and does not try again by itself.

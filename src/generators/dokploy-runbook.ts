@@ -71,7 +71,7 @@ ${schedule}
 
 Restoring replaces the current data. Either:
 
-- in Dokploy, open the database, then Backups, then Restore Backup, and choose the destination and the file; or
+- in Dokploy, open the database, then Backups, then Restore Backup, and choose the destination and the file, under \`epsylon/<internal host>/\`. A long file name can push the Restore button out of the window: scroll the window to the right; or
 - by hand, with the dump downloaded from the bucket (\`epsylon/<internal host>/…sql.gz\`) and SSH access to the server:
 
 \`\`\`bash

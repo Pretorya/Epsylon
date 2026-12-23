@@ -12,7 +12,7 @@ Coolify complet, avec les variables d'environnement et
 `target.coolify.applicationUuid`, est dans
 [docs/deploy.fr.md](docs/deploy.fr.md). Pour Dokploy, lancez
 `epsylon init --target dokploy` et suivez
-[docs/deploy-dokploy.fr.md](docs/deploy-dokploy.fr.md) ; il faut Epsylon 0.5.
+[docs/deploy-dokploy.fr.md](docs/deploy-dokploy.fr.md).
 
 ## Commandes
 
