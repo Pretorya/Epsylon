@@ -1,6 +1,8 @@
+import { manifestHost } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
-import { databaseName } from "../targets/coolify/database.js";
+import { databaseName } from "../targets/postgres.js";
 import { POSTGRES_DB, POSTGRES_USER } from "./docker.js";
+import { dokployImportSteps, inDokployDatabase } from "./dokploy-runbook.js";
 
 /** One line per table, `schema.table count`, exact (not the `pg_stat` estimate). */
 const COUNT_ROWS_SQL =
@@ -10,7 +12,7 @@ const COUNT_ROWS_SQL =
 const PROMPT_URL =
   "read -rsp 'Source database URL (direct connection): ' SOURCE_DATABASE_URL && echo && export SOURCE_DATABASE_URL";
 
-/** The standalone Coolify database `deploy` creates (ADR-0011, `database.ts`). */
+/** The standalone Coolify database `deploy` creates (ADR-0011, `targets/postgres.ts`). */
 const TARGET_IMAGE_MAJOR = 16;
 const TARGET_USER = POSTGRES_USER;
 const TARGET_DB = POSTGRES_DB;
@@ -32,15 +34,16 @@ export function postgresCopySection(manifest: ManifestV1): string {
     return "No Postgres database was detected, so there is no data to copy.\n";
   }
   const source = copySource(manifest);
+  const host = manifestHost(manifest);
   // libpq PG* variables need no URL argument.
   const conn = source.exportLine === null ? "" : '"$SOURCE_DATABASE_URL" ';
   const lines: string[] = [
-    `Source: ${source.label}. The target is the standalone Coolify Postgres that \`epsylon deploy\` creates (\`${databaseName(manifest)}\`, Postgres ${TARGET_IMAGE_MAJOR}, user \`${TARGET_USER}\`, database \`${TARGET_DB}\`), which is not published outside the Coolify server. Epsylon does not copy data; run these steps yourself.`,
+    `Source: ${source.label}. The target is the standalone ${host.label} Postgres that \`epsylon deploy\` creates (\`${databaseName(manifest)}\`, Postgres ${TARGET_IMAGE_MAJOR}, user \`${TARGET_USER}\`, database \`${TARGET_DB}\`), which is not published outside the ${host.label} server. Epsylon does not copy data; run these steps yourself.`,
     "",
     "### Before the copy",
     "",
     "- **Freeze writes.** Put the app in maintenance or read-only mode on Vercel, or rows written after the dump are lost.",
-    `- **Versions.** \`pg_dump\` must be at least the source server's version, and \`pg_restore\` refuses a dump from a newer major than ${TARGET_IMAGE_MAJOR}. Check the source with \`psql ${conn}-c 'SHOW server_version'\`; if it is newer than ${TARGET_IMAGE_MAJOR}, change the image of the Coolify database to that major (database, Configuration) before the import.`,
+    `- **Versions.** \`pg_dump\` must be at least the source server's version, and \`pg_restore\` refuses a dump from a newer major than ${TARGET_IMAGE_MAJOR}. Check the source with \`psql ${conn}-c 'SHOW server_version'\`; if it is newer than ${TARGET_IMAGE_MAJOR}, change the image of the ${host.label} database to that major (database, ${host.id === "dokploy" ? "Advanced" : "Configuration"}) before the import.`,
     `- **Extensions.** List them with \`psql ${conn}-c 'SELECT extname FROM pg_extension'\`. \`postgres:${TARGET_IMAGE_MAJOR}-alpine\` has the contrib extensions, not \`pgvector\` or \`postgis\`: use an image that ships them.`,
     "- **Direct connection.** Use the non-pooled URL: `pg_dump` does not work through a transaction pooler (Neon `-pooler` hosts, Supabase port `6543`).",
   ];
@@ -62,9 +65,9 @@ export function postgresCopySection(manifest: ManifestV1): string {
     `pg_dump --format=custom --no-owner --no-privileges ${source.exportLine === null ? "" : '--dbname="$SOURCE_DATABASE_URL" '}--file=epsylon.dump`,
     "```",
     "",
-    "### 2. Import into the Coolify database",
+    `### 2. Import into the ${host.label} database`,
     "",
-    ...importSteps(manifest),
+    ...(host.id === "dokploy" ? dokployImportSteps(manifest) : importSteps(manifest)),
     "",
     "### 3. Check the row counts",
     "",
@@ -75,6 +78,16 @@ export function postgresCopySection(manifest: ManifestV1): string {
     `psql ${conn}-At -c "$COUNT_ROWS" > source-counts.txt`,
     "```",
     "",
+    ...(host.id === "dokploy" ? dokployCountSteps() : coolifyCountSteps(manifest)),
+    "",
+    "Delete your local `epsylon.dump` once the counts match: it holds all the data.",
+  );
+  return `${lines.join("\n")}\n`;
+}
+
+/** The counts of the target, then the comparison. */
+function coolifyCountSteps(manifest: ManifestV1): string[] {
+  return [
     `Against the target, in the Terminal of the database in Coolify (container \`${databaseUuidOr(manifest)}\`):`,
     "",
     "```bash",
@@ -82,10 +95,21 @@ export function postgresCopySection(manifest: ManifestV1): string {
     "```",
     "",
     "Paste the output into `target-counts.txt` and compare: `diff source-counts.txt target-counts.txt` prints nothing when every table matches.",
+  ];
+}
+
+/** The same, over SSH: the query goes through stdin, so no shell on the way has to quote it. */
+function dokployCountSteps(): string[] {
+  return [
+    "Against the target, with `DB_HOST` and `SERVER` from step 2:",
     "",
-    "Delete your local `epsylon.dump` once the counts match: it holds all the data.",
-  );
-  return `${lines.join("\n")}\n`;
+    "```bash",
+    `printf '%s' "$COUNT_ROWS" | ${inDokployDatabase(`psql -U ${TARGET_USER} -d ${TARGET_DB} -At`)} > target-counts.txt`,
+    "diff source-counts.txt target-counts.txt",
+    "```",
+    "",
+    "`diff` prints nothing when every table matches.",
+  ];
 }
 
 /**
@@ -119,8 +143,10 @@ export function importSteps(
   ];
 }
 
-function databaseUuidOr(manifest: ManifestV1): string {
-  return manifest.target.coolify.databaseUuid ?? "<target.coolify.databaseUuid>";
+/** The saved database id, or a placeholder naming its field in `epsylon.yaml`. */
+export function databaseUuidOr(manifest: ManifestV1): string {
+  const host = manifestHost(manifest);
+  return host.databaseId ?? `<${host.fields.database}>`;
 }
 
 function copySource(manifest: ManifestV1): CopySource {

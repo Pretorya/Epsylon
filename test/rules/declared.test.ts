@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { coolifyBlock } from "../../src/manifest/host.js";
 import { type ManifestV1, manifestV1Schema } from "../../src/manifest/schema.js";
 import {
   backupsEu,
@@ -90,7 +91,7 @@ describe("declared evaluators", () => {
     const definition = rule("backups-eu");
     const managed = (destinationRegion: string | null) => {
       const manifest = manifestWith({ hosting: { region: "FR" }, backup: { destinationRegion } });
-      manifest.target.coolify.backup = {
+      coolifyBlock(manifest).backup = {
         storage: "scw-fr",
         schedule: "0 3 * * *",
         retentionDays: 30,
@@ -118,7 +119,7 @@ describe("declared evaluators", () => {
     const missing = backupsEu(definition, input(managed(null)));
     expect(missing).toMatchObject({ outcome: "unverifiable", evidence: "declared" });
     expect(missing.message).toContain("deploy refuses to sync the schedule");
-    expect(missing.remediation).toContain("target.coolify.backup");
+    expect(missing.remediation).toContain("{backup}");
   });
 
   it("log-retention-bounded: null retention is unverifiable and a number passes", () => {

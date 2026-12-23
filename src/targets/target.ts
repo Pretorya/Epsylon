@@ -1,16 +1,12 @@
 import type { ManifestV1 } from "../manifest/schema.js";
 
-/**
- * Deployment host. Coolify is the only MVP implementation; another host can
- * be added later without rewriting commands (ADR-0001).
- */
 export interface TargetDeployInput {
   cwd: string;
   manifest: ManifestV1;
   env: NodeJS.ProcessEnv;
   /**
-   * Attach the public hostname even when another resource already uses it. Coolify then routes
-   * it to both until it is removed from the other one. Off by default.
+   * Attach the public hostname even when another resource already uses it. What the host then
+   * does is in {@link Target.sharedDomainNote}. Off by default.
    */
   takeOverDomain?: boolean;
   /**
@@ -18,10 +14,15 @@ export interface TargetDeployInput {
    * in the Compose volume (ADR-0011). Off by default: `deploy` stops instead.
    */
   createDatabase?: boolean;
+  /**
+   * How long `deploy` looks for the id of the deployment it started, on a host that does not
+   * return it (ADR-0012). 30 seconds by default; `--wait` raises it.
+   */
+  deploymentIdTimeoutSeconds?: number;
 }
 
 export interface DatabaseChange {
-  /** Saved in `target.coolify.databaseUuid`. */
+  /** Saved in the manifest, at `fields.database` of `manifestHost()`. */
   uuid: string;
   action: "created" | "unchanged";
 }
@@ -29,7 +30,7 @@ export interface DatabaseChange {
 export interface BackupChange {
   /** The schedule Epsylon keeps (ADR-0011). */
   uuid: string;
-  /** Uuid of the Coolify S3 storage it uploads to. */
+  /** Id of the host's S3 storage it uploads to. */
   storage: string;
   schedule: string;
   action: "created" | "updated" | "unchanged";
@@ -38,7 +39,7 @@ export interface BackupChange {
 }
 
 export interface BackupStatus {
-  /** `null` when the storage or the schedule is not found in Coolify. */
+  /** `null` when the storage or the schedule is not found on the host. */
   uuid: string | null;
   storage: string;
   schedule: string | null;
@@ -53,7 +54,7 @@ export interface BackupStatus {
   } | null;
 }
 
-/** One difference between `epsylon.yaml` and the Coolify application (#143). */
+/** One difference between `epsylon.yaml` and the deployed application (#143). */
 export interface DriftItem {
   kind:
     | "variable-missing"
@@ -83,13 +84,13 @@ export interface DriftReport {
 export interface DatabaseStatus {
   uuid: string;
   name: string;
-  /** Coolify's status, such as `running:healthy`, or `null`. */
+  /** The host's own status, such as Coolify's `running:healthy`, or `null`. */
   status: string | null;
   isPublic: boolean;
 }
 
 export interface TargetDeployResult {
-  /** Application uuid stored in `target.coolify.applicationUuid`. */
+  /** Application id, saved at `fields.application` of `manifestHost()`. */
   serviceUuid: string;
   /** True when this call created the application. An update of an existing uuid is false. */
   created: boolean;
@@ -97,12 +98,12 @@ export interface TargetDeployResult {
   url: string | null;
   domains: readonly string[];
   /**
-   * Coolify deployment started after the environment variables were sent.
-   * `null` from `status`, which does not deploy.
+   * Deployment started after the environment variables were sent.
+   * `null` from `status`, which does not deploy, and when the host had not started it yet.
    */
   deploymentUuid: string | null;
   /**
-   * Other resources Coolify reported on the same hostname, when `takeOverDomain` attached it
+   * Other resources on the same hostname, when `takeOverDomain` attached it
    * anyway. Empty otherwise.
    */
   domainConflicts: readonly string[];
@@ -110,14 +111,14 @@ export interface TargetDeployResult {
   crons: CronSyncResult;
   /** The standalone Postgres (ADR-0011), or `null` when Postgres was not detected or from `status`. */
   database: DatabaseChange | null;
-  /** The backup schedule (ADR-0011), or `null` without `target.coolify.backup` or from `status`. */
+  /** The backup schedule (ADR-0011), or `null` without a `backup` block or from `status`. */
   backup: BackupChange | null;
 }
 
 export interface ServerHost {
   host: string;
-  /** `server`: Coolify's server address. `coolify-url`: the API host, for Coolify's own machine. */
-  source: "server" | "coolify-url";
+  /** `server`: the server's address. `<host>-url`: the API's host, when it runs the apps itself. */
+  source: "server" | "coolify-url" | "dokploy-url";
 }
 
 export interface CronTaskChange {
@@ -143,7 +144,7 @@ export interface CronTaskStatus {
   lastRun: string | null;
 }
 
-/** Coolify deployment states (`ApplicationDeploymentStatus`). */
+/** Deployment states, named after Coolify's. Another host maps its own to these (ADR-0012). */
 export type DeploymentStatus =
   | "queued"
   | "in_progress"
@@ -155,15 +156,26 @@ export type DeploymentStatus =
 export interface DeploymentSummary {
   deploymentUuid: string;
   status: DeploymentStatus;
-  /** As Coolify reports it (ISO 8601), or `null` when absent. */
+  /** As the host reports it (ISO 8601), or `null` when absent. */
   createdAt: string | null;
 }
 
+/**
+ * Deployment host. Commands get theirs from `createTarget()` and never name an implementation
+ * (ADR-0001, ADR-0012).
+ */
 export interface Target {
+  /** What the host does with a hostname attached to two resources, for a warning. */
+  readonly sharedDomainNote: string;
+  /**
+   * Problems with the settings that do not stop a deploy, such as an API reached over plain http.
+   * No call to the host. Throws `DEPLOY_PREREQUISITE` when the API URL is not set.
+   */
+  warnings(input: TargetDeployInput): string[];
   /** Check local inputs and that the token can see a project and a server. Does not deploy. */
   validate(input: TargetDeployInput): Promise<void>;
   deploy(input: TargetDeployInput): Promise<TargetDeployResult>;
-  /** Read the application named by `target.coolify.applicationUuid`. */
+  /** Read the application saved in the manifest. */
   status(input: TargetDeployInput): Promise<TargetDeployResult>;
   /** Most recent deployment of the application, or `null` when it has none. */
   lastDeployment(
@@ -172,12 +184,12 @@ export interface Target {
   ): Promise<DeploymentSummary | null>;
   /**
    * Host whose addresses the application's public hostname should resolve to: the server's
-   * address in Coolify, or the Coolify URL's host when the server is Coolify's own machine.
+   * address on the host, or the API URL's host when the server is the host's own machine.
    */
   serverHost(input: TargetDeployInput, applicationUuid: string): Promise<ServerHost>;
   /** Epsylon's scheduled tasks on the application, with their last run. */
   cronTasks(input: TargetDeployInput, applicationUuid: string): Promise<CronTaskStatus[]>;
-  /** The database in `target.coolify.databaseUuid`, or `null` when it is not set. */
+  /** The database saved in the manifest, or `null` when there is none. */
   database(input: TargetDeployInput): Promise<DatabaseStatus | null>;
   /** Epsylon's backup schedule and its newest run, or `null` without a backup block or database. */
   backup(input: TargetDeployInput): Promise<BackupStatus | null>;

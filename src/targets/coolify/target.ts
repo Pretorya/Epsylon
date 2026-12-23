@@ -1,6 +1,16 @@
 import { KV_PASSWORD, usesKv } from "../../generators/docker.js";
+import { coolifyBlock } from "../../manifest/host.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
+import {
+  blankToUndefined,
+  domainAlreadyAttached,
+  plainHttpWarning,
+  readDeployFiles,
+  requirePublicUrl,
+  resolveApiUrl,
+} from "../inputs.js";
+import { generateDatabasePassword, withSecretHidden } from "../postgres.js";
 import type {
   BackupChange,
   BackupStatus,
@@ -39,24 +49,15 @@ import {
   syncCronTasks,
   timezoneWarnings,
 } from "./crons.js";
-import {
-  connectionEnv,
-  generateDatabasePassword,
-  postgresBody,
-  withSecretHidden,
-} from "./database.js";
+import { connectionEnv, postgresBody } from "./database.js";
 import { computeDrift } from "./drift.js";
 import {
-  blankToUndefined,
   COOLIFY_COMPOSE_LOCATION,
+  COOLIFY_NAMES,
   collectServiceEnv,
-  domainAlreadyAttached,
   PRIVATE_KEY_ENV,
-  readDeployFiles,
   requireGitSource,
-  requirePublicUrl,
   requireToken,
-  resolveApiUrl,
   type ServiceEnv,
   selectUuid,
 } from "./inputs.js";
@@ -132,10 +133,19 @@ interface DatabaseStep {
  * `target.coolify.applicationUuid` stores the application uuid. This class does not write the manifest.
  */
 export class CoolifyTarget implements Target {
+  readonly sharedDomainNote = "Coolify routes the hostname to both until you remove it there.";
   private readonly fetchImpl: typeof fetch | undefined;
 
   constructor(options: CoolifyTargetOptions = {}) {
     this.fetchImpl = options.fetch;
+  }
+
+  warnings(input: TargetDeployInput): string[] {
+    const warning = plainHttpWarning(
+      resolveApiUrl(coolifyBlock(input.manifest).apiUrl, input.env.COOLIFY_URL, COOLIFY_NAMES),
+      COOLIFY_NAMES,
+    );
+    return warning === null ? [] : [warning];
   }
 
   async validate(input: TargetDeployInput): Promise<void> {
@@ -265,7 +275,7 @@ export class CoolifyTarget implements Target {
   }
 
   async status(input: TargetDeployInput): Promise<TargetDeployResult> {
-    const uuid = input.manifest.target.coolify.applicationUuid;
+    const uuid = coolifyBlock(input.manifest).applicationUuid;
     if (uuid === null) {
       throw new DeployPrerequisiteError(
         "target.coolify.applicationUuid is not set. Deploy once so epsylon can save the application uuid.",
@@ -291,7 +301,7 @@ export class CoolifyTarget implements Target {
   }
 
   async drift(input: TargetDeployInput): Promise<DriftReport> {
-    const uuid = input.manifest.target.coolify.applicationUuid;
+    const uuid = coolifyBlock(input.manifest).applicationUuid;
     if (uuid === null) {
       throw new DeployPrerequisiteError(
         "target.coolify.applicationUuid is not set. Deploy once so epsylon can save the application uuid.",
@@ -304,7 +314,7 @@ export class CoolifyTarget implements Target {
     }
     let serviceName = "app";
     try {
-      serviceName = readDeployFiles(input.cwd).serviceName;
+      serviceName = readDeployFiles(input.cwd, "coolify", COOLIFY_NAMES.label).serviceName;
     } catch {
       // No generated Compose file here: the service name plan writes.
     }
@@ -312,15 +322,15 @@ export class CoolifyTarget implements Target {
   }
 
   async backup(input: TargetDeployInput): Promise<BackupStatus | null> {
-    const databaseUuid = input.manifest.target.coolify.databaseUuid ?? null;
-    if (databaseUuid === null || input.manifest.target.coolify.backup === undefined) {
+    const databaseUuid = coolifyBlock(input.manifest).databaseUuid ?? null;
+    if (databaseUuid === null || coolifyBlock(input.manifest).backup === undefined) {
       return null;
     }
     return backupStatus(this.clientFor(input), input.manifest, databaseUuid);
   }
 
   async database(input: TargetDeployInput): Promise<DatabaseStatus | null> {
-    const uuid = input.manifest.target.coolify.databaseUuid ?? null;
+    const uuid = coolifyBlock(input.manifest).databaseUuid ?? null;
     if (uuid === null) {
       return null;
     }
@@ -339,7 +349,11 @@ export class CoolifyTarget implements Target {
     if (ip !== null && !LOCAL_SERVER.test(ip)) {
       return { host: ip, source: "server" };
     }
-    const apiUrl = resolveApiUrl(input.manifest.target.coolify.apiUrl, input.env.COOLIFY_URL);
+    const apiUrl = resolveApiUrl(
+      coolifyBlock(input.manifest).apiUrl,
+      input.env.COOLIFY_URL,
+      COOLIFY_NAMES,
+    );
     return { host: new URL(apiUrl).hostname, source: "coolify-url" };
   }
 
@@ -349,9 +363,9 @@ export class CoolifyTarget implements Target {
 
   private async prepare(input: TargetDeployInput): Promise<DeployPlan> {
     requireToken(input.env);
-    resolveApiUrl(input.manifest.target.coolify.apiUrl, input.env.COOLIFY_URL);
-    const files = readDeployFiles(input.cwd);
-    const publicUrl = requirePublicUrl(input.env);
+    resolveApiUrl(coolifyBlock(input.manifest).apiUrl, input.env.COOLIFY_URL, COOLIFY_NAMES);
+    const files = readDeployFiles(input.cwd, "coolify", COOLIFY_NAMES.label);
+    const publicUrl = requirePublicUrl(input.env, COOLIFY_NAMES);
     const envs = collectServiceEnv(input.manifest, input.env);
     const git = requireGitSource(input.env);
     const cronSpecs = cronTaskSpecs(input.manifest, files.serviceName);
@@ -381,11 +395,11 @@ export class CoolifyTarget implements Target {
       ),
       environmentName: blankToUndefined(input.env.COOLIFY_ENVIRONMENT_NAME) ?? "production",
       environmentUuid: blankToUndefined(input.env.COOLIFY_ENVIRONMENT_UUID),
-      applicationUuid: input.manifest.target.coolify.applicationUuid,
+      applicationUuid: coolifyBlock(input.manifest).applicationUuid,
       envs,
       cronSpecs,
       postgres: input.manifest.database.postgres.detected,
-      databaseUuid: input.manifest.target.coolify.databaseUuid ?? null,
+      databaseUuid: coolifyBlock(input.manifest).databaseUuid ?? null,
       createDatabase: input.createDatabase === true,
       backup,
       kv: usesKv(input.manifest),
@@ -395,7 +409,11 @@ export class CoolifyTarget implements Target {
 
   private clientFor(input: TargetDeployInput): CoolifyClient {
     const token = requireToken(input.env);
-    const apiUrl = resolveApiUrl(input.manifest.target.coolify.apiUrl, input.env.COOLIFY_URL);
+    const apiUrl = resolveApiUrl(
+      coolifyBlock(input.manifest).apiUrl,
+      input.env.COOLIFY_URL,
+      COOLIFY_NAMES,
+    );
     if (this.fetchImpl === undefined) {
       return new CoolifyClient({ apiUrl, token });
     }

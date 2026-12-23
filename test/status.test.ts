@@ -121,6 +121,7 @@ describe("epsylon status", () => {
       command: "status",
       status: "success",
       data: {
+        host: "coolify",
         applicationUuid: APP,
         domains: ["https://app.example.com"],
         lastDeployment: {
