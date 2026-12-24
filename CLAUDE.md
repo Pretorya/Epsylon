@@ -79,7 +79,7 @@ A new architecture decision needs a new ADR.
 Full workflow in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - One `<type>/<topic>` branch per piece of work, created from an up-to-date `dev`, documentation
-  included. Pull requests target `dev`, then `dev` -> `staging` -> `main`.
-- Never commit or push directly to `main` or `staging`.
+  included. Pull requests target `dev`, then `dev` -> `main`.
+- Never commit or push directly to `main`.
 - Conventional Commits, such as `feat(status): ...` or `fix(deploy): ...`. Put `Closes #123` in the
   pull request or a commit; the issue closes on the merge into `dev`.
