@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
-# Runs epsylon init + plan on test/e2e/next-postgres-app, builds and starts the
-# generated Compose stack, and checks that the app answers and reaches Postgres
-# (issue #70). Needs Docker with the Compose plugin, and a built dist/.
+# Build each generated stack and query Postgres from the standalone runner.
+# Needs Docker with the Compose plugin and a built dist/.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cli="$root/dist/cli.js"
+[ -f "$cli" ] || { echo "dist/cli.js is missing: run pnpm build first" >&2; exit 1; }
+
+if [ "$#" -eq 0 ]; then
+  for app in next-postgres-app prisma-npm prisma-pnpm; do
+    bash "$0" "$app"
+  done
+  exit 0
+fi
+
+echo "--- $1 ---"
 work="$(mktemp -d)"
-project="epsylon-e2e-$$"
+project="epsylon-e2e-$1-$$"
 # Postgres is a standalone Coolify database in production (ADR-0011); the local file adds it here.
 compose=(docker compose --project-name "$project" --project-directory "$work" -f "$work/.epsylon/docker-compose.yml" -f "$work/.epsylon/docker-compose.local.yml")
 
@@ -25,9 +34,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-[ -f "$cli" ] || { echo "dist/cli.js is missing: run pnpm build first" >&2; exit 1; }
-
-cp -R "$root/test/e2e/next-postgres-app/." "$work"
+case "$1" in
+  next-postgres-app) cp -R "$root/test/e2e/next-postgres-app/." "$work" ;;
+  prisma-npm|prisma-pnpm)
+    fixture="$root/test/fixtures/next-prisma"
+    cp -R "$fixture"/{app,prisma,.env.example,package.json,next.config.mjs} "$work"
+    if [ "$1" = prisma-npm ]; then
+      cp "$fixture/package-lock.json" "$work"
+    else
+      cp "$fixture/pnpm-lock.yaml" "$work"
+    fi
+    ;;
+  *) echo "Unknown app: $1" >&2; exit 1 ;;
+esac
 node "$cli" init --cwd "$work"
 node "$cli" plan --cwd "$work"
 
@@ -46,8 +65,10 @@ for attempt in $(seq 1 30); do
   if body="$("${compose[@]}" exec -T app wget -qO- http://127.0.0.1:3000/api/health 2>/dev/null)" \
     && [ "$body" = "ok" ]; then
     echo "ok - app answers and reaches Postgres (attempt $attempt)"
-    "${compose[@]}" exec -T app wget -qO- http://127.0.0.1:3000/ | grep -q "epsylon e2e build=${NEXT_PUBLIC_E2E_BUILD}"
-    echo "ok - home page renders the NEXT_PUBLIC_* value passed at build time"
+    if [ "$1" = next-postgres-app ]; then
+      "${compose[@]}" exec -T app wget -qO- http://127.0.0.1:3000/ | grep -q "epsylon e2e build=${NEXT_PUBLIC_E2E_BUILD}"
+      echo "ok - home page renders the NEXT_PUBLIC_* value passed at build time"
+    fi
     exit 0
   fi
   sleep 2

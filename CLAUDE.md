@@ -37,7 +37,7 @@ user repo -> detectors -> epsylon.yaml -> generators -> .epsylon/*
 | `src/rules/`, `rules/` | Evaluators in TypeScript; rule definitions in YAML, shipped in the package |
 | `src/targets/`         | `target.ts`: interface; `create.ts` picks a host; `coolify/`, `dokploy/`   |
 | `src/output/`          | Human output and the JSON envelope                                         |
-| `test/fixtures/`       | Sample user repos: not installable, ignored by Biome and `tsc`             |
+| `test/fixtures/`       | Sample user repos ignored by Biome and `tsc`. Compose builds `next-prisma` |
 
 ## Decisions
 

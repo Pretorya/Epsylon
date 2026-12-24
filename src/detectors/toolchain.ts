@@ -16,6 +16,7 @@ export interface PackageJson {
   name?: unknown;
   packageManager?: unknown;
   engines?: unknown;
+  scripts?: { postinstall?: unknown };
   dependencies?: Record<string, unknown>;
   devDependencies?: Record<string, unknown>;
 }
@@ -40,6 +41,16 @@ const LOCKFILES: readonly Lockfile[] = [
 /** Read by the package manager during the install, when the repository has them. */
 const INSTALL_FILES = [".npmrc", "patches"];
 const PNPM_INSTALL_FILES = [...INSTALL_FILES, "pnpm-workspace.yaml"];
+const PRISMA_INSTALL_FILES = [
+  "prisma/schema.prisma",
+  "schema.prisma",
+  "prisma.config.ts",
+  "prisma.config.js",
+  "prisma.config.mts",
+  "prisma.config.mjs",
+  "prisma.config.cts",
+  "prisma.config.cjs",
+];
 
 const NODE_LTS = [DEFAULT_NODE_MAJOR, 24, 26];
 
@@ -71,7 +82,11 @@ export function detectToolchain(
   const manager = detectPackageManager(cwd, pkg);
   const packageManagerVersion = detectPackageManagerVersion(cwd, pkg, manager);
   const nodeVersion = detectNodeVersion(pkg);
-  const installFiles = (manager === "pnpm" ? PNPM_INSTALL_FILES : INSTALL_FILES)
+  const files = manager === "pnpm" ? PNPM_INSTALL_FILES : INSTALL_FILES;
+  const postinstall = pkg.scripts?.postinstall;
+  const generatesPrisma =
+    typeof postinstall === "string" && /\bprisma\s+generate\b/.test(postinstall);
+  const installFiles = (generatesPrisma ? [...files, ...PRISMA_INSTALL_FILES] : files)
     .filter((file) => existsSync(join(cwd, file)) && !isGitIgnored(cwd, file))
     .sort();
   return {
@@ -109,16 +124,13 @@ export function acceptsNodeVersion(pkg: PackageJson, version: string): boolean {
   return engine === undefined || acceptsRange(engine, version);
 }
 
-/**
- * `packageManager`, then `engines`, then the lockfile. npm is left out: it comes with Node.js, and
- * its versions read each other's lockfiles.
- */
+/** `packageManager`, then `engines`, then the lockfile. npm defaults to the version in Node.js. */
 function detectPackageManagerVersion(
   cwd: string,
   pkg: PackageJson,
   manager: PackageManager,
 ): string | undefined {
-  if (manager === "npm" || manager === "unknown") {
+  if (manager === "unknown") {
     return undefined;
   }
   const declared = declaredPackageManager(pkg);
@@ -134,6 +146,15 @@ function detectPackageManagerVersion(
     const minor = MINOR_RANGE.exec(engine)?.[1];
     if (minor !== undefined) {
       return minor;
+    }
+    // Do not downgrade npm for a loose minimum (e.g. >=6). Node 22 ships npm 10.
+    if (manager === "npm") {
+      const spans = majorSpans(engine);
+      if (spans.some(({ min, max }) => min <= 10 && max === Number.POSITIVE_INFINITY)) {
+        return undefined;
+      }
+      const major = pickMajor(spans, [10]);
+      return major === undefined ? undefined : String(major);
     }
     // Major 1 is what the image already uses for Yarn and Bun.
     const preferred = manager === "pnpm" ? candidates : [1];

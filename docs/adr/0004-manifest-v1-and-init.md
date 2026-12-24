@@ -146,13 +146,19 @@ one is written only when the repository calls for it.
 
   9.0 is also the format of pnpm 9, 11 and 12. 10 is the choice of Vercel for
   recent projects, and pnpm 11 and later stop on build scripts that the project
-  has not approved. npm has no detected version: it comes with Node.js.
+  has not approved. npm uses the version bundled with Node.js unless the
+  project specifies a version in `packageManager` or restricts it in `engines.npm`.
 - `stack.nodeVersion` is written only when `engines.node` rules out Node.js 22,
   the default, and asks for a later one.
 - `stack.installFiles` lists `.npmrc`, `patches` and, for pnpm,
   `pnpm-workspace.yaml` when they exist. A file that git ignores is left out: the
   host builds from a clone, which does not have it. The user can add a path, for
   example a file that a `postinstall` script reads.
+- When `postinstall` invokes `prisma generate` (#184), the same list includes
+  the schema at `prisma/schema.prisma` or `schema.prisma` and any root
+  `prisma.config.*` JavaScript or TypeScript file. The install runs the project's
+  script in the dependency stage. The builder receives the generated client in
+  `node_modules`. Detection never evaluates scripts or Prisma configuration.
 - `plan` installs pnpm with `npm install -g pnpm@<version>` in both stages that
   need it. It does not write `packageManager` in `package.json`, because pnpm 12
   then finds its lockfile out of date, and it does not rely on Corepack, which

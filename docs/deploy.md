@@ -79,6 +79,13 @@ Add to `installFiles` any other file the install reads, such as a script called 
 `postinstall`. `init --update` keeps your choices while the repository allows
 them.
 
+For a `prisma generate` postinstall, run `epsylon init --update` and then
+`epsylon plan` on an existing project. Epsylon copies `prisma/schema.prisma`
+or `schema.prisma` and the root Prisma config before installing dependencies.
+Add any custom schema paths or modules imported by the config to
+`stack.installFiles`. A postinstall that also runs migrations still needs
+a database connection at build time.
+
 ### Build arguments
 
 Non-secret `NEXT_PUBLIC_*` variables in the manifest are passed as build

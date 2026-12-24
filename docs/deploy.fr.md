@@ -82,6 +82,13 @@ Ajoutez à `installFiles` tout autre fichier que l'installation lit, comme un sc
 appelé par `postinstall`. `init --update` garde vos choix tant que le dépôt les
 permet.
 
+Si `postinstall` lance `prisma generate`, exécutez `epsylon init --update`
+puis `epsylon plan` sur un projet existant. Epsylon copie `prisma/schema.prisma`
+ou `schema.prisma` et la configuration Prisma à la racine avant d'installer les
+dépendances. Ajoutez les chemins de schéma personnalisés et les modules importés
+par la configuration à `stack.installFiles`. Si `postinstall` lance aussi des
+migrations, il lui faut toujours une connexion à la base pendant le build.
+
 ### Arguments de build
 
 Les variables `NEXT_PUBLIC_*` non secrètes du manifeste sont passées comme

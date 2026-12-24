@@ -6,6 +6,7 @@ const fixturesRoot = join(import.meta.dirname, "fixtures");
 
 const scenarios = [
   "next-postgres-vercel-minimal",
+  "next-prisma",
   "next-edge-middleware",
   "next-vercel-kv-blocking",
   "next-vercel-blob",

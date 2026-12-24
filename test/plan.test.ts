@@ -30,6 +30,30 @@ afterEach(() => {
 });
 
 describe("epsylon plan", () => {
+  it.each([
+    ["npm@11.0.0", "package-lock.json", "npm ci"],
+    ["pnpm@10.33.0", "pnpm-lock.yaml", "pnpm install --frozen-lockfile"],
+  ] as const)(
+    "copies the schema before %s runs Prisma (#184, #193)",
+    async (manager, lock, install) => {
+      const cwd = copyFixture("next-prisma");
+      const path = join(cwd, "package.json");
+      const pkg = JSON.parse(readFileSync(path, "utf8"));
+      const source = JSON.stringify({ ...pkg, packageManager: manager });
+      writeFileSync(path, source);
+      const init = await run("init", "--cwd", cwd);
+      expect(init.exitCode).toBe(0);
+      expect(init.stderr).toContain(`${lock} is used`);
+      expect((await run("plan", "--cwd", cwd)).exitCode).toBe(0);
+      expect(readFileSync(path, "utf8")).toBe(source);
+      const dockerfile = readFileSync(join(cwd, ".epsylon/Dockerfile"), "utf8");
+      expect(dockerfile.split(`RUN npm install -g ${manager}\n`)).toHaveLength(3);
+      expect(dockerfile).toContain(
+        `COPY package.json ${lock} ./\nCOPY prisma/schema.prisma ./prisma/schema.prisma\nRUN ${install}\n`,
+      );
+    },
+  );
+
   it("writes four files for the minimal fixture and lists them in JSON", async () => {
     const cwd = copyFixture("next-postgres-vercel-minimal");
     await run("init", "--cwd", cwd);

@@ -69,15 +69,20 @@ describe("package manager version (#193)", () => {
     expect(version({ "pnpm-lock.yaml": `---\nlockfileVersion: ${format}\n` })).toBe(expected);
   });
 
-  it("leaves it out when nothing says it, and for npm", () => {
+  it("honours npm pins and keeps the bundled npm for a loose minimum", () => {
+    const files = { "package-lock.json": "{}" };
+    expect(version(files, { packageManager: "npm@11.0.0", engines: { npm: "10" } })).toBe("11.0.0");
+    expect(version(files, { engines: { npm: "^11.0.0" } })).toBe("11");
+    expect(version(files, { engines: { npm: ">=6" } })).toBeUndefined();
+    expect(version(files)).toBeUndefined();
+  });
+
+  it("leaves it out when nothing says it", () => {
     expect(version({ "pnpm-lock.yaml": "not a lockfile\n" })).toBeUndefined();
     expect(version({ "bun.lock": '{ "lockfileVersion": 2 }' })).toBeUndefined();
     expect(version({ "bun.lock": "" }, { engines: { bun: ">=1.2" } })).toBeUndefined();
     expect(version({ "yarn.lock": "" }, { engines: { yarn: ">=1.22" } })).toBeUndefined();
     expect(version({ "yarn.lock": "" }, { engines: { yarn: "^4.0.0" } })).toBe("4");
-    expect(version({ "package-lock.json": "{}" }, { packageManager: "npm@11.0.0" })).toBe(
-      undefined,
-    );
     expect(version({}, {})).toBeUndefined();
   });
 });
@@ -157,6 +162,17 @@ describe("files the install needs (#193)", () => {
     const cwd = repo({ ...PNPM_9, ...files, ".gitignore": ".npmrc\n" });
     execFileSync("git", ["init", "--quiet"], { cwd });
     expect(detectToolchain(cwd, {}).installFiles).toEqual(["patches", "pnpm-workspace.yaml"]);
+  });
+
+  it("includes the Prisma schema and config only for a generate postinstall (#184)", () => {
+    const cwd = repo({ "schema.prisma": "", "prisma.config.ts": "" });
+    expect(detectToolchain(cwd, {})).toEqual({});
+    expect(detectToolchain(cwd, { scripts: { postinstall: "echo installed" } })).toEqual({});
+    const scripts = { postinstall: "npx prisma generate && node check.js" };
+    expect(detectToolchain(cwd, { scripts }).installFiles).toEqual([
+      "prisma.config.ts",
+      "schema.prisma",
+    ]);
   });
 });
 

@@ -64,7 +64,12 @@ describe("detectStack", () => {
   it("reads the edge fixture", () => {
     expect(detectStack(join(fixtures, "next-edge-middleware"))).toEqual({
       project: { name: "next-edge-middleware", root: "." },
-      stack: { framework: "nextjs", nextVersion: "15.2.0", packageManager: "npm" },
+      stack: {
+        framework: "nextjs",
+        nextVersion: "15.2.0",
+        packageManager: "npm",
+        packageManagerVersion: "10.9.2",
+      },
     });
   });
 
