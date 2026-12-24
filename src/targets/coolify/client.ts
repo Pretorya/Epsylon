@@ -1,4 +1,5 @@
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
+import { directUrlFallbacks } from "../inputs.js";
 import { coolifyApiRoot } from "./inputs.js";
 
 export interface CoolifyResource {
@@ -114,6 +115,8 @@ export interface CoolifyDeployment {
 
 export interface CoolifyApplication {
   uuid: string;
+  /** Only when the API exposes the loaded Compose file. Never retain the raw YAML. */
+  databaseAliases?: string[];
   domains: readonly string[];
   /**
    * The application clones through a deploy key. `GET /applications/{uuid}` hides
@@ -667,8 +670,17 @@ function parseApplication(body: unknown): CoolifyApplication {
   if (!isRecord(body)) {
     throw new DeployFailedError("Coolify did not return an application uuid.");
   }
+  let aliases: string[] = [];
+  if (typeof body.docker_compose_raw === "string" && body.docker_compose_raw) {
+    try {
+      aliases = directUrlFallbacks(body.docker_compose_raw, "app");
+    } catch {
+      // The response may lack a readable Compose document. Check explicit host keys only.
+    }
+  }
   return {
     uuid,
+    ...(aliases.length ? { databaseAliases: aliases } : {}),
     domains: applicationDomains(body),
     clonesWithDeployKey: clonesWithDeployKey(body),
     serverIp: serverIp(body),

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { POSTGRES_DB, POSTGRES_USER } from "../generators/docker.js";
+import { DIRECT_URL_NAMES, isPostgresUrl } from "../manifest/environment.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "./errors.js";
 
@@ -45,16 +46,19 @@ export function generateDatabasePassword(): string {
 }
 
 /**
- * Variables `deploy` sets on the application: `DATABASE_URL`, every hinted name that holds a URL
- * (`POSTGRES_URL`, `POSTGRES_PRISMA_URL`, `POSTGRES_URL_NON_POOLING`…), and the hinted libpq or
+ * Variables `deploy` sets on the application: `DATABASE_URL`, known primary aliases, and hinted libpq or
  * Vercel names that hold one part. Sorted, without duplicates.
  */
 export function connectionVariableNames(manifest: ManifestV1): string[] {
   const names = new Set<string>([DATABASE_URL]);
   for (const name of manifest.database.postgres.hints.envVarNames) {
-    if (name.includes("URL") || Object.hasOwn(CONNECTION_PARTS, name)) {
+    if (isPostgresUrl(name) || Object.hasOwn(CONNECTION_PARTS, name)) {
       names.add(name);
     }
+  }
+  // Older manifests listed the new aliases as ordinary variables without a database hint.
+  for (const { name } of manifest.environment.variables) {
+    if (DIRECT_URL_NAMES.has(name)) names.add(name);
   }
   return [...names].sort();
 }

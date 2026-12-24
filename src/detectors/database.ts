@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isPostgresUrl } from "../manifest/environment.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { scanEnv } from "./env-scan.js";
 
@@ -15,39 +16,40 @@ const POSTGRES_PACKAGES = [
 
 /** Connection names this MVP treats as Postgres hints, including `DATABASE_URL`. */
 const POSTGRES_ENV_NAME =
-  /^(DATABASE_URL|POSTGRES_[A-Z0-9_]+|PGHOST|PGPORT|PGUSER|PGPASSWORD|PGDATABASE|PGSSLMODE)$/;
+  /^(POSTGRES_(HOST|USER|PASSWORD|DATABASE|PORT|DB)|PGHOST|PGPORT|PGUSER|PGPASSWORD|PGDATABASE|PGSSLMODE)$/;
 
-export function detectDatabase(cwd: string): DatabaseFragment {
-  const usage = scanEnv(cwd);
-  const envVarNames = [...new Set([...usage.declared, ...usage.referenced])]
-    .filter((name) => POSTGRES_ENV_NAME.test(name))
+export function detectDatabase(cwd: string, usage = scanEnv(cwd)): DatabaseFragment {
+  const envVarNames = [...new Set([...usage.declared, ...usage.application])]
+    .filter((name) => isPostgresUrl(name) || POSTGRES_ENV_NAME.test(name))
     .sort();
+  const packages = readPackages(cwd);
+  const accelerate = usage.prismaAccelerate || packages.has("@prisma/extension-accelerate");
 
   return {
     database: {
+      ...(accelerate ? { prismaAccelerate: true } : {}),
       postgres: {
-        detected: envVarNames.length > 0 || hasPostgresPackage(cwd),
+        detected: envVarNames.length > 0 || POSTGRES_PACKAGES.some((name) => packages.has(name)),
         hints: { envVarNames },
       },
     },
   };
 }
 
-function hasPostgresPackage(cwd: string): boolean {
+function readPackages(cwd: string): Set<string> {
   let value: unknown;
   try {
     value = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as unknown;
   } catch {
-    return false;
+    return new Set();
   }
   if (typeof value !== "object" || value === null) {
-    return false;
+    return new Set();
   }
   const record = value as { dependencies?: unknown; devDependencies?: unknown };
-  return [record.dependencies, record.devDependencies].some((field) => {
-    if (typeof field !== "object" || field === null) {
-      return false;
-    }
-    return POSTGRES_PACKAGES.some((name) => Object.hasOwn(field, name));
-  });
+  return new Set(
+    [record.dependencies, record.devDependencies].flatMap((field) =>
+      typeof field === "object" && field !== null ? Object.keys(field) : [],
+    ),
+  );
 }

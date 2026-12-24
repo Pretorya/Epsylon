@@ -30,7 +30,12 @@ export async function computeDrift(
   const skipped: string[] = [];
 
   const variables = await client.listEnvs(application.uuid);
-  items.push(...variableDrift(manifest, new Set(variables.map(({ key }) => key))));
+  const present = new Set(variables.filter(({ value }) => value !== "").map(({ key }) => key));
+  // Only trust the deployed mapping, never the local plan that might not have shipped yet.
+  if (manifest.database.postgres.detected && serviceName === "app" && present.has("DATABASE_URL")) {
+    for (const name of application.databaseAliases ?? []) present.add(name);
+  }
+  items.push(...variableDrift(manifest, present));
 
   const domain = blankToUndefined(env[COOLIFY_DOMAIN]);
   if (domain === undefined) {

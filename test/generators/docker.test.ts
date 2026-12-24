@@ -185,7 +185,7 @@ describe("docker generators", () => {
 
     expect(dockerfile).not.toMatch(/PASSWORD|SECRET|TOKEN|DATABASE_URL|postgres:\/\//);
     expect(compose).toContain(`DATABASE_URL: \${DATABASE_URL}`);
-    expect(compose).toContain(`POSTGRES_URL: \${POSTGRES_URL}`);
+    expect(compose).toContain("POSTGRES_URL:\n");
     expect(compose).toContain(`API_TOKEN: \${API_TOKEN}`);
     expect(local).toContain(`POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}`);
     expect(local).not.toMatch(/postgres:\/\/[^$\s]+:[^$\s]+@/);

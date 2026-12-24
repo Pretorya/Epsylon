@@ -71,6 +71,9 @@ const stackSchema = z.strictObject({
 });
 
 const databaseSchema = z.strictObject({
+  prismaAccelerate: z.boolean().optional().meta({
+    description: "Prisma Accelerate was detected. Switch to a direct client before deploying.",
+  }),
   postgres: z.strictObject({
     detected: z.boolean(),
     hints: z.strictObject({
@@ -80,6 +83,12 @@ const databaseSchema = z.strictObject({
 });
 
 const environmentSchema = z.strictObject({
+  vercelVariables: z
+    .array(z.string().regex(/^VERCEL_[A-Za-z0-9_]+$/))
+    .optional()
+    .meta({
+      description: "Vercel platform names read in source, for the migration guide only.",
+    }),
   variables: z.array(
     z.strictObject({
       name: envVarName,

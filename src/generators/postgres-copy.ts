@@ -1,3 +1,4 @@
+import { DIRECT_URL_NAMES } from "../manifest/environment.js";
 import { manifestHost } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { databaseName } from "../targets/postgres.js";
@@ -151,6 +152,10 @@ export function databaseUuidOr(manifest: ManifestV1): string {
 
 function copySource(manifest: ManifestV1): CopySource {
   const names = new Set(manifest.database.postgres.hints.envVarNames);
+  const directUrl = [...DIRECT_URL_NAMES].find((name) => names.has(name));
+  if (directUrl) {
+    return { label: `the database in \`${directUrl}\``, exportLine: PROMPT_URL, note: null };
+  }
   const vercelPostgres =
     manifest.vercel.vendorServices.some((service) => service.package === "@vercel/postgres") ||
     [...names].some((name) => name.startsWith("POSTGRES_"));

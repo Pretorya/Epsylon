@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -460,6 +460,55 @@ describe("epsylon deploy on Dokploy (#163)", () => {
 });
 
 describe("Postgres on Dokploy (#164)", () => {
+  it("keeps local shell settings out and accepts an explicit timezone from the file (#194)", async () => {
+    const manifest = postgresManifest();
+    manifest.environment.variables.push(
+      { name: "TZ", required: false, secret: false },
+      { name: "HTTPS_PROXY", required: false, secret: true },
+      { name: "PORT", required: true, secret: false },
+      { name: "ARCJET_KEY", required: false, secret: true },
+    );
+    const cwd = await project(manifest);
+    const envFile = join(cwd, ".env.production");
+    writeFileSync(envFile, "TZ=UTC\nARCJET_KEY=\nPORT=9999\n");
+    const result = await deploy(cwd, { envFile }, { TZ: "local", HTTPS_PROXY: "local-proxy" });
+    expect(result.code).toBe(0);
+    expect(variables().get("TZ")).toBe("UTC");
+    for (const name of ["HTTPS_PROXY", "PORT", "ARCJET_KEY"])
+      expect(variables().has(name)).toBe(false);
+    expect(readFileSync(join(cwd, ".epsylon/docker-compose.yml"), "utf8")).toContain(
+      "ARCJET_KEY:\n",
+    );
+    expect((await deploy(cwd, {}, { API_SECRET: "" })).stderr).toContain("API_SECRET");
+  });
+
+  it("sets direct aliases on create and restores missing aliases without touching a replica (#195)", async () => {
+    const manifest = postgresManifest();
+    const aliases = ["DATABASE_URL_UNPOOLED", "DIRECT_DATABASE_URL", "DIRECT_URL"];
+    manifest.database.postgres.hints.envVarNames.push(...aliases, "POSTGRES_REPLICA_URL");
+    for (const name of aliases)
+      manifest.environment.variables.push({ name, required: false, secret: true });
+    const cwd = await project(manifest);
+    const envFile = join(cwd, ".env.production");
+    writeFileSync(envFile, "DIRECT_URL=postgres://old\n");
+    const result = await deploy(cwd, { envFile, json: true });
+    expect(JSON.parse(result.stdout).data.envFile.setByDeploy).toEqual(["DIRECT_URL"]);
+    const url = variables().get("DATABASE_URL");
+    expect(url).toBeTruthy();
+    for (const name of aliases) expect(variables().get(name)).toBe(url);
+    expect(variables().has("POSTGRES_REPLICA_URL")).toBe(false);
+    if (dokploy.compose)
+      dokploy.compose.env = String(dokploy.compose.env).replace(/^DIRECT_URL=.*$/m, "DIRECT_URL=");
+    const before = await status(cwd, { drift: true, json: true });
+    expect(JSON.parse(before.stdout).data.drift.items).toMatchObject([
+      { kind: "variable-missing", item: "DIRECT_URL" },
+    ]);
+    expect((await deploy(cwd, {})).code).toBe(0);
+    expect(variables().get("DIRECT_URL")).toBe(url);
+    expect((await status(cwd, { drift: true, strict: true })).code).toBe(0);
+    expect(before.stdout + result.stdout + result.stderr).not.toContain(databasePassword());
+  });
+
   it("creates a private database, starts it, and gives the application its connection", async () => {
     const cwd = await project(postgresManifest());
     const result = await deploy(cwd, {});

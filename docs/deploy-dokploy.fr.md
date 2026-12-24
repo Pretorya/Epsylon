@@ -106,6 +106,11 @@ curl -fsS -H "x-api-key: $DOKPLOY_API_KEY" "$DOKPLOY_URL/api/sshKey.all" \
 
 ## Postgres
 
+Les alias détectés `DATABASE_URL_UNPOOLED`, `DIRECT_URL` et `DIRECT_DATABASE_URL`
+utilisent la base principale. Le prochain déploiement rétablit les alias
+manquants. `status --drift` vérifie chaque nom. Les URL de répliques restent
+distinctes.
+
 Quand `init` a détecté Postgres, `deploy` crée `<project.name>-postgres`
 (`postgres:16-alpine`) sans port externe, la démarre et pose les variables de
 connexion sur l'application. Il ne modifie et ne supprime jamais une base

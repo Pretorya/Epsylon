@@ -110,7 +110,7 @@ export async function runDeploy(
     const input = {
       cwd,
       manifest,
-      env: envFile === undefined ? env : mergeEnv(env, envFile.values),
+      env: mergeEnv(env, envFile?.values ?? {}),
       takeOverDomain: options.takeOverDomain === true,
       createDatabase: options.createDatabase === true,
       ...(options.wait === true ? { deploymentIdTimeoutSeconds: timeoutSeconds } : {}),

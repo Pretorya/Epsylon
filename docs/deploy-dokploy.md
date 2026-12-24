@@ -104,6 +104,10 @@ curl -fsS -H "x-api-key: $DOKPLOY_API_KEY" "$DOKPLOY_URL/api/sshKey.all" \
 
 ## Postgres
 
+When detected, `DATABASE_URL_UNPOOLED`, `DIRECT_URL` and `DIRECT_DATABASE_URL`
+use the primary database. The next deploy restores missing aliases.
+`status --drift` checks each name. Replica URLs stay separate.
+
 When `init` detected Postgres, `deploy` creates `<project.name>-postgres`
 (`postgres:16-alpine`) with no external port, starts it, and sets the
 connection variables on the application. It never changes or deletes an existing

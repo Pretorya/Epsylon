@@ -82,6 +82,10 @@
     "database": {
       "type": "object",
       "properties": {
+        "prismaAccelerate": {
+          "description": "Prisma Accelerate was detected. Switch to a direct client before deploying.",
+          "type": "boolean"
+        },
         "postgres": {
           "type": "object",
           "properties": {
@@ -120,6 +124,14 @@
     "environment": {
       "type": "object",
       "properties": {
+        "vercelVariables": {
+          "description": "Vercel platform names read in source, for the migration guide only.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^VERCEL_[A-Za-z0-9_]+$"
+          }
+        },
         "variables": {
           "type": "array",
           "items": {

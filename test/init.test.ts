@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MANIFEST_EXISTS } from "../src/commands/init.js";
-import { readManifestFile } from "../src/manifest/document.js";
+import { readManifestFile, writeManifestFile } from "../src/manifest/document.js";
 import { coolifyBlock } from "../src/manifest/host.js";
 import { buildProgram } from "../src/program.js";
 
@@ -26,6 +26,39 @@ async function run(...args: string[]) {
 
 afterEach(() => {
   process.exitCode = undefined;
+});
+
+it("refreshes Vercel and Accelerate notes while keeping user flags (#194, #195)", async () => {
+  const cwd = copyFixture("next-edge-middleware");
+  const source = join(cwd, "db.ts");
+  const path = join(cwd, "epsylon.yaml");
+  writeFileSync(
+    source,
+    'import {withAccelerate} from "@prisma/extension-accelerate"; process.env.VERCEL_REGION; process.env.APP_KEY;',
+  );
+  const init = await run("init", "--cwd", cwd, "--json");
+  expect(JSON.parse(init.stdout).data.warnings.join(" ")).toContain("Prisma Accelerate");
+  const manifest = readManifestFile(path);
+  expect(manifest.environment.vercelVariables).toEqual(["VERCEL_REGION"]);
+  manifest.environment.variables = [
+    { name: "APP_KEY", required: false, secret: true },
+    { name: "NODE_ENV", required: true, secret: false },
+  ];
+  writeManifestFile(path, manifest);
+  const update = await run("init", "--cwd", cwd, "--update");
+  expect(update.stderr).toContain("Prisma Accelerate");
+  expect(readManifestFile(path).environment.variables).toEqual([
+    { name: "APP_KEY", required: false, secret: true },
+  ]);
+  expect((await run("plan", "--cwd", cwd)).exitCode).toBe(0);
+  const guide = readFileSync(join(cwd, ".epsylon/MIGRATION.md"), "utf8");
+  expect(guide).toContain("VERCEL_REGION");
+  expect(guide).toContain("@prisma/client/edge");
+  expect(guide).toContain("prisma generate");
+  writeFileSync(source, "process.env.APP_KEY");
+  expect((await run("init", "--cwd", cwd, "--update")).exitCode).toBe(0);
+  expect(readFileSync(path, "utf8")).not.toMatch(/VERCEL_REGION|prismaAccelerate/);
+  expect((await run("init", "--cwd", cwd, "--update")).stdout).toContain("is up to date");
 });
 
 describe("epsylon init --target (ADR-0012)", () => {

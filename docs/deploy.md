@@ -121,6 +121,19 @@ command before any create call. With Postgres, the connection variables are
 `deploy`'s to set (see "Postgres" below): a value for one of them in the shell
 stops the command.
 
+### Application variables
+
+Run `epsylon init --update` and `epsylon plan` after upgrading. Commit the
+generated Compose file before deploying. Review the existing `required`
+flags, which the update preserves. Set `required: false` for optional reads.
+An unset optional variable stays absent from the container. A value already
+configured on the host stays in place.
+
+`init` skips platform names and reads found only in tests, scripts or tooling.
+The runbook lists the `VERCEL_*` reads to replace. For both hosts, use
+`--env-file` to supply `TZ`, `LANG` or proxy variables such as `HTTPS_PROXY`.
+Epsylon ignores the deploying machine's shell values for those names.
+
 ### Values from a file (`--env-file`)
 
 `--env-file <path>` reads the values from a dotenv file instead of the shell,
@@ -137,7 +150,7 @@ epsylon deploy --env-file .env.production --wait
 - With Postgres, the connection variables in the file (`DATABASE_URL`, and
   the others listed under "Postgres") are dropped too, and listed: the file
   holds the old database's URL, and `deploy` sets its own.
-- A non-empty value already set in the shell wins over the file.
+- For other application settings a non-empty shell value wins over the file.
 - The file uses `KEY=value`, optional `export`, `#` comments, single quotes
   (literal) and double quotes (`\n` escapes, several lines). A malformed line
   stops the command before any call, with its line number. Values are never
@@ -280,12 +293,16 @@ so Coolify can back it up and restore it.
   `target.coolify.databaseUuid`, adding the line after `applicationUuid` when
   the manifest has none. A database created before a later step fails is
   saved too.
-- `deploy` generates the password and builds the connection URL; it never
-  prints or stores them. It sets them once on the application, locked
-  (`is_shown_once`): `DATABASE_URL`, every detected name that holds a URL
-  (`POSTGRES_URL`, `POSTGRES_PRISMA_URL`…), and the detected `PG*` and
-  `POSTGRES_HOST`/`USER`/`PASSWORD`/`DATABASE` names. Do not set them
-  yourself.
+- `deploy` generates the password and locks the connection settings on
+  the application. It supplies `DATABASE_URL`, the known `POSTGRES_*` and
+  `PG*` connection settings and any detected aliases `DATABASE_URL_UNPOOLED`,
+  `DIRECT_URL` and `DIRECT_DATABASE_URL`. Replica URLs stay separate.
+- On update, missing direct aliases use the existing connection. When
+  Coolify hides its value, Compose supplies it from `DATABASE_URL` at
+  runtime. If the API hides the deployed Compose file too, `status --drift`
+  can only check explicit names and may still report a missing alias.
+  If you use Prisma Accelerate, follow the direct client steps in
+  `MIGRATION.md` before deploying.
 - The application joins the destination's Docker network
   (`connect_to_docker_network`) and reaches the database on its uuid.
 - Later deploys check the database and leave it alone. They stop with

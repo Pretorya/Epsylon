@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { kvUrlNames } from "./generators/docker.js";
-import { HOST_CREDENTIAL_VARIABLES } from "./manifest/host.js";
+import { applicationVariables, isMachineVariable } from "./manifest/environment.js";
 import type { ManifestV1 } from "./manifest/schema.js";
 import { DeployPrerequisiteError } from "./targets/errors.js";
 import { connectionVariableNames } from "./targets/postgres.js";
@@ -137,11 +137,7 @@ export function readEnvFile(
     throw new DeployPrerequisiteError(`Cannot read --env-file ${displayName} (${code}).`);
   }
   const parsed = parseDotenv(text, displayName);
-  const allowed = new Set(
-    manifest.environment.variables
-      .map((variable) => variable.name)
-      .filter((name) => !HOST_CREDENTIAL_VARIABLES.includes(name)),
-  );
+  const allowed = new Set(applicationVariables(manifest).map(({ name }) => name));
   const managed = new Set([
     ...(manifest.database.postgres.detected ? connectionVariableNames(manifest) : []),
     // Valkey URLs from the generated Compose file (#141); the file holds Upstash's.
@@ -171,16 +167,18 @@ export function readEnvFile(
 }
 
 /**
- * Merge file values under the process environment: a non-empty process value wins, and an empty
- * one counts as unset, as it does for required variables.
+ * A non-empty process value wins except for machine settings, which require an explicit file.
  */
 export function mergeEnv(
   env: NodeJS.ProcessEnv,
   fileValues: Record<string, string>,
 ): NodeJS.ProcessEnv {
   const merged: NodeJS.ProcessEnv = { ...env };
+  for (const name of Object.keys(merged)) {
+    if (isMachineVariable(name)) delete merged[name];
+  }
   for (const [name, value] of Object.entries(fileValues)) {
-    const current = env[name];
+    const current = merged[name];
     if (current === undefined || current === "") {
       merged[name] = value;
     }
