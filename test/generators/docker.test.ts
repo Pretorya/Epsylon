@@ -101,7 +101,7 @@ describe("docker generators", () => {
 
     expect(dockerfile("yarn")).toContain("yarn install --frozen-lockfile");
     expect(dockerfile("yarn")).toContain("COPY package.json yarn.lock ./");
-    expect(dockerfile("bun")).toContain("COPY --from=oven/bun:1.2-alpine /usr/local/bin/bun");
+    expect(dockerfile("bun")).toContain("COPY --from=oven/bun:1-alpine /usr/local/bin/bun");
     expect(dockerfile("bun")).toContain("bun install --frozen-lockfile");
     expect(dockerfile("unknown")).toContain("RUN npm install\n");
     expect(dockerfile("unknown")).not.toContain("stack.nextVersion is null");
@@ -112,6 +112,59 @@ describe("docker generators", () => {
         }),
       ),
     ).toContain("stack.nextVersion is null");
+  });
+
+  it("uses the versions and install files of the manifest (#193)", () => {
+    const manifest = sampleManifest({
+      stack: {
+        framework: "nextjs",
+        nextVersion: "15.1.0",
+        packageManager: "pnpm",
+        packageManagerVersion: "10",
+        nodeVersion: "24",
+        installFiles: ["patches", "pnpm-workspace.yaml"],
+      },
+    });
+    expect(generateDockerfile(manifest)).toBe(
+      readFileSync(join(snapshots, "Dockerfile.pnpm-versions"), "utf8"),
+    );
+  });
+
+  it.each<[string, Partial<ManifestV1["stack"]>, string, number]>([
+    ["Bun", { packageManager: "bun", packageManagerVersion: "1.3.5" }, "oven/bun:1.3.5-alpine", 2],
+    [
+      "Yarn",
+      { packageManager: "yarn", packageManagerVersion: "4.12.0" },
+      "RUN corepack enable && corepack prepare yarn@4.12.0 --activate\n",
+      2,
+    ],
+    [
+      "npm",
+      { packageManager: "npm", packageManagerVersion: "11" },
+      "RUN npm install -g npm@11\n",
+      2,
+    ],
+    // The Node.js image has neither Corepack nor Yarn from version 25 on.
+    [
+      "Yarn on Node.js 26",
+      { packageManager: "yarn", nodeVersion: "26" },
+      "RUN npm install -g corepack && corepack enable\n",
+      2,
+    ],
+    [
+      "pnpm on Node.js 26",
+      { packageManager: "pnpm", nodeVersion: "26" },
+      "RUN npm install -g pnpm\n",
+      2,
+    ],
+  ])("installs %s the same way in both stages (#193)", (_name, stack, line, count) => {
+    const dockerfile = generateDockerfile(
+      sampleManifest({
+        stack: { framework: "nextjs", nextVersion: "16.0.0", packageManager: "pnpm", ...stack },
+      }),
+    );
+    expect(dockerfile.split(line)).toHaveLength(count + 1);
+    expect(dockerfile).toContain(`FROM node:${stack.nodeVersion ?? "22"}-alpine AS base`);
   });
 
   it("keeps secrets as Compose references", () => {

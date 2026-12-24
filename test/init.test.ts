@@ -70,6 +70,7 @@ describe("epsylon init", () => {
       framework: "nextjs",
       nextVersion: "15.1.0",
       packageManager: "pnpm",
+      packageManagerVersion: "9.15.0",
     });
     expect(manifest.database.postgres.detected).toBe(true);
     expect(manifest.compliance.hosting.region).toBeNull();
@@ -311,6 +312,68 @@ describe("epsylon init --update", () => {
 
     await run("init", "--update", "--cwd", cwd);
     expect(readManifestFile(join(cwd, "epsylon.yaml")).stack.packageManager).toBe("yarn");
+  });
+
+  it("follows the versions of the repository, and keeps a choice it allows (#193)", async () => {
+    const cwd = await migrated();
+    const path = join(cwd, "epsylon.yaml");
+    const setPackageJson = (fields: Record<string, unknown>) => {
+      const current = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
+      writeFileSync(join(cwd, "package.json"), JSON.stringify({ ...current, ...fields }), "utf8");
+    };
+
+    setPackageJson({ packageManager: "pnpm@10.33.0", engines: { node: ">=24" } });
+    writeFileSync(join(cwd, "pnpm-workspace.yaml"), "packages: []\n", "utf8");
+    const followed = await run("init", "--update", "--cwd", cwd);
+    expect(followed.stdout).toContain("~ /stack/packageManagerVersion 9.15.0 -> 10.33.0");
+    expect(followed.stdout).toContain("+ /stack/nodeVersion 24");
+    expect(followed.stdout).toContain("+ /stack/installFiles pnpm-workspace.yaml");
+    expect(readFileSync(path, "utf8")).toContain("# kept comment");
+
+    // Without packageManager, the lockfile only suggests a version: 9 reads it too.
+    setPackageJson({ packageManager: undefined });
+    editManifest(cwd, (text) =>
+      text
+        .replace("packageManagerVersion: 10.33.0", 'packageManagerVersion: "9"')
+        .replace('nodeVersion: "24"', 'nodeVersion: "26"')
+        .replace("    - pnpm-workspace.yaml\n", "    - pnpm-workspace.yaml\n    - lib\n"),
+    );
+    const kept = await run("init", "--update", "--cwd", cwd);
+    expect(kept.stdout).toContain("is up to date");
+    expect(readManifestFile(path).stack).toMatchObject({
+      packageManagerVersion: "9",
+      nodeVersion: "26",
+      installFiles: ["pnpm-workspace.yaml", "lib"],
+    });
+
+    rmSync(join(cwd, "pnpm-workspace.yaml"));
+    rmSync(join(cwd, "lib"), { recursive: true });
+    const removed = await run("init", "--update", "--cwd", cwd);
+    expect(removed.stdout).toContain("- /stack/installFiles pnpm-workspace.yaml");
+    expect(readManifestFile(path).stack).not.toHaveProperty("installFiles");
+  });
+
+  it("drops the version of another package manager, and warns about two lockfiles", async () => {
+    const cwd = await migrated();
+    const packageJson = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
+    delete packageJson.packageManager;
+    writeFileSync(join(cwd, "package.json"), JSON.stringify(packageJson), "utf8");
+    rmSync(join(cwd, "pnpm-lock.yaml"));
+    writeFileSync(join(cwd, "package-lock.json"), "{}", "utf8");
+    writeFileSync(join(cwd, "bun.lock"), "{}", "utf8");
+
+    const { stdout, stderr } = await run("init", "--update", "--cwd", cwd);
+    expect(stdout).toContain("~ /stack/packageManager pnpm -> npm");
+    expect(stdout).toContain("- /stack/packageManagerVersion 9.15.0");
+    expect(stderr).toContain("package-lock.json is used (npm), not bun.lock.");
+    expect(readManifestFile(join(cwd, "epsylon.yaml")).stack).not.toHaveProperty(
+      "packageManagerVersion",
+    );
+
+    const forced = await run("init", "--force", "--json", "--cwd", cwd);
+    expect(JSON.parse(forced.stdout).data.warnings).toEqual([
+      expect.stringContaining("package-lock.json is used (npm), not bun.lock."),
+    ]);
   });
 
   it("--dry-run prints the changes as JSON and writes nothing", async () => {

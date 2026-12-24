@@ -53,7 +53,12 @@ export function writeManifestFields(
 ): void {
   const document = parseDocument(source, { uniqueKeys: true });
   for (const path of paths) {
-    document.setIn(path, valueAt(manifest, path));
+    const value = valueAt(manifest, path);
+    if (value === undefined) {
+      document.deleteIn(path);
+    } else {
+      document.setIn(path, value);
+    }
   }
   const next = document.toString({ lineWidth: 100 });
   if (!sameManifest(parseManifestYaml(next), manifest)) {

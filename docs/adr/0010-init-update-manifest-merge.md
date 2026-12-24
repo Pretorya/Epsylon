@@ -61,9 +61,24 @@ detector that finds nothing (`stack.nextVersion: null`,
 `stack.packageManager: unknown`) never erases a value. `init` asks the user to
 fill those in, so the existing value is theirs.
 
-This covers `stack.*`, `database.postgres.detected`, `vercel.projectDetected`,
+This covers `stack.framework`, `stack.nextVersion`, `stack.packageManager`,
+`database.postgres.detected`, `vercel.projectDetected`,
 `vercel.edge.middleware`, `vercel.images.usesNextImage` and
 `vercel.cache.unstableCache`.
+
+**The versions of the image** (`stack.packageManagerVersion` and
+`stack.nodeVersion`, added in 0.6, #193) are detected, but the user may choose
+another one, and the repository often allows several. An existing version is:
+
+- kept while the repository allows it: it equals `packageManager`, or is in the
+  `engines` range, or, with neither, is a pnpm that can read the lockfile;
+- replaced by the new detection otherwise;
+- removed or replaced when `stack.packageManager` changes, since it belonged to
+  the other tool.
+
+**`stack.installFiles`** (0.6, #193) gains the files that detection finds. An
+entry stays as long as its path is in the repository, so a path the user added is
+kept, and one that is gone is removed: the image could not copy it.
 
 **`environment.variables` is merged by `name`.** The user adds names that the
 scan cannot find and edits `required` and `secret`, so:

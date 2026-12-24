@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { ManifestV1 } from "../manifest/schema.js";
+import { detectPackageManager, detectToolchain, type PackageJson } from "./toolchain.js";
 
 /** JSON envelope code when the repository is outside the Next.js MVP (ADR-0006). */
 export const UNSUPPORTED_STACK = "UNSUPPORTED_STACK";
@@ -20,19 +21,6 @@ export class UnsupportedStackError extends Error {
   }
 }
 
-const PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"] as const;
-type PackageManager = ManifestV1["stack"]["packageManager"];
-
-/** First existing lockfile wins. `package.json#packageManager` is only a fallback. */
-const LOCKFILES: readonly { file: string; manager: PackageManager }[] = [
-  { file: "pnpm-lock.yaml", manager: "pnpm" },
-  { file: "package-lock.json", manager: "npm" },
-  { file: "npm-shrinkwrap.json", manager: "npm" },
-  { file: "yarn.lock", manager: "yarn" },
-  { file: "bun.lock", manager: "bun" },
-  { file: "bun.lockb", manager: "bun" },
-];
-
 const OTHER_FRAMEWORKS: readonly { id: string; packages: readonly string[] }[] = [
   { id: "remix", packages: ["remix", "@remix-run/react", "@remix-run/node"] },
   { id: "astro", packages: ["astro"] },
@@ -40,13 +28,6 @@ const OTHER_FRAMEWORKS: readonly { id: string; packages: readonly string[] }[] =
   { id: "sveltekit", packages: ["@sveltejs/kit"] },
   { id: "gatsby", packages: ["gatsby"] },
 ];
-
-interface PackageJson {
-  name?: unknown;
-  packageManager?: unknown;
-  dependencies?: Record<string, unknown>;
-  devDependencies?: Record<string, unknown>;
-}
 
 /**
  * Reads `project` and `stack` from a user repository.
@@ -81,12 +62,14 @@ export function detectStack(cwd: string): StackFragment {
     stack: {
       framework: "nextjs",
       nextVersion: nextVersion ?? null,
-      packageManager: packageManager(root, pkg),
+      packageManager: detectPackageManager(root, pkg),
+      ...detectToolchain(root, pkg),
     },
   };
 }
 
-function readPackageJson(cwd: string): PackageJson | undefined {
+/** `package.json` of the repository; `undefined` when there is none. */
+export function readPackageJson(cwd: string): PackageJson | undefined {
   let text: string;
   try {
     text = readFileSync(join(cwd, "package.json"), "utf8");
@@ -118,26 +101,6 @@ function projectName(pkg: PackageJson, cwd: string): string {
     return pkg.name;
   }
   return basename(cwd);
-}
-
-function packageManager(cwd: string, pkg: PackageJson): PackageManager {
-  for (const lockfile of LOCKFILES) {
-    if (existsSync(join(cwd, lockfile.file))) {
-      return lockfile.manager;
-    }
-  }
-
-  if (typeof pkg.packageManager === "string") {
-    const declared = PACKAGE_MANAGERS.find(
-      (manager) =>
-        pkg.packageManager === manager || (pkg.packageManager as string).startsWith(`${manager}@`),
-    );
-    if (declared !== undefined) {
-      return declared;
-    }
-  }
-
-  return "unknown";
 }
 
 function dependencyVersion(pkg: PackageJson, name: string): string | undefined {

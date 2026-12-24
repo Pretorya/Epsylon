@@ -67,6 +67,9 @@ stack:
   framework: nextjs     # fixed enum in v1
   nextVersion: string | null
   packageManager: npm | pnpm | yarn | bun | unknown
+  packageManagerVersion: string   # optional, added in 0.6 (#193)
+  nodeVersion: string             # optional, added in 0.6 (#193)
+  installFiles: string[]          # optional, added in 0.6 (#193)
 database:
   postgres:
     detected: boolean
@@ -121,6 +124,41 @@ target:
 - Populated by detectors from `package.json`, lockfiles, `next.config.*`, and
   dependency scan.
 - `stack.framework` is always `nextjs` in v1; other frameworks are out of scope.
+- With several lockfiles, `package.json#packageManager` chooses between them;
+  without it, the order is pnpm, npm, Yarn, Bun. `init` warns and names the one
+  it uses.
+
+**Versions of the image** (added in 0.6, #193)
+
+The image has to install with the tools the project uses. In the
+[trial on ten public apps](../spikes/public-apps-0.5.md), six failed at the
+install because of the package manager version, its configuration file or a
+second lockfile. The three fields are optional and `schemaVersion` stays 1. Each
+one is written only when the repository calls for it.
+
+- `stack.packageManagerVersion` is a major such as `"10"`, which takes its latest
+  release at each build, or an exact version. It comes from `packageManager`,
+  then from `engines`, then, for pnpm, from `lockfileVersion`:
+
+  | `lockfileVersion` | 5.x | 6.x | 7.x | 9.0 |
+  | --- | --- | --- | --- | --- |
+  | pnpm | 7 | 8 | 9 | 10 |
+
+  9.0 is also the format of pnpm 9, 11 and 12. 10 is the choice of Vercel for
+  recent projects, and pnpm 11 and later stop on build scripts that the project
+  has not approved. npm has no detected version: it comes with Node.js.
+- `stack.nodeVersion` is written only when `engines.node` rules out Node.js 22,
+  the default, and asks for a later one.
+- `stack.installFiles` lists `.npmrc`, `patches` and, for pnpm,
+  `pnpm-workspace.yaml` when they exist. A file that git ignores is left out: the
+  host builds from a clone, which does not have it. The user can add a path, for
+  example a file that a `postinstall` script reads.
+- `plan` installs pnpm with `npm install -g pnpm@<version>` in both stages that
+  need it. It does not write `packageManager` in `package.json`, because pnpm 12
+  then finds its lockfile out of date, and it does not rely on Corepack, which
+  Node.js no longer ships from version 25 on.
+- Without `packageManagerVersion`, a pnpm or Yarn image is the one of 0.5, and a
+  Bun image uses the latest Bun 1, which reads the older lockfiles.
 
 **`environment.variables`**
 

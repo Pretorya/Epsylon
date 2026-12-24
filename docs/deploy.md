@@ -57,6 +57,30 @@ repository root. A local build uses the same directory:
 docker compose --project-directory . -f .epsylon/docker-compose.yml build
 ```
 
+### Versions of the image
+
+The image installs with the package manager version of the project. `init` reads
+it from `packageManager` in `package.json`, then from `engines`, then from the
+pnpm lockfile. It uses Node.js 22, or a later version when `engines.node` asks for
+one. To choose yourself, set the versions in `epsylon.yaml`, in quotes, and run
+`epsylon plan` again:
+
+```yaml
+stack:
+  packageManager: pnpm
+  packageManagerVersion: "10" # or an exact version, such as "10.33.0"
+  nodeVersion: "24"
+  installFiles: # copied before the install
+    - patches
+    - pnpm-workspace.yaml
+```
+
+Add to `installFiles` any other file the install reads, such as a script called by
+`postinstall`. `init --update` keeps your choices while the repository allows
+them.
+
+### Build arguments
+
 Non-secret `NEXT_PUBLIC_*` variables in the manifest are passed as build
 arguments, because Next.js inlines them during `next build`. Changing one
 needs a new deployment, not only a restart.
