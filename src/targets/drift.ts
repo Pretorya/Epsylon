@@ -17,7 +17,7 @@ export function variableDrift(manifest: ManifestV1, present: ReadonlySet<string>
   const host = manifestHost(manifest);
   const expected = new Set(
     applicationVariables(manifest)
-      .filter(({ required }) => required)
+      .filter(({ required, build }) => required || build)
       .map(({ name }) => name),
   );
   if (usesKv(manifest)) {

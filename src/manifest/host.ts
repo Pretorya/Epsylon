@@ -9,9 +9,9 @@ export const HOST_CREDENTIAL_VARIABLES: readonly string[] = ["COOLIFY_TOKEN", "D
 
 /** Names of the fields where `deploy` saves what it creates, in each host's block. */
 export const HOST_ID_FIELDS = {
-  coolify: { application: "applicationUuid", database: "databaseUuid" },
-  dokploy: { application: "composeId", database: "postgresId" },
-} as const satisfies Record<HostId, { application: string; database: string }>;
+  coolify: { application: "applicationUuid", database: "databaseUuid", migration: "migrationUuid" },
+  dokploy: { application: "composeId", database: "postgresId", migration: "migrationId" },
+} as const satisfies Record<HostId, { application: string; database: string; migration: string }>;
 
 export type CoolifyBlock = NonNullable<ManifestV1["target"]["coolify"]>;
 export type DokployBlock = NonNullable<ManifestV1["target"]["dokploy"]>;

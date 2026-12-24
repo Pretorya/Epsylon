@@ -3,6 +3,7 @@ import { manifestHost } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { cutoverSection } from "./cutover.js";
 import {
+  buildSecretNames,
   buildTimeVariables,
   type GeneratedFile,
   generateDockerFiles,
@@ -81,7 +82,7 @@ ${vendorSection(
 ## Environment variables
 
 ${environmentSection(manifest)}
-## Copy the data
+${migrationSection(manifest)}## Copy the data
 
 ${postgresCopySection(manifest)}
 ${moveDatabaseSection(manifest)}${restoreSection(manifest)}${objectStorageSection(manifest)}## Cron jobs
@@ -415,6 +416,28 @@ function advisoryGuidance(packageName: string): string {
   }
 }
 
+function migrationSection(manifest: ManifestV1): string {
+  const tool = manifest.database.migrations;
+  if (tool === undefined) return "";
+  const command =
+    tool === "prisma"
+      ? "prisma migrate deploy"
+      : tool === "drizzle"
+        ? "drizzle-kit migrate"
+        : "your configured command";
+  const action =
+    tool === null
+      ? "Automatic migrations are disabled."
+      : `On the first deployment and every update, \`epsylon deploy\` runs \`${command}\` in a separate Compose application before starting the web deployment. It waits even without \`--wait\`. If the job fails the existing app stays up. Use backward-compatible changes because database changes are not rolled back. Check the migration logs on the host before retrying.`;
+  return `## Schema migrations
+
+${action}
+
+**Importing an existing database?** The dump in "Copy the data" already includes the schema. Set \`database.migrations: null\`, run \`epsylon plan\`, commit and deploy to provision an empty database. Keep traffic on the old site. Restore the dump including the migration history before enabling migrations. Check the history against the repository, restore your migration setting, plan, commit and deploy again to apply only pending changes. Never restore the full dump over migrated tables.
+
+`;
+}
+
 function environmentSection(manifest: ManifestV1): string {
   const { id, label } = manifestHost(manifest);
   const variables = applicationVariables(manifest);
@@ -430,7 +453,7 @@ function environmentSection(manifest: ManifestV1): string {
     );
     for (const variable of variables) {
       lines.push(
-        `| ${variable.name} | ${variable.required ? "yes" : "no"} | ${variable.secret ? "yes" : "no"} |`,
+        `| ${variable.name} | ${variable.required || variable.build ? "yes" : "no"} | ${variable.secret || variable.build ? "yes" : "no"} |`,
       );
     }
     lines.push(
@@ -445,6 +468,12 @@ function environmentSection(manifest: ManifestV1): string {
       `The code reads ${vercelNames.map((name) => `\`${name}\``).join(", ")} on Vercel. Replace those reads with application settings or runtime equivalents before switching hosts.`,
     );
   }
+  const privateNames = buildSecretNames(manifest);
+  if (privateNames.length)
+    lines.push(
+      "",
+      `BuildKit mounts ${privateNames.join(", ")} only for the build script. Supply these server variables on each deploy. Keep values out of logs, static pages and client bundles. Secret mounts do not provide network access to Postgres.`,
+    );
   const buildTime = buildTimeVariables(manifest);
   if (buildTime.length > 0) {
     lines.push(

@@ -5,6 +5,7 @@ import { detectDatabase } from "../detectors/database.js";
 import { scanEnv } from "../detectors/env-scan.js";
 import { detectEnvironment } from "../detectors/environment.js";
 import { mergeFragments } from "../detectors/merge.js";
+import { buildScriptWarning, migrationTools } from "../detectors/migrations.js";
 import {
   detectStack,
   readPackageJson,
@@ -353,6 +354,12 @@ function withObjectStorage(manifest: ManifestV1): ManifestV1 {
 function detectionWarnings(cwd: string, manifest: ManifestV1): string[] {
   const { stack } = manifest;
   const warnings: string[] = [];
+  const unsafe = buildScriptWarning(cwd);
+  if (unsafe) warnings.push(unsafe);
+  if (manifest.database.migrations === undefined && migrationTools(cwd).length > 1)
+    warnings.push(
+      "Both Prisma and Drizzle migrations found. Choose database.migrations in epsylon.yaml.",
+    );
   if (manifest.database.prismaAccelerate) {
     warnings.push(
       "Prisma Accelerate detected. The generated Postgres URL needs a direct Prisma client. See MIGRATION.md after running epsylon plan.",

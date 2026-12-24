@@ -252,12 +252,12 @@ export function collectEnvValues(
     }
     const value = env[variable.name];
     if (value === undefined || value === "") {
-      if (variable.required) {
+      if (variable.required || variable.build) {
         missing.push(variable.name);
       }
       continue;
     }
-    items.push({ name: variable.name, value, secret: variable.secret });
+    items.push({ name: variable.name, value, secret: variable.secret || variable.build === true });
   }
 
   if (missing.length > 0) {

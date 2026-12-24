@@ -83,14 +83,33 @@ For a `prisma generate` postinstall, run `epsylon init --update` and then
 `epsylon plan` on an existing project. Epsylon copies `prisma/schema.prisma`
 or `schema.prisma` and the root Prisma config before installing dependencies.
 Add any custom schema paths or modules imported by the config to
-`stack.installFiles`. A postinstall that also runs migrations still needs
-a database connection at build time.
+`stack.installFiles`. Move database changes out of install and build scripts
+before running `plan`.
 
 ### Build arguments
 
 Non-secret `NEXT_PUBLIC_*` variables in the manifest are passed as build
 arguments, because Next.js inlines them during `next build`. Changing one
 needs a new deployment, not only a restart.
+
+### Server variables during the build
+
+For a server variable required by `next build`, edit its entry under
+`environment.variables` in `epsylon.yaml`.
+
+```yaml
+- name: CMS_TOKEN
+  required: true
+  secret: true
+  build: true
+```
+
+Supply the value with `deploy --env-file .env.production` or in the shell.
+Every deploy requires it. Epsylon enables Coolify build secrets and mounts
+the value for the build script using BuildKit. The application still receives
+it at runtime. Use a recent Docker builder supporting secret environment
+mounts and `COPY --exclude`. Keep secrets out of logs, static pages and
+browser bundles. The builder may have no route to private Postgres.
 
 ## Environment
 
@@ -280,6 +299,40 @@ wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0
 
 With `--json`, `data.crons` holds `tasks` (`path`, `schedule`, `taskUuid`,
 `action`: `created`, `updated`, `unchanged` or `deleted`) and `warnings`.
+
+## Schema migrations
+
+For managed Postgres, run `epsylon init --update` on an existing project.
+Review `database.migrations` before pushing. Use `prisma` for `prisma migrate
+deploy`, `drizzle` for `drizzle-kit migrate`, or an argument list such as
+`["node", "scripts/migrate.mjs"]` for a custom command. Commit migration
+history, configuration and a lockfile including the CLI. Keep credentials
+out of command arguments. Leave the field absent or set it to `null` to skip
+migrations. Explicit `null` survives detection.
+
+Replace `prisma migrate deploy && next build` with `next build`. Keep any
+`prisma generate` step. Recognised database changes in the install or build
+chain block `plan` and `deploy`. Check custom scripts yourself.
+
+Disable existing Git deployment hooks before pushing. Run `epsylon plan`,
+commit and push the generated files, including
+`.epsylon/docker-compose.migrate.yml`, then use `epsylon deploy --wait`.
+The first deploy and each update run a separate application without a domain.
+Keep its saved `target.coolify.migrationUuid`. If Coolify hides the existing
+database URL, set the internal `DATABASE_URL` on this application when
+prompted, then retry. Never put it in the manifest.
+
+Epsylon disables automatic Git deployment when configuring both applications.
+Run one deploy at a time and keep the branch unchanged until it finishes.
+Even without `--wait`, a failed migration stops the web rollout. Check the
+migration logs in Coolify before retrying. Use backward-compatible changes
+because the old app keeps serving and Epsylon cannot undo SQL.
+
+**Importing data** — The full dump in “Copy the data” includes the schema.
+First set `database.migrations: null`, plan, commit, push and deploy to
+provision an empty database. Keep traffic on the old site. Restore the dump
+including migration history, verify it, then re-enable migrations, plan,
+commit, push and deploy pending changes. See [ADR-0013](adr/0013-database-migrations-and-build-secrets.md).
 
 ## Postgres
 

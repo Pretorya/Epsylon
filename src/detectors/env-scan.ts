@@ -67,7 +67,11 @@ export function scanEnv(cwd: string): EnvUsage {
         if (name !== undefined) {
           referenced.add(name);
           if (!tooling) application.add(name);
-          else if (prismaConfig && isPostgresUrl(name)) declared.add(name);
+          else if (
+            /^next\.config\.[cm]?[jt]s$/.test(path) ||
+            ((prismaConfig || /^drizzle\.config\.[cm]?[jt]s$/.test(path)) && isPostgresUrl(name))
+          )
+            declared.add(name);
         }
       }
     }

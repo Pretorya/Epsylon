@@ -1,4 +1,6 @@
 import * as z from "zod";
+import { isPlatformVariable } from "./environment.js";
+import { HOST_CREDENTIAL_VARIABLES } from "./host.js";
 
 /**
  * Manifest v1 for `epsylon.yaml` (ADR-0002, ADR-0004, ADR-0006).
@@ -70,36 +72,77 @@ const stackSchema = z.strictObject({
   }),
 });
 
-const databaseSchema = z.strictObject({
-  prismaAccelerate: z.boolean().optional().meta({
-    description: "Prisma Accelerate was detected. Switch to a direct client before deploying.",
-  }),
-  postgres: z.strictObject({
-    detected: z.boolean(),
-    hints: z.strictObject({
-      envVarNames: z.array(envVarName),
-    }),
-  }),
-});
-
-const environmentSchema = z.strictObject({
-  vercelVariables: z
-    .array(z.string().regex(/^VERCEL_[A-Za-z0-9_]+$/))
-    .optional()
-    .meta({
-      description: "Vercel platform names read in source, for the migration guide only.",
-    }),
-  variables: z.array(
-    z.strictObject({
-      name: envVarName,
-      required: z.boolean(),
-      secret: z.boolean().meta({
+const databaseSchema = z
+  .strictObject({
+    migrations: z
+      .union([
+        z.enum(["prisma", "drizzle"]),
+        z
+          .array(
+            z
+              .string()
+              .min(1)
+              .regex(/^[^\p{Cc}]+$/u),
+          )
+          .min(1),
+      ])
+      .nullable()
+      .optional()
+      .meta({
         description:
-          "True when the value must stay out of the repo. The value itself is never stored.",
+          "Migration tool or executable and arguments, without credentials. Null disables migrations.",
+      }),
+    prismaAccelerate: z.boolean().optional().meta({
+      description: "Prisma Accelerate was detected. Switch to a direct client before deploying.",
+    }),
+    postgres: z.strictObject({
+      detected: z.boolean(),
+      hints: z.strictObject({
+        envVarNames: z.array(envVarName),
       }),
     }),
-  ),
-});
+  })
+  .refine((m) => m.migrations == null || m.postgres.detected, {
+    message: "database.migrations requires managed Postgres",
+    path: ["migrations"],
+  });
+
+const environmentSchema = z
+  .strictObject({
+    vercelVariables: z
+      .array(z.string().regex(/^VERCEL_[A-Za-z0-9_]+$/))
+      .optional()
+      .meta({
+        description: "Vercel platform names read in source, for the migration guide only.",
+      }),
+    variables: z.array(
+      z.strictObject({
+        name: envVarName,
+        required: z.boolean(),
+        build: z.boolean().optional().meta({
+          description:
+            "Require this server variable and mount it as a secret for the build script.",
+        }),
+        secret: z.boolean().meta({
+          description:
+            "True when the value must stay out of the repo. The value itself is never stored.",
+        }),
+      }),
+    ),
+  })
+  .refine(
+    ({ variables }) =>
+      variables.every(
+        ({ name, build }) =>
+          !build ||
+          (!isPlatformVariable(name) &&
+            !HOST_CREDENTIAL_VARIABLES.includes(name) &&
+            !name.startsWith("NEXT_PUBLIC_") &&
+            !name.startsWith("EPSYLON_") &&
+            variables.filter((v) => v.name === name).length === 1),
+      ),
+    { message: "build requires a unique server variable name", path: ["variables"] },
+  );
 
 /** Declared encryption-at-rest methods (ADR-0008). */
 export const ENCRYPTION_AT_REST_METHODS = ["provider", "host", "application", "none"] as const;
@@ -198,6 +241,7 @@ const coolifySchema = z.strictObject({
   }),
   teamSlug: z.string().min(1).nullable(),
   applicationUuid: coolifyApplicationUuidSchema.nullable(),
+  migrationUuid: coolifyApplicationUuidSchema.nullable().optional(),
   /**
    * Standalone Coolify Postgres kept by `deploy` (ADR-0011). Added in 0.4 and written by
    * `deploy`; optional so earlier manifests stay valid with `schemaVersion` 1.
@@ -237,6 +281,7 @@ const dokploySchema = z.strictObject({
   composeId: dokployIdSchema.nullable().meta({
     description: "Compose application saved by deploy after it creates it. Keep the quotes.",
   }),
+  migrationId: dokployIdSchema.nullable().optional(),
   postgresId: dokployIdSchema.nullable().optional().meta({
     description: "Postgres database saved by deploy after it creates it. Keep the quotes.",
   }),
@@ -264,6 +309,16 @@ const targetSchema = z
   .refine((target) => (target.coolify === undefined) !== (target.dokploy === undefined), {
     error: "target must have one block, coolify or dokploy: keep the one of your host",
   })
+  .refine(
+    ({ coolify, dokploy }) =>
+      !(
+        (coolify?.migrationUuid && coolify.migrationUuid === coolify.applicationUuid) ||
+        (dokploy?.migrationId && dokploy.migrationId === dokploy.composeId)
+      ),
+    {
+      message: "The migration application must be separate from the web application",
+    },
+  )
   .meta({ minProperties: 1, maxProperties: 1 });
 
 export const manifestV1Schema = z

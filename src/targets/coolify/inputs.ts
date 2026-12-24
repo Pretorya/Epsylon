@@ -31,6 +31,7 @@ export interface ServiceEnv {
   key: string;
   value: string;
   is_shown_once: boolean;
+  is_buildtime?: boolean;
 }
 
 /** `{origin}/api/v1`. A URL that already ends in `/api/v1` is left alone. */

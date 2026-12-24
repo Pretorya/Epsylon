@@ -24,6 +24,7 @@ the French docs when behaviour is implemented.
 | [0010](./0010-init-update-manifest-merge.md) | `init --update` and manifest merge rules | Accepted |
 | [0011](./0011-postgres-standalone-database-and-backups.md) | Postgres as a standalone Coolify database, backed up to S3 | Accepted |
 | [0012](./0012-dokploy-as-a-second-host.md) | Dokploy as a second deployment host | Accepted |
+| [0013](./0013-database-migrations-and-build-secrets.md) | Database migrations and build secrets | Accepted |
 
 ## Implementation tracking
 
@@ -63,5 +64,5 @@ Each ADR uses:
 - **Consequences** — Trade-offs and follow-ups
 
 ```bash
-# Next number: 0013
+# Next number: 0014
 ```

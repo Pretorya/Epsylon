@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isPostgresUrl } from "../manifest/environment.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { scanEnv } from "./env-scan.js";
+import { migrationTools } from "./migrations.js";
 
 export type DatabaseFragment = Pick<ManifestV1, "database">;
 
@@ -23,13 +24,26 @@ export function detectDatabase(cwd: string, usage = scanEnv(cwd)): DatabaseFragm
     .filter((name) => isPostgresUrl(name) || POSTGRES_ENV_NAME.test(name))
     .sort();
   const packages = readPackages(cwd);
+  const tools = migrationTools(cwd);
+  const postgresSchema =
+    tools.includes("prisma") &&
+    ["prisma/schema.prisma", "schema.prisma"].some(
+      (file) =>
+        existsSync(join(cwd, file)) &&
+        /\bprovider\s*=\s*"postgresql"/.test(readFileSync(join(cwd, file), "utf8")),
+    );
+  const detected =
+    postgresSchema ||
+    envVarNames.length > 0 ||
+    POSTGRES_PACKAGES.some((name) => packages.has(name));
   const accelerate = usage.prismaAccelerate || packages.has("@prisma/extension-accelerate");
 
   return {
     database: {
+      ...(detected && tools.length === 1 ? { migrations: tools[0] } : {}),
       ...(accelerate ? { prismaAccelerate: true } : {}),
       postgres: {
-        detected: envVarNames.length > 0 || POSTGRES_PACKAGES.some((name) => packages.has(name)),
+        detected,
         hints: { envVarNames },
       },
     },
