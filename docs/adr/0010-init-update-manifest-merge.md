@@ -83,14 +83,18 @@ kept, and one that is gone is removed: the image could not copy it.
 **`environment.variables` is merged by `name`.** The user adds names that the
 scan cannot find and edits `required` and `secret`, so:
 
-- an existing variable keeps its entry as written;
+- an existing application variable keeps its `required` and `secret` flags.
+  The runtime and platform names reserved by ADR-0004 are removed and
+  reported on update (#194);
 - a newly detected name is added with the detected flags (this is how
   `CRON_SECRET` reaches a 0.2 manifest);
 - a name that detection no longer finds is **kept** and reported as not
   detected. Removing it is the user's call: it may be read by code the scan
   does not see, or set only in Coolify.
 
-The list stays sorted by name, as `init` writes it.
+The list stays sorted by name, as `init` writes it. The optional
+`database.prismaAccelerate` flag follows detection and disappears when
+the application no longer uses the extension.
 
 **Mirror lists follow their source.** These lists are copies of a file the
 user edits elsewhere, so the repository wins:
@@ -102,6 +106,7 @@ user edits elsewhere, so the repository wins:
 | `vercel.vendorServices` | `package.json` | `package` |
 | `vercel.edge.edgeRoutes`, `vercel.cache.isrSignals` | source files | the file path |
 | `database.postgres.hints.envVarNames` | source files, `.env*` examples | the name |
+| `environment.vercelVariables` | Vercel platform names read in source | the name |
 
 An item gone from its source is removed and reported. Keeping it would be
 wrong: a cron removed from `vercel.json` must lose its Coolify task on the next

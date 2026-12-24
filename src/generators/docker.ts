@@ -1,3 +1,4 @@
+import { applicationVariables, DIRECT_URL_NAMES } from "../manifest/environment.js";
 import { type HostId, manifestHost } from "../manifest/host.js";
 import { DEFAULT_NODE_MAJOR, type ManifestV1 } from "../manifest/schema.js";
 
@@ -61,7 +62,7 @@ const BUILD_TIME_PREFIX = "NEXT_PUBLIC_";
  * argument: build arguments stay in the image history.
  */
 export function buildTimeVariables(manifest: ManifestV1): string[] {
-  return manifest.environment.variables
+  return applicationVariables(manifest)
     .filter((variable) => variable.name.startsWith(BUILD_TIME_PREFIX) && !variable.secret)
     .map((variable) => variable.name);
 }
@@ -164,16 +165,32 @@ CMD ["node", "server.js"]
 `;
 }
 
+/** Locked database URLs can still be resolved by Compose on the host. */
+export function directUrlFallback(name: string): string {
+  return `\${${name}:-\${DATABASE_URL}}`;
+}
+
 export function generateCompose(manifest: ManifestV1): string {
   const host = manifestHost(manifest);
   const kv = usesKv(manifest);
   const kvNames = new Set(kvUrlNames(manifest));
-  const names = [
-    ...new Set([...manifest.environment.variables.map((variable) => variable.name), ...kvNames]),
-  ].sort();
-  const environment = renderEnvironment(names, 6, (name) =>
-    kvNames.has(name) ? KV_URL_VALUE : `\${${name}}`,
-  );
+  const variables = applicationVariables(manifest);
+  const required = new Set(variables.filter(({ required }) => required).map(({ name }) => name));
+  const postgres = manifest.database.postgres;
+  const aliases = postgres.detected
+    ? postgres.hints.envVarNames.filter((name) => DIRECT_URL_NAMES.has(name))
+    : [];
+  const names = [...new Set([...variables.map(({ name }) => name), ...kvNames, ...aliases])].sort();
+  // A bare key inherits a supplied Compose value and is removed when unresolved.
+  // Interpolation would turn an absent optional setting into the empty string.
+  const reference = (name: string) => (required.has(name) ? `\${${name}}` : undefined);
+  const environment = renderMapping("environment", names, 6, (name) => {
+    if (kvNames.has(name)) return KV_URL_VALUE;
+    if (postgres.detected && DIRECT_URL_NAMES.has(name)) {
+      return directUrlFallback(name);
+    }
+    return reference(name);
+  });
   const buildArgs = buildTimeVariables(manifest);
 
   const app = [
@@ -181,7 +198,7 @@ export function generateCompose(manifest: ManifestV1): string {
     "    build:",
     `      context: ${BUILD_CONTEXT[host.id]}`,
     "      dockerfile: .epsylon/Dockerfile",
-    buildArgs.length === 0 ? "" : renderMapping("args", buildArgs, 8),
+    renderMapping("args", buildArgs, 8, reference),
     // The host's proxy reaches the container on the internal network; host-published
     // ports make tls-public-entrypoints fail until Traefik labels exist in git.
     "    expose:",
@@ -255,26 +272,21 @@ volumes:
 `;
 }
 
-function renderEnvironment(
-  names: readonly string[],
-  indent: number,
-  value?: (name: string) => string,
-): string {
-  return renderMapping("environment", names, indent, value);
-}
-
-/** `key:` followed by `NAME: ${NAME}` lines. Values are Compose interpolations, never literals. */
+/** Compose mapping. A missing value leaves the key without an interpolation. */
 function renderMapping(
   key: string,
   names: readonly string[],
   indent: number,
-  value: (name: string) => string = (name) => `\${${name}}`,
+  value: (name: string) => string | undefined,
 ): string {
   if (names.length === 0) {
     return "";
   }
   const pad = " ".repeat(indent);
-  const lines = names.map((name) => `${pad}${name}: ${value(name)}`);
+  const lines = names.map((name) => {
+    const expression = value(name);
+    return `${pad}${name}:${expression === undefined ? "" : ` ${expression}`}`;
+  });
   return `${" ".repeat(indent - 2)}${key}:\n${lines.join("\n")}`;
 }
 

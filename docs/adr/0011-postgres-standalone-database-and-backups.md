@@ -87,15 +87,25 @@ On create, `deploy` sets these application variables, then forgets the
 password (it is never printed, logged, or written to disk):
 
 - `DATABASE_URL`;
-- each name in `database.postgres.hints.envVarNames` that contains `URL`
-  (`POSTGRES_URL`, `POSTGRES_PRISMA_URL`, `POSTGRES_URL_NON_POOLING`…): the
-  same URL;
+- the same URL for detected `POSTGRES_URL`, `POSTGRES_PRISMA_URL`,
+  `POSTGRES_URL_NON_POOLING`, `DATABASE_URL_UNPOOLED`, `DIRECT_URL` and
+  `DIRECT_DATABASE_URL`. Matching is exact so a replica or another
+  database keeps its own URL (#195);
 - `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`
   (`disable`: the internal network has no TLS) and Vercel's `POSTGRES_HOST`,
   `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DATABASE`, when hinted: the
   matching part.
 
-On later deploys these variables are not sent again. `deploy` stops with
+On later deploys existing connection values are preserved. For a missing
+direct alias, Dokploy can reconstruct the URL from the database. On Coolify
+`deploy` copies a readable `DATABASE_URL` for the saved database to missing
+direct aliases only. If Coolify hides the secret, the generated Compose
+mapping falls back to `DATABASE_URL` on the host. A stale plan without this
+mapping stops the update. `status --drift` counts the fallback when the API
+returns the deployed mapping and the primary URL is present. Otherwise it
+checks the host's explicit variable names.
+
+`deploy` stops with
 `DEPLOY_PREREQUISITE` when:
 
 - a value for one of them comes from the shell (the database is Epsylon's; an

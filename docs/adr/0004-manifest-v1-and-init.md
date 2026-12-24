@@ -71,11 +71,13 @@ stack:
   nodeVersion: string             # optional, added in 0.6 (#193)
   installFiles: string[]          # optional, added in 0.6 (#193)
 database:
+  prismaAccelerate: boolean      # optional, added in 0.6 (#195)
   postgres:
     detected: boolean
     hints:
       envVarNames: string[]   # e.g. DATABASE_URL, POSTGRES_URL
 environment:
+  vercelVariables: string[]      # optional, added in 0.6 (#194)
   variables:
     - name: string
       required: boolean       # default false
@@ -174,6 +176,29 @@ one is written only when the repository calls for it.
   executing code.
 - No `sources` array in v1 (simpler contract); detector notes may appear in
   `init` warnings.
+
+**Application settings and connection names (0.6, #194 and #195)**
+
+- An application read makes a name required. A name from an example alone
+  stays optional. Test suites, scripts and tool configuration do not make a
+  name required. A name found only there is omitted unless also declared.
+  Detection does not infer optionality from validation schemas.
+- Platform and runtime names such as `CI`, `PORT`, `NODE_ENV`, `HOSTNAME`,
+  `NEXT_RUNTIME` and `VERCEL_*` stay out of the application settings.
+  `environment.vercelVariables` records the Vercel names read in source
+  so that `MIGRATION.md` can list the reads to replace.
+- Proxy variables, `TZ` and `LANG` default to optional. Only an explicit
+  `--env-file` can supply them to `deploy`. Other required application
+  variables still stop deployment when absent.
+- Compose uses bare keys for optional variables and build arguments.
+  An unresolved optional variable is absent from the container. A value
+  already configured on the host stays in place on subsequent deploys.
+- The database detector recognises direct URL aliases from application
+  reads, examples, Prisma datasource fields and the root Prisma config
+  (ADR-0011). `database.prismaAccelerate` records the extension or its use.
+  `init` warns and the runbook explains how to restore a direct client.
+- Both new fields are optional. Older manifests remain valid. Run
+  `init --update` and regenerate the plan to use the new detection.
 
 **`compliance`**
 

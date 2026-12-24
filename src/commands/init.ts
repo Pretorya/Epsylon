@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
 import { detectDatabase } from "../detectors/database.js";
+import { scanEnv } from "../detectors/env-scan.js";
 import { detectEnvironment } from "../detectors/environment.js";
 import { mergeFragments } from "../detectors/merge.js";
 import {
@@ -108,7 +109,7 @@ export function runInit(options: InitOptions, io: ProgramIO): number {
   try {
     const manifest = buildManifest(cwd, requested ?? existingHost(filePath));
     writeManifestFile(filePath, manifest);
-    const warnings = detectionWarnings(cwd, manifest.stack);
+    const warnings = detectionWarnings(cwd, manifest);
     if (json) {
       const data: JsonObject = { manifestPath };
       if (warnings.length > 0) {
@@ -164,7 +165,7 @@ function runUpdate(
       writeManifestFields(filePath, source, parsed.data, update.changedPaths);
     }
 
-    const warnings = detectionWarnings(cwd, parsed.data.stack);
+    const warnings = detectionWarnings(cwd, parsed.data);
     if (!readable && hasVercelJsonData(existing)) {
       warnings.push(
         "vercel.json is missing or not valid JSON; vercel.crons and vercel.routing were kept as they are.",
@@ -276,10 +277,12 @@ const EMPTY_TARGETS: Readonly<Record<HostId, ManifestV1["target"]>> = {
 };
 
 function buildManifest(cwd: string, host: HostId) {
+  const stack = detectStack(cwd);
+  const usage = scanEnv(cwd);
   const draft = mergeFragments(
-    detectStack(cwd),
-    detectDatabase(cwd),
-    detectEnvironment(cwd),
+    stack,
+    detectDatabase(cwd, usage),
+    detectEnvironment(cwd, usage),
     detectVercel(cwd),
     {
       schemaVersion: MANIFEST_SCHEMA_VERSION,
@@ -347,8 +350,14 @@ function withObjectStorage(manifest: ManifestV1): ManifestV1 {
   };
 }
 
-function detectionWarnings(cwd: string, stack: ManifestV1["stack"]): string[] {
+function detectionWarnings(cwd: string, manifest: ManifestV1): string[] {
+  const { stack } = manifest;
   const warnings: string[] = [];
+  if (manifest.database.prismaAccelerate) {
+    warnings.push(
+      "Prisma Accelerate detected. The generated Postgres URL needs a direct Prisma client. See MIGRATION.md after running epsylon plan.",
+    );
+  }
   if (stack.packageManager === "unknown") {
     warnings.push("Package manager was not detected; set stack.packageManager in epsylon.yaml.");
   }

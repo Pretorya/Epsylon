@@ -1,10 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { extname, join, relative, sep } from "node:path";
+import { isPostgresUrl } from "../manifest/environment.js";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const EXAMPLE_FILES = [".env.example", ".env.local.example"] as const;
 const SKIP_DIRECTORIES = new Set(["node_modules", ".git", "dist", ".next", "coverage", ".epsylon"]);
-const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
+const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]);
 
 const SOURCE_PATTERNS = [
   /process\.env\.([A-Za-z_][A-Za-z0-9_]*)/g,
@@ -14,10 +15,23 @@ const SOURCE_PATTERNS = [
 ];
 
 export interface EnvUsage {
-  /** Names listed in `.env.example` or `.env.local.example`. Values are discarded. */
+  /** Names from example files or Prisma configuration. Values are discarded. */
   declared: ReadonlySet<string>;
   /** Names read in source through `process.env` or `import.meta.env`. */
   referenced: ReadonlySet<string>;
+  /** References outside test suites, scripts and tool configuration. */
+  application: ReadonlySet<string>;
+  prismaAccelerate: boolean;
+}
+
+function isTooling(path: string): boolean {
+  return (
+    /(^|\/)(?:__tests__|__mocks__|tests?|specs?|e2e|cypress|scripts?|tools?|\.storybook|\.github)\//i.test(
+      path,
+    ) ||
+    /(?:^|[./])(?:test|spec|stories)\.[cm]?[jt]sx?$/i.test(path) ||
+    /\.(?:config|setup)\.[cm]?[jt]sx?$/i.test(path)
+  );
 }
 
 /** Names only. Example values are never returned. */
@@ -30,20 +44,55 @@ export function scanEnv(cwd: string): EnvUsage {
   }
 
   const referenced = new Set<string>();
+  const application = new Set<string>();
+  let prismaAccelerate = false;
   for (const file of listSourceFiles(cwd)) {
     const text = readFileSync(file, "utf8");
+    const path = relative(cwd, file).split(sep).join("/");
+    const tooling = isTooling(path);
+    const prismaConfig = /^prisma\.config\.[cm]?[jt]s$/.test(path);
+    if (prismaConfig) {
+      for (const match of text.matchAll(/\benv\(\s*["']([A-Za-z_]\w*)["']\s*\)/g)) {
+        const name = match[1];
+        if (name && isPostgresUrl(name)) declared.add(name);
+      }
+    }
+    if (!tooling && /['"]@prisma\/extension-accelerate['"]|\bwithAccelerate\s*\(/.test(text)) {
+      prismaAccelerate = true;
+    }
     for (const pattern of SOURCE_PATTERNS) {
       pattern.lastIndex = 0;
       for (const match of text.matchAll(pattern)) {
         const name = match[1];
         if (name !== undefined) {
           referenced.add(name);
+          if (!tooling) application.add(name);
+          else if (prismaConfig && isPostgresUrl(name)) declared.add(name);
         }
       }
     }
   }
 
-  return { declared, referenced };
+  // Prisma can be the only consumer of a direct URL.
+  for (const file of ["prisma/schema.prisma", "schema.prisma"]) {
+    let text: string;
+    try {
+      text = readFileSync(join(cwd, file), "utf8");
+    } catch (error) {
+      if (isEnoent(error)) continue;
+      throw error;
+    }
+    for (const match of text.matchAll(
+      /^\s*(?:url|directUrl)\s*=\s*env\(\s*"([A-Za-z_]\w*)"\s*\)/gm,
+    )) {
+      const name = match[1];
+      if (name && isPostgresUrl(name)) {
+        referenced.add(name);
+        application.add(name);
+      }
+    }
+  }
+  return { declared, referenced, application, prismaAccelerate };
 }
 
 export function parseEnvExample(text: string): string[] {
@@ -71,8 +120,11 @@ export function isSecretEnvName(name: string): boolean {
   if (name.startsWith("NEXT_PUBLIC_") || name.startsWith("PUBLIC_")) {
     return false;
   }
-  return /SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|CREDENTIAL|DATABASE|POSTGRES|^PG[A-Z0-9_]|API_KEY|KV_/i.test(
-    name,
+  return (
+    isPostgresUrl(name) ||
+    /SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|CREDENTIAL|DATABASE|POSTGRES|^PG[A-Z0-9_]|API_KEY|KV_/i.test(
+      name,
+    )
   );
 }
 

@@ -1,3 +1,4 @@
+import { isPlatformVariable } from "./environment.js";
 import type { ManifestV1 } from "./schema.js";
 
 /**
@@ -71,6 +72,7 @@ const MIRRORS: readonly { path: string[]; key: (item: unknown) => string; vercel
     { path: ["vercel", "edge", "edgeRoutes"], key: String, vercelJson: false },
     { path: ["vercel", "cache", "isrSignals"], key: String, vercelJson: false },
     { path: ["database", "postgres", "hints", "envVarNames"], key: String, vercelJson: false },
+    { path: ["environment", "vercelVariables"], key: String, vercelJson: false },
   ];
 
 const VARIABLES_PATH = ["environment", "variables"];
@@ -133,12 +135,21 @@ export function updateManifest(
     changedPaths.push(INSTALL_FILES_PATH);
   }
 
+  const accelerate = detected.database.prismaAccelerate;
+  if (existing.database.prismaAccelerate !== accelerate) {
+    const path = ["database", "prismaAccelerate"];
+    if (accelerate === undefined) delete manifest.database.prismaAccelerate;
+    else manifest.database.prismaAccelerate = accelerate;
+    changes.push({ path: pointer(path), action: accelerate === undefined ? "removed" : "added" });
+    changedPaths.push(path);
+  }
+
   for (const { path, key, vercelJson } of MIRRORS) {
     if (vercelJson && !options.vercelConfigReadable) {
       continue;
     }
     const before = getIn(existing, path) as unknown[] | undefined;
-    const after = getIn(detected, path) as unknown[];
+    const after = (getIn(detected, path) as unknown[] | undefined) ?? [];
     // `rewrites` is optional (0.3): leave it out rather than write an empty list.
     if (before === undefined && after.length === 0) {
       continue;
@@ -157,6 +168,9 @@ export function updateManifest(
     changedPaths.push(VARIABLES_PATH);
   }
   const variablesPath = pointer(VARIABLES_PATH);
+  for (const name of variables.removed) {
+    changes.push({ path: variablesPath, action: "removed", item: name });
+  }
   for (const name of variables.added) {
     changes.push({ path: variablesPath, action: "added", item: name });
   }
@@ -207,7 +221,7 @@ function mergeVersion(
  * counts as detected while the merged manifest has crons, even if `vercel.json` was not read.
  */
 function mergeVariables(existing: ManifestV1, detected: ManifestV1, hasCrons: boolean) {
-  const current = existing.environment.variables;
+  const current = existing.environment.variables.filter(({ name }) => !isPlatformVariable(name));
   const known = new Set(current.map((variable) => variable.name));
   const found = new Set(detected.environment.variables.map((variable) => variable.name));
   if (hasCrons) {
@@ -217,6 +231,9 @@ function mergeVariables(existing: ManifestV1, detected: ManifestV1, hasCrons: bo
   const list = [...current, ...additions].sort((a, b) => compare(a.name, b.name));
   return {
     list,
+    removed: existing.environment.variables
+      .filter(({ name }) => isPlatformVariable(name))
+      .map(({ name }) => name),
     added: additions.map((variable) => variable.name),
     notDetected: current.filter((variable) => !found.has(variable.name)).map((v) => v.name),
   };

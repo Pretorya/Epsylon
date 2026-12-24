@@ -1,3 +1,4 @@
+import { applicationVariables } from "../manifest/environment.js";
 import { manifestHost } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { cutoverSection } from "./cutover.js";
@@ -416,7 +417,7 @@ function advisoryGuidance(packageName: string): string {
 
 function environmentSection(manifest: ManifestV1): string {
   const { id, label } = manifestHost(manifest);
-  const variables = manifest.environment.variables;
+  const variables = applicationVariables(manifest);
   const lines: string[] = [];
   if (variables.length === 0) {
     lines.push("No environment variable names were detected.");
@@ -435,6 +436,13 @@ function environmentSection(manifest: ManifestV1): string {
     lines.push(
       "",
       "`epsylon deploy --env-file .env.production` reads the values from a dotenv file, for example the output of `vercel env pull .env.production`. Keep that file out of git (add it to `.gitignore`); `deploy` warns when git tracks it.",
+    );
+  }
+  const vercelNames = manifest.environment.vercelVariables ?? [];
+  if (vercelNames.length > 0) {
+    lines.push(
+      "",
+      `The code reads ${vercelNames.map((name) => `\`${name}\``).join(", ")} on Vercel. Replace those reads with application settings or runtime equivalents before switching hosts.`,
     );
   }
   const buildTime = buildTimeVariables(manifest);
@@ -461,6 +469,14 @@ function environmentSection(manifest: ManifestV1): string {
   }
   if (id === "dokploy") {
     lines.push("", ...DOKPLOY_ENVIRONMENT_NOTES);
+  }
+  if (manifest.database.prismaAccelerate) {
+    lines.push(
+      "",
+      "### Prisma Accelerate",
+      "",
+      "The managed Postgres database uses a direct `postgres://` URL. Remove `withAccelerate()` and its extension, replace `@prisma/client/edge` with `@prisma/client` in the Node.js runtime, and point the datasource at `DATABASE_URL`. Regenerate the client with `prisma generate` without `--no-engine`, then rebuild and test a database query.",
+    );
   }
   return `${lines.join("\n")}\n`;
 }

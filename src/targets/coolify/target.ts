@@ -1,16 +1,22 @@
 import { KV_PASSWORD, usesKv } from "../../generators/docker.js";
+import { DIRECT_URL_NAMES } from "../../manifest/environment.js";
 import { coolifyBlock } from "../../manifest/host.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
 import {
   blankToUndefined,
+  directUrlFallbacks,
   domainAlreadyAttached,
   plainHttpWarning,
   readDeployFiles,
   requirePublicUrl,
   resolveApiUrl,
 } from "../inputs.js";
-import { generateDatabasePassword, withSecretHidden } from "../postgres.js";
+import {
+  connectionVariableNames,
+  generateDatabasePassword,
+  withSecretHidden,
+} from "../postgres.js";
 import type {
   BackupChange,
   BackupStatus,
@@ -90,6 +96,7 @@ export interface CoolifyTargetOptions {
 interface DeployPlan {
   client: CoolifyClient;
   serviceName: string;
+  composeYaml: string;
   publicUrl: string;
   projectUuid: string;
   serverUuid: string;
@@ -121,7 +128,7 @@ interface DeployPlan {
 /** The database step's outcome: what to report and the variables to send with the others. */
 interface DatabaseStep {
   change: DatabaseChange | null;
-  /** Connection variables, only right after the database was created. */
+  /** Initial connection variables or missing direct URL aliases on an existing application. */
   envs: readonly ServiceEnv[];
   /** The generated password, to keep out of error messages. */
   secret: string | null;
@@ -376,6 +383,7 @@ export class CoolifyTarget implements Target {
     return {
       client,
       serviceName: files.serviceName,
+      composeYaml: files.composeYaml,
       publicUrl,
       repository: git.repository,
       createRepository: git.createRepository,
@@ -648,13 +656,43 @@ async function ensureDatabase(
         `Coolify database ${database.uuid} exists but the application does not, and epsylon cannot read the database password to connect a new one. Set target.coolify.databaseUuid to null to create a new, empty database, or recreate the application in Coolify and set DATABASE_URL on it.`,
       );
     }
-    const keys = new Set((await plan.client.listEnvs(applicationUuid)).map((env) => env.key));
-    if (!keys.has("DATABASE_URL")) {
+    const entries = new Map(
+      (await plan.client.listEnvs(applicationUuid)).map(({ key, value }) => [key, value]),
+    );
+    const primary = entries.get("DATABASE_URL");
+    if (primary === undefined || primary === "") {
       throw new DeployPrerequisiteError(
         `DATABASE_URL is missing from Coolify application ${applicationUuid}. Set it again from the connection details of database ${database.uuid} in Coolify, or set target.coolify.databaseUuid to null to create a new, empty database.`,
       );
     }
-    return { change: { uuid: database.uuid, action: "unchanged" }, envs: [], secret: null };
+    // Locked values can be hidden even though the app receives them. In that case the
+    // generated Compose file supplies the aliases from DATABASE_URL on the host.
+    const missing = connectionVariableNames(manifest).filter(
+      (name) => DIRECT_URL_NAMES.has(name) && (!entries.has(name) || entries.get(name) === ""),
+    );
+    const envs: ServiceEnv[] = [];
+    let secret: string | null = null;
+    if (missing.length && primary && URL.canParse(primary)) {
+      const url = new URL(primary);
+      if (
+        ["postgres:", "postgresql:"].includes(url.protocol) &&
+        url.hostname === database.uuid &&
+        url.password
+      ) {
+        secret = url.password;
+        for (const key of missing) envs.push({ key, value: primary, is_shown_once: true });
+      }
+    }
+    if (missing.length && !envs.length) {
+      const fallbacks = directUrlFallbacks(plan.composeYaml, plan.serviceName);
+      const unavailable = missing.filter((name) => !fallbacks.includes(name));
+      if (unavailable.length) {
+        throw new DeployPrerequisiteError(
+          `Coolify has no readable managed DATABASE_URL for ${unavailable.join(", ")}. Run epsylon plan and commit the generated Compose file to supply these aliases at runtime.`,
+        );
+      }
+    }
+    return { change: { uuid: database.uuid, action: "unchanged" }, envs, secret };
   }
   if (applicationUuid !== null && !plan.createDatabase) {
     throw new DeployPrerequisiteError(

@@ -5,9 +5,11 @@ import {
   BUILD_CONTEXT,
   COMPOSE_RELATIVE_PATH,
   DOCKERFILE_RELATIVE_PATH,
+  directUrlFallback,
   kvUrlNames,
 } from "../generators/docker.js";
-import { HOST_CREDENTIAL_VARIABLES, type HostId } from "../manifest/host.js";
+import { applicationVariables, DIRECT_URL_NAMES } from "../manifest/environment.js";
+import type { HostId } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { DeployPrerequisiteError } from "./errors.js";
 import { connectionVariableNames, rejectSuppliedConnectionValues } from "./postgres.js";
@@ -244,8 +246,8 @@ export function collectEnvValues(
     );
   }
 
-  for (const variable of manifest.environment.variables) {
-    if (HOST_CREDENTIAL_VARIABLES.includes(variable.name) || managed.has(variable.name)) {
+  for (const variable of applicationVariables(manifest)) {
+    if (managed.has(variable.name)) {
       continue;
     }
     const value = env[variable.name];
@@ -317,6 +319,13 @@ function requireBuildContext(
       `Build context for ${serviceName} must be "${expected}" so ${hostLabel} builds inside the cloned repository. Run epsylon plan again.`,
     );
   }
+}
+
+/** Names backed by the generated fallback, never the values in the Compose file. */
+export function directUrlFallbacks(composeYaml: string, serviceName: string): string[] {
+  const environment = composeService(composeYaml, serviceName).environment;
+  if (!isRecord(environment)) return [];
+  return [...DIRECT_URL_NAMES].filter((name) => environment[name] === directUrlFallback(name));
 }
 
 function composeService(composeYaml: string, serviceName: string): Record<string, unknown> {

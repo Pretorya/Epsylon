@@ -124,6 +124,21 @@ obligatoire manquante arrête la commande avant toute création. Avec Postgres,
 les variables de connexion sont posées par `deploy` (voir « Postgres » plus
 bas) : une valeur pour l'une d'elles dans le shell arrête la commande.
 
+### Variables de l’application
+
+Après la mise à jour, lancez `epsylon init --update` puis `epsylon plan`.
+Enregistrez le fichier Compose généré dans Git avant de déployer. Vérifiez
+les indicateurs `required` existants, que la mise à jour conserve. Passez
+les variables facultatives à `required: false`. Une variable facultative
+sans valeur reste absente du conteneur. Une valeur déjà configurée chez
+l’hébergeur reste en place.
+
+`init` écarte les noms de plateforme et les lectures propres aux tests, aux
+scripts et aux outils. Le guide de migration liste les lectures de `VERCEL_*`
+à remplacer. Sur les deux hébergeurs, utilisez `--env-file` pour fournir
+`TZ`, `LANG` ou des variables de proxy comme `HTTPS_PROXY`. Epsylon ignore
+les valeurs du shell de la machine qui lance le déploiement pour ces noms.
+
 ### Valeurs depuis un fichier (`--env-file`)
 
 `--env-file <chemin>` lit les valeurs dans un fichier dotenv plutôt que dans le
@@ -140,7 +155,8 @@ epsylon deploy --env-file .env.production --wait
 - Avec Postgres, les variables de connexion du fichier (`DATABASE_URL` et les
   autres listées sous « Postgres ») sont aussi écartées, et listées : le
   fichier contient l'URL de l'ancienne base, et `deploy` pose la sienne.
-- Une valeur non vide déjà définie dans le shell l'emporte sur le fichier.
+- Pour les autres variables de l’application, une valeur non vide du shell
+  l’emporte sur le fichier.
 - Le fichier accepte `CLÉ=valeur`, `export` en tête, les commentaires `#`, les
   guillemets simples (texte littéral) et doubles (échappements `\n`, plusieurs
   lignes). Une ligne mal formée arrête la commande avant tout appel, avec son
@@ -292,12 +308,16 @@ pour que Coolify puisse la sauvegarder et la restaurer.
   `target.coolify.databaseUuid`, en ajoutant la ligne après `applicationUuid`
   si le manifeste ne l'a pas. Une base créée avant l'échec d'une étape
   suivante est enregistrée aussi.
-- `deploy` génère le mot de passe et construit l'URL de connexion ; il ne les
-  affiche ni ne les stocke jamais. Il les pose une fois sur l'application,
-  verrouillées (`is_shown_once`) : `DATABASE_URL`, chaque nom détecté qui
-  contient une URL (`POSTGRES_URL`, `POSTGRES_PRISMA_URL`…), et les noms
-  `PG*` et `POSTGRES_HOST`/`USER`/`PASSWORD`/`DATABASE` détectés. Ne les
-  définissez pas vous-même.
+- `deploy` génère le mot de passe et verrouille les paramètres de connexion
+  sur l’application. Il fournit `DATABASE_URL`, les paramètres de connexion
+  connus `POSTGRES_*` et `PG*` et les alias détectés `DATABASE_URL_UNPOOLED`,
+  `DIRECT_URL` et `DIRECT_DATABASE_URL`. Les URL de répliques restent distinctes.
+- Lors d’une mise à jour, les alias manquants reprennent la connexion existante.
+  Quand Coolify masque sa valeur, Compose utilise `DATABASE_URL` au démarrage.
+  Si l’API masque aussi le fichier Compose déployé, `status --drift` ne peut
+  vérifier que les noms explicites et peut encore signaler un alias absent.
+  Avec Prisma Accelerate, suivez les étapes de `MIGRATION.md` pour rétablir
+  une connexion directe avant de déployer.
 - L'application rejoint le réseau Docker de la destination
   (`connect_to_docker_network`) et joint la base par son identifiant.
 - Les déploiements suivants vérifient la base et n'y touchent pas. Ils

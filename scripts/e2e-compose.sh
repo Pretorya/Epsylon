@@ -56,6 +56,8 @@ export POSTGRES_PASSWORD
 export DATABASE_URL="postgres://epsylon:${POSTGRES_PASSWORD}@postgres:5432/epsylon"
 # Inlined by next build into the prerendered home page: proves the Compose build argument (#91).
 export NEXT_PUBLIC_E2E_BUILD="e2e-$$-${RANDOM}"
+unset EPSYLON_OPTIONAL_MISSING DIRECT_DATABASE_URL
+export EPSYLON_OPTIONAL_PRESENT=provided
 
 # --project-directory and -f as in the generated MIGRATION.md, so the runbook command is what gets tested.
 "${compose[@]}" up --build --detach --wait --wait-timeout 300
@@ -66,6 +68,11 @@ for attempt in $(seq 1 30); do
     && [ "$body" = "ok" ]; then
     echo "ok - app answers and reaches Postgres (attempt $attempt)"
     if [ "$1" = next-postgres-app ]; then
+      "${compose[@]}" exec -T app node -e '
+        const env = process.env;
+        if ("EPSYLON_OPTIONAL_MISSING" in env || env.EPSYLON_OPTIONAL_PRESENT !== "provided" ||
+            !env.DATABASE_URL || env.DIRECT_DATABASE_URL !== env.DATABASE_URL) process.exit(1);'
+      echo "ok - missing optional variable absent, supplied value and database alias present"
       "${compose[@]}" exec -T app wget -qO- http://127.0.0.1:3000/ | grep -q "epsylon e2e build=${NEXT_PUBLIC_E2E_BUILD}"
       echo "ok - home page renders the NEXT_PUBLIC_* value passed at build time"
     fi
