@@ -34,11 +34,39 @@ const projectSchema = z.strictObject({
   root: z.string().min(1),
 });
 
+/** Goes into the generated Dockerfile. YAML reads an unquoted 10 as a number, and 9.10 as 9.1. */
+const toolVersion = (field: string) => {
+  const error = `${field} must be a quoted version, such as "24" or "9.15.9"`;
+  return z.string({ error }).regex(/^\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?$/, { error });
+};
+
+/** Path inside the repository, copied by the Dockerfile. */
+const installFile = z.string().regex(/^(?!\/)(?!(?:.*\/)?\.\.(?:\/|$))[\w.@/-]+$/, {
+  error: "installFiles entries must be paths inside the repository, such as patches",
+});
+
+/** Node.js major of the image when `stack.nodeVersion` is absent. */
+export const DEFAULT_NODE_MAJOR = 22;
+
 const stackSchema = z.strictObject({
   framework: z.literal("nextjs", { error: "framework must be nextjs" }),
   nextVersion: z.string().min(1).nullable(),
   packageManager: z.enum(["npm", "pnpm", "yarn", "bun", "unknown"], {
     error: "packageManager must be npm, pnpm, yarn, bun, or unknown",
+  }),
+  /** The three fields below were added in 0.6 (#193). Older manifests do not have them. */
+  packageManagerVersion: toolVersion("packageManagerVersion").optional().meta({
+    description:
+      "Version of the package manager in the image: a major such as 10 for its latest release, or an exact version. Absent: the default of the image.",
+  }),
+  nodeVersion: toolVersion("nodeVersion")
+    .optional()
+    .meta({
+      description: `Node.js version of the image, such as 24. Absent: ${DEFAULT_NODE_MAJOR}.`,
+    }),
+  installFiles: z.array(installFile).optional().meta({
+    description:
+      "Files and directories the install needs besides package.json and the lockfile, such as pnpm-workspace.yaml.",
   }),
 });
 

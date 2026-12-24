@@ -60,6 +60,37 @@ du dépôt. Une construction locale utilise le même dossier :
 docker compose --project-directory . -f .epsylon/docker-compose.yml build
 ```
 
+### Versions de l'image
+
+L'image installe avec la version du gestionnaire de paquets du projet. `init` la
+lit dans `packageManager` de `package.json`, puis dans `engines`, puis dans le
+lockfile de pnpm. Elle utilise Node.js 22, ou une version plus récente quand
+`engines.node` en demande une. Pour choisir vous-même, indiquez les versions dans
+`epsylon.yaml`, entre guillemets, et relancez `epsylon plan` :
+
+```yaml
+stack:
+  packageManager: pnpm
+  packageManagerVersion: "10" # ou une version exacte, comme "10.33.0"
+  nodeVersion: "24"
+  installFiles: # copiés avant l'installation
+    - patches
+    - pnpm-workspace.yaml
+```
+
+Ajoutez à `installFiles` tout autre fichier que l'installation lit, comme un script
+appelé par `postinstall`. `init --update` garde vos choix tant que le dépôt les
+permet.
+
+Si `postinstall` lance `prisma generate`, exécutez `epsylon init --update`
+puis `epsylon plan` sur un projet existant. Epsylon copie `prisma/schema.prisma`
+ou `schema.prisma` et la configuration Prisma à la racine avant d'installer les
+dépendances. Ajoutez les chemins de schéma personnalisés et les modules importés
+par la configuration à `stack.installFiles`. Si `postinstall` lance aussi des
+migrations, il lui faut toujours une connexion à la base pendant le build.
+
+### Arguments de build
+
 Les variables `NEXT_PUBLIC_*` non secrètes du manifeste sont passées comme
 arguments de build, car Next.js les intègre au moment de `next build`. En
 changer une demande un nouveau déploiement, pas seulement un redémarrage.

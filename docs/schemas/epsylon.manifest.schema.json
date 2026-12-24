@@ -52,6 +52,24 @@
             "bun",
             "unknown"
           ]
+        },
+        "packageManagerVersion": {
+          "description": "Version of the package manager in the image: a major such as 10 for its latest release, or an exact version. Absent: the default of the image.",
+          "type": "string",
+          "pattern": "^\\d+(?:\\.\\d+){0,2}(?:-[0-9A-Za-z.-]+)?$"
+        },
+        "nodeVersion": {
+          "description": "Node.js version of the image, such as 24. Absent: 22.",
+          "type": "string",
+          "pattern": "^\\d+(?:\\.\\d+){0,2}(?:-[0-9A-Za-z.-]+)?$"
+        },
+        "installFiles": {
+          "description": "Files and directories the install needs besides package.json and the lockfile, such as pnpm-workspace.yaml.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!\\/)(?!(?:.*\\/)?\\.\\.(?:\\/|$))[\\w.@/-]+$"
+          }
         }
       },
       "required": [

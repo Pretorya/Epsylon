@@ -4,7 +4,17 @@ import type { Command } from "commander";
 import { detectDatabase } from "../detectors/database.js";
 import { detectEnvironment } from "../detectors/environment.js";
 import { mergeFragments } from "../detectors/merge.js";
-import { detectStack, UNSUPPORTED_STACK, UnsupportedStackError } from "../detectors/stack.js";
+import {
+  detectStack,
+  readPackageJson,
+  UNSUPPORTED_STACK,
+  UnsupportedStackError,
+} from "../detectors/stack.js";
+import {
+  acceptsNodeVersion,
+  acceptsPackageManagerVersion,
+  detectLockfiles,
+} from "../detectors/toolchain.js";
 import { detectVercel, vercelConfigReadable } from "../detectors/vercel.js";
 import type { ProgramIO } from "../io.js";
 import {
@@ -98,7 +108,7 @@ export function runInit(options: InitOptions, io: ProgramIO): number {
   try {
     const manifest = buildManifest(cwd, requested ?? existingHost(filePath));
     writeManifestFile(filePath, manifest);
-    const warnings = detectionWarnings(manifest.stack.packageManager, manifest.stack.nextVersion);
+    const warnings = detectionWarnings(cwd, manifest.stack);
     if (json) {
       const data: JsonObject = { manifestPath };
       if (warnings.length > 0) {
@@ -137,6 +147,13 @@ function runUpdate(
     const readable = vercelConfigReadable(cwd);
     const update = updateManifest(existing, buildManifest(cwd, manifestHost(existing).id), {
       vercelConfigReadable: readable,
+      acceptsVersion: (field, version) => {
+        const pkg = readPackageJson(cwd) ?? {};
+        return field === "nodeVersion"
+          ? acceptsNodeVersion(pkg, version)
+          : acceptsPackageManagerVersion(cwd, pkg, existing.stack.packageManager, version);
+      },
+      fileExists: (path) => existsSync(join(cwd, path)),
     });
     const parsed = manifestV1Schema.safeParse(update.manifest);
     if (!parsed.success) {
@@ -147,10 +164,7 @@ function runUpdate(
       writeManifestFields(filePath, source, parsed.data, update.changedPaths);
     }
 
-    const warnings = detectionWarnings(
-      parsed.data.stack.packageManager,
-      parsed.data.stack.nextVersion,
-    );
+    const warnings = detectionWarnings(cwd, parsed.data.stack);
     if (!readable && hasVercelJsonData(existing)) {
       warnings.push(
         "vercel.json is missing or not valid JSON; vercel.crons and vercel.routing were kept as they are.",
@@ -221,8 +235,12 @@ function formatChange(change: ManifestChange): string {
   if (change.item !== undefined) {
     return `${symbol} ${change.path} ${change.item}`;
   }
-  if (change.from !== undefined || change.to !== undefined) {
+  if (change.from !== undefined && change.to !== undefined) {
     return `${symbol} ${change.path} ${String(change.from)} -> ${String(change.to)}`;
+  }
+  const value = change.to ?? change.from;
+  if (value !== undefined) {
+    return `${symbol} ${change.path} ${String(value)}`;
   }
   return `${symbol} ${change.path}`;
 }
@@ -329,12 +347,18 @@ function withObjectStorage(manifest: ManifestV1): ManifestV1 {
   };
 }
 
-function detectionWarnings(packageManager: string, nextVersion: string | null): string[] {
+function detectionWarnings(cwd: string, stack: ManifestV1["stack"]): string[] {
   const warnings: string[] = [];
-  if (packageManager === "unknown") {
+  if (stack.packageManager === "unknown") {
     warnings.push("Package manager was not detected; set stack.packageManager in epsylon.yaml.");
   }
-  if (nextVersion === null) {
+  const [chosen, ...others] = detectLockfiles(cwd, readPackageJson(cwd) ?? {});
+  if (chosen !== undefined && others.length > 0) {
+    warnings.push(
+      `Several lockfiles were found: ${chosen.file} is used (${chosen.manager}), not ${others.map(({ file }) => file).join(", ")}. If that is wrong, delete the ones the project no longer uses, or set packageManager in package.json, then run epsylon init --update.`,
+    );
+  }
+  if (stack.nextVersion === null) {
     warnings.push("Next.js version was not detected; set stack.nextVersion in epsylon.yaml.");
   }
   return warnings;

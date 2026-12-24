@@ -52,21 +52,36 @@ describe("detectStack", () => {
   it("reads the minimal fixture", () => {
     expect(detectStack(join(fixtures, "next-postgres-vercel-minimal"))).toEqual({
       project: { name: "next-postgres-vercel-minimal", root: "." },
-      stack: { framework: "nextjs", nextVersion: "15.1.0", packageManager: "pnpm" },
+      stack: {
+        framework: "nextjs",
+        nextVersion: "15.1.0",
+        packageManager: "pnpm",
+        packageManagerVersion: "9.15.0",
+      },
     });
   });
 
   it("reads the edge fixture", () => {
     expect(detectStack(join(fixtures, "next-edge-middleware"))).toEqual({
       project: { name: "next-edge-middleware", root: "." },
-      stack: { framework: "nextjs", nextVersion: "15.2.0", packageManager: "npm" },
+      stack: {
+        framework: "nextjs",
+        nextVersion: "15.2.0",
+        packageManager: "npm",
+        packageManagerVersion: "10.9.2",
+      },
     });
   });
 
   it("reads the kv fixture", () => {
     expect(detectStack(join(fixtures, "next-vercel-kv-blocking"))).toEqual({
       project: { name: "next-vercel-kv-blocking", root: "." },
-      stack: { framework: "nextjs", nextVersion: "15.0.0", packageManager: "yarn" },
+      stack: {
+        framework: "nextjs",
+        nextVersion: "15.0.0",
+        packageManager: "yarn",
+        packageManagerVersion: "1.22.22",
+      },
     });
   });
 
@@ -93,6 +108,7 @@ describe("detectStack", () => {
       framework: "nextjs",
       nextVersion: "15.1.0",
       packageManager: "bun",
+      packageManagerVersion: "1.2.0",
     });
     expect(detected.project.root).toBe(".");
     expect(detected.project.name).toBe(cwd.split("/").at(-1));

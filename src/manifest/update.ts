@@ -38,7 +38,13 @@ export interface UpdateOptions {
    * are then kept, so a deleted `vercel.json` does not remove every cron task.
    */
   vercelConfigReadable: boolean;
+  /** `true` when the repository allows this existing version, which the user may have chosen. */
+  acceptsVersion: (field: VersionField, version: string) => boolean;
+  /** `true` when a path of `stack.installFiles` is in the repository. */
+  fileExists: (path: string) => boolean;
 }
+
+export type VersionField = "packageManagerVersion" | "nodeVersion";
 
 type Scalar = string | boolean | null;
 
@@ -69,6 +75,7 @@ const MIRRORS: readonly { path: string[]; key: (item: unknown) => string; vercel
 
 const VARIABLES_PATH = ["environment", "variables"];
 const OBJECT_STORAGE_PATH = ["compliance", "objectStorage"];
+const INSTALL_FILES_PATH = ["stack", "installFiles"];
 
 export function updateManifest(
   existing: ManifestV1,
@@ -89,6 +96,41 @@ export function updateManifest(
     setIn(manifest, path, after);
     changes.push({ path: pointer(path), action: "changed", from: before, to: after });
     changedPaths.push(path);
+  }
+
+  for (const field of ["packageManagerVersion", "nodeVersion"] as const) {
+    const before = existing.stack[field];
+    const after = mergeVersion(existing, detected, field, options);
+    if (after === before) {
+      continue;
+    }
+    if (after === undefined) {
+      delete manifest.stack[field];
+    } else {
+      manifest.stack[field] = after;
+    }
+    changes.push({
+      path: pointer(["stack", field]),
+      action: before === undefined ? "added" : after === undefined ? "removed" : "changed",
+      ...(before === undefined ? {} : { from: before }),
+      ...(after === undefined ? {} : { to: after }),
+    });
+    changedPaths.push(["stack", field]);
+  }
+
+  // The user may add a file the install needs, so an entry stays while the repository has it.
+  const filesBefore = existing.stack.installFiles ?? [];
+  const filesAfter = [
+    ...new Set([...filesBefore.filter(options.fileExists), ...(detected.stack.installFiles ?? [])]),
+  ];
+  if (!sameJson(filesBefore, filesAfter)) {
+    if (filesAfter.length === 0) {
+      delete manifest.stack.installFiles;
+    } else {
+      manifest.stack.installFiles = filesAfter;
+    }
+    changes.push(...diffList(pointer(INSTALL_FILES_PATH), filesBefore, filesAfter, String));
+    changedPaths.push(INSTALL_FILES_PATH);
   }
 
   for (const { path, key, vercelJson } of MIRRORS) {
@@ -132,6 +174,32 @@ export function updateManifest(
   }
 
   return { manifest, changes, kept, changedPaths };
+}
+
+/**
+ * An existing version stays while the repository allows it. It goes when it belongs to another
+ * package manager, and is replaced when the repository now asks for something else.
+ */
+function mergeVersion(
+  existing: ManifestV1,
+  detected: ManifestV1,
+  field: VersionField,
+  options: UpdateOptions,
+): string | undefined {
+  const before = existing.stack[field];
+  const after = detected.stack[field];
+  const manager = detected.stack.packageManager;
+  if (
+    field === "packageManagerVersion" &&
+    manager !== "unknown" &&
+    manager !== existing.stack.packageManager
+  ) {
+    return after;
+  }
+  if (before === undefined) {
+    return after;
+  }
+  return after === undefined || options.acceptsVersion(field, before) ? before : after;
 }
 
 /**

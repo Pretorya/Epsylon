@@ -240,6 +240,23 @@ describe("manifest v1", () => {
     });
   });
 
+  it.each([
+    ["packageManagerVersion: 10", "/stack/packageManagerVersion", "must be a quoted version"],
+    ['packageManagerVersion: "10 && id"', "/stack/packageManagerVersion", "must be a quoted"],
+    ['nodeVersion: "latest"', "/stack/nodeVersion", "nodeVersion must be a quoted version"],
+    ["installFiles: [../secrets]", "/stack/installFiles/0", "must be paths inside the repository"],
+    ["installFiles: [a/../../b]", "/stack/installFiles/0", "must be paths inside the repository"],
+    ["installFiles: [/etc/passwd]", "/stack/installFiles/0", "must be paths inside the repository"],
+    ['installFiles: ["a b"]', "/stack/installFiles/0", "must be paths inside the repository"],
+  ])("rejects %s, which would end up in the Dockerfile (#193)", (line, path, message) => {
+    const invalid = parseFailure(
+      handwritten.replace("packageManager: pnpm\n", `packageManager: pnpm\n  ${line}\n`),
+    );
+    expect(invalid.errors).toEqual([
+      { code: MANIFEST_INVALID, message: expect.stringContaining(message), path },
+    ]);
+  });
+
   it("rejects a secret value stored on a variable", () => {
     const invalid = parseFailure(
       handwritten.replace(
