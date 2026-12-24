@@ -48,7 +48,7 @@ pnpm lint
 pnpm build
 ```
 
-Work happens on branches merged into `dev`, then promoted to `staging` and `main`: see
+Work happens on branches merged into `dev`, then promoted to `main`: see
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Architecture (canonical, English):** [`docs/adr/`](docs/adr).
