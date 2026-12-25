@@ -8,6 +8,7 @@ import {
   variableDrift,
 } from "../drift.js";
 import { blankToUndefined, publicHttpsUrl } from "../inputs.js";
+import { postgresVersionDrift } from "../postgres.js";
 import type { DriftItem, DriftReport } from "../target.js";
 import { type BackupSpec, backupSpec, ownBackups } from "./backups.js";
 import type { DokployPostgres, DokploySchedule } from "./client.js";
@@ -52,7 +53,7 @@ function databaseDrift(manifest: ManifestV1, database: DokployPostgres | null): 
   if (database === null) {
     return [missingDatabase(manifest)];
   }
-  const items: DriftItem[] = [];
+  const items = postgresVersionDrift(manifest, database.id, database.major);
   if (database.externalPort !== null) {
     items.push({
       kind: "database-public",

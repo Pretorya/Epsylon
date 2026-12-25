@@ -1,3 +1,4 @@
+import { imageMajor } from "../../manifest/postgres.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
 import { directUrlFallbacks } from "../inputs.js";
 import { coolifyApiRoot } from "./inputs.js";
@@ -104,6 +105,7 @@ export interface CoolifyBackupExecution {
 }
 
 export interface CoolifyDatabase {
+  major: number | null;
   uuid: string;
   name: string;
   /** Coolify's `status`, such as `running:healthy`, or `null` when absent. */
@@ -291,6 +293,7 @@ export class CoolifyClient {
       uuid: body.uuid,
       name: typeof body.name === "string" ? body.name : body.uuid,
       status: typeof body.status === "string" && body.status !== "" ? body.status : null,
+      major: imageMajor(body.image),
       isPublic: body.is_public === true,
     };
   }

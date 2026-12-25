@@ -97,6 +97,10 @@ const databaseSchema = z
     }),
     postgres: z.strictObject({
       detected: z.boolean(),
+      major: z.int().min(15).max(19).optional().meta({
+        description:
+          "Major version of the official Postgres Alpine image for new databases. Defaults to 16. Existing databases are never upgraded.",
+      }),
       hints: z.strictObject({
         envVarNames: z.array(envVarName),
       }),

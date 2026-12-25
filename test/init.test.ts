@@ -1,4 +1,12 @@
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -26,6 +34,130 @@ async function run(...args: string[]) {
 
 afterEach(() => {
   process.exitCode = undefined;
+});
+
+describe("database selection (#187)", () => {
+  function repository(driver?: string) {
+    const cwd = mkdtempSync(join(tmpdir(), "epsylon-dialect-"));
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({
+        name: "shop",
+        dependencies: { next: "16.1.0", ...(driver ? { [driver]: "1.0.0" } : {}) },
+      }),
+    );
+    writeFileSync(join(cwd, ".env.example"), "DATABASE_URL=never-print-this");
+    return cwd;
+  }
+
+  it.each([
+    ["mysql2", "MySQL"],
+    ["mysql", "MySQL"],
+    ["@planetscale/database", "MySQL"],
+    ["better-sqlite3", "SQLite"],
+    ["sqlite3", "SQLite"],
+    ["@libsql/client", "SQLite"],
+  ])(
+    "warns about %s and omits the Postgres service and copy instructions",
+    async (driver, engine) => {
+      const cwd = repository(driver);
+      const result = await run("init", "--cwd", cwd, "--json");
+      expect(result.exitCode).toBe(0);
+      const warnings = JSON.parse(result.stdout).data.warnings.join(" ");
+      expect(warnings).toContain(engine);
+      expect(warnings).toContain("not supported");
+      expect(result.stdout).not.toContain("never-print-this");
+      const manifest = readManifestFile(join(cwd, "epsylon.yaml"));
+      expect(manifest.database.postgres.detected).toBe(false);
+      expect(manifest.environment.variables.map((v) => v.name)).toContain("DATABASE_URL");
+      expect((await run("plan", "--cwd", cwd)).exitCode).toBe(0);
+      expect(existsSync(join(cwd, ".epsylon/docker-compose.local.yml"))).toBe(false);
+      const guide = readFileSync(join(cwd, ".epsylon/MIGRATION.md"), "utf8");
+      expect(guide).not.toContain("pg_dump");
+      expect(guide).toContain("arrange any data transfer separately");
+    },
+  );
+
+  it.each(["mysql", "sqlite"])(
+    "prefers the Prisma %s datasource and skips automatic migrations",
+    async (provider) => {
+      const cwd = repository(provider === "mysql" ? "mysql2" : "pg");
+      mkdirSync(join(cwd, "prisma/migrations/001"), { recursive: true });
+      writeFileSync(join(cwd, "prisma/migrations/001/migration.sql"), "SELECT 1");
+      writeFileSync(
+        join(cwd, "prisma/schema.prisma"),
+        `// provider = "postgresql"\ndatasource db {\n provider = "${provider}"\n url = env("DATABASE_URL")\n}`,
+      );
+      const result = await run("init", "--cwd", cwd);
+      expect(result.stderr).toMatch(/(MySQL|SQLite) detected/);
+      const path = join(cwd, "epsylon.yaml");
+      const manifest = readManifestFile(path);
+      expect(manifest.database.postgres.detected).toBe(false);
+      expect(manifest.database.migrations).toBeUndefined();
+      manifest.database.postgres.detected = true;
+      writeManifestFile(path, manifest);
+      const update = await run("init", "--update", "--cwd", cwd);
+      expect(update.stderr).toContain("not supported");
+      expect(readManifestFile(path).database.postgres.detected).toBe(false);
+    },
+  );
+
+  it.each(["sqlite", "mysql", "turso"])(
+    "reads a static Drizzle %s dialect without executing config",
+    async (dialect) => {
+      const cwd = repository("pg");
+      writeFileSync(
+        join(cwd, "drizzle.config.ts"),
+        `throw Error("do not execute"); export default defineConfig({dialect:'${dialect}',dbCredentials:{url:process.env.DATABASE_URL}})`,
+      );
+      const result = await run("init", "--cwd", cwd);
+      expect(result.stderr).toContain(dialect === "mysql" ? "MySQL" : "SQLite");
+      expect(readManifestFile(join(cwd, "epsylon.yaml")).database.postgres.detected).toBe(false);
+    },
+  );
+
+  it.each([
+    ["schema.prisma", 'datasource db { provider = "postgresql" }'],
+    ["drizzle.config.mjs", "/* dialect: 'mysql' */ export default {dialect:'postgresql'}"],
+  ])("recognises PostgreSQL in %s even without a URL", async (file, config) => {
+    const cwd = repository("sqlite3");
+    writeFileSync(join(cwd, ".env.example"), "");
+    writeFileSync(join(cwd, file), config);
+    const result = await run("init", "--cwd", cwd);
+    expect(result.stderr).not.toMatch(/SQLite|MySQL/);
+    expect(readManifestFile(join(cwd, "epsylon.yaml")).database.postgres.detected).toBe(true);
+  });
+
+  it("keeps the DATABASE_URL fallback but preserves a manual opt-out and major on refresh", async () => {
+    const cwd = repository();
+    const path = join(cwd, "epsylon.yaml");
+    await run("init", "--cwd", cwd);
+    const manifest = readManifestFile(path);
+    expect(manifest.database.postgres.detected).toBe(true);
+    manifest.database.postgres.detected = false;
+    manifest.database.postgres.major = 18;
+    writeManifestFile(path, manifest);
+    expect((await run("init", "--update", "--cwd", cwd)).exitCode).toBe(0);
+    expect(readManifestFile(path).database.postgres).toMatchObject({ detected: false, major: 18 });
+    writeFileSync(join(cwd, "schema.prisma"), 'datasource db { provider = "postgresql" }');
+    const changed = await run("init", "--update", "--cwd", cwd);
+    expect(changed.stderr).toContain("set database.postgres.detected to false");
+    expect(readManifestFile(path).database.postgres).toMatchObject({ detected: true, major: 18 });
+  });
+
+  it("protects a manually configured migration when the provider changes", async () => {
+    const cwd = repository();
+    const path = join(cwd, "epsylon.yaml");
+    await run("init", "--cwd", cwd);
+    const manifest = readManifestFile(path);
+    manifest.database.migrations = ["node", "tasks/migrate.js"];
+    writeManifestFile(path, manifest);
+    writeFileSync(join(cwd, "schema.prisma"), 'datasource db { provider = "mysql" }');
+    const update = await run("init", "--cwd", cwd, "--update");
+    expect(update.exitCode).not.toBe(0);
+    expect(update.stderr).toContain("Set database.migrations to null");
+    expect(readManifestFile(path)).toEqual(manifest);
+  });
 });
 
 it("refreshes Vercel and Accelerate notes while keeping user flags (#194, #195)", async () => {

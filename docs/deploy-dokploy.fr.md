@@ -140,13 +140,21 @@ curl -fsS -H "x-api-key: $DOKPLOY_API_KEY" "$DOKPLOY_URL/api/sshKey.all" \
 
 ## Postgres
 
+Avant de créer la base, choisissez pour `database.postgres.major` un entier
+de 15 à 19 au moins égal à la version majeure de la source et lancez
+`epsylon plan`. À partir de Postgres 18, Dokploy monte le répertoire de
+données propre à la version, par exemple `/var/lib/postgresql/18/docker`.
+Un écart de version bloque `deploy` et apparaît sous `database-version` dans
+`status --drift`. Epsylon ne met jamais à niveau une base existante.
+Voir [la détection de Postgres et le choix de l’image](deploy.fr.md#postgres).
+
 Les alias détectés `DATABASE_URL_UNPOOLED`, `DIRECT_URL` et `DIRECT_DATABASE_URL`
 utilisent la base principale. Le prochain déploiement rétablit les alias
 manquants. `status --drift` vérifie chaque nom. Les URL de répliques restent
 distinctes.
 
 Quand `init` a détecté Postgres, `deploy` crée `<project.name>-postgres`
-(`postgres:16-alpine`) sans port externe, la démarre et pose les variables de
+(`postgres:16-alpine` par défaut) sans port externe, la démarre et pose les variables de
 connexion sur l'application. Il ne modifie et ne supprime jamais une base
 existante, et s'arrête si la base a un port externe.
 

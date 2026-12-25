@@ -40,7 +40,7 @@ interface Recorded {
 interface FakeOptions {
   migrationStatus?: string;
   /** `GET /databases/{uuid}`; `null` answers 404. */
-  database?: { is_public?: boolean; status?: string } | null;
+  database?: { image?: string; is_public?: boolean; status?: string } | null;
   /** Keys returned by `GET /applications/{uuid}/envs`. */
   envKeys?: string[];
   databaseUrl?: string;
@@ -73,6 +73,47 @@ afterEach(() => {
 });
 
 describe("deploy with a standalone Coolify Postgres", () => {
+  it("compares the default major when the host reports an image on an older manifest", async () => {
+    const manifest = postgresManifest();
+    coolifyBlock(manifest).applicationUuid = APP;
+    coolifyBlock(manifest).databaseUuid = DB;
+    const cwd = writeProject(manifest);
+    const host = fakeCoolify({ database: { image: "postgres:18" } });
+    const result = await deploy(cwd, host.fetch);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("Expected Postgres 16");
+    expect(host.calls.every((call) => call.method === "GET")).toBe(true);
+  });
+
+  it("selects Postgres 18 on Coolify and stops before writes on version drift", async () => {
+    const manifest = postgresManifest();
+    manifest.database.postgres.major = 18;
+    const cwd = writeProject(manifest);
+    const first = fakeCoolify();
+    expect((await deploy(cwd, first.fetch)).code).toBe(0);
+    expect(
+      first.calls.find((call) => route(call) === "POST /databases/postgresql")?.body,
+    ).toMatchObject({ image: "postgres:18-alpine" });
+    const same = fakeCoolify({
+      database: { image: "docker.io/library/postgres:18.3-alpine@sha256:abc" },
+    });
+    expect((await deploy(cwd, same.fetch)).code).toBe(0);
+    for (const image of ["postgres:16-alpine", "private-registry/postgres:unknown"]) {
+      const host = fakeCoolify({ database: { image } });
+      const blocked = await deploy(cwd, host.fetch);
+      expect(blocked.code).not.toBe(0);
+      expect(blocked.stderr).toContain("database.postgres.major");
+      expect(blocked.stderr).not.toContain("private-registry");
+      expect(host.calls.every((c) => c.method === "GET")).toBe(true);
+      const drift = await status(cwd, host.fetch, true, { drift: true, strict: true });
+      expect(drift.code).toBe(1);
+      expect(JSON.parse(drift.stdout).data.drift.items).toContainEqual(
+        expect.objectContaining({ kind: "database-version", item: DB }),
+      );
+      expect(drift.stdout).not.toContain("private-registry");
+    }
+  });
+
   it("waits for migrations before starting the Coolify web deployment, including updates", async () => {
     const manifest = postgresManifest();
     manifest.database.migrations = "prisma";
@@ -917,6 +958,7 @@ function fakeCoolify(options: FakeOptions = {}): {
           uuid: DB,
           name: "demo-postgres",
           status: options.database?.status ?? "running:healthy",
+          image: options.database?.image,
           is_public: options.database?.is_public ?? false,
         },
       };

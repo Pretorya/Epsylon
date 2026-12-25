@@ -1,3 +1,4 @@
+import { imageMajor } from "../../manifest/postgres.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
 import { dokployApiRoot } from "./inputs.js";
 
@@ -51,6 +52,7 @@ export interface DokploySchedule {
 
 /** Fields Epsylon reads from `postgres.one`. `password` is secret: never print or log it. */
 export interface DokployPostgres {
+  major: number | null;
   id: string;
   name: string;
   /** Its hostname on Dokploy's network. */
@@ -505,6 +507,7 @@ function parsePostgres(body: unknown): DokployPostgres {
     name: text(body.name) ?? id,
     appName,
     password,
+    major: imageMajor(body.dockerImage),
     status: text(body.applicationStatus),
     externalPort: typeof body.externalPort === "number" ? body.externalPort : null,
     serverId: text(body.serverId),

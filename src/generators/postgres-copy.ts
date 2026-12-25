@@ -1,5 +1,6 @@
 import { DIRECT_URL_NAMES } from "../manifest/environment.js";
 import { manifestHost } from "../manifest/host.js";
+import { postgresImage, postgresMajor } from "../manifest/postgres.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { databaseName } from "../targets/postgres.js";
 import { POSTGRES_DB, POSTGRES_USER } from "./docker.js";
@@ -13,8 +14,7 @@ const COUNT_ROWS_SQL =
 const PROMPT_URL =
   "read -rsp 'Source database URL (direct connection): ' SOURCE_DATABASE_URL && echo && export SOURCE_DATABASE_URL";
 
-/** The standalone Coolify database `deploy` creates (ADR-0011, `targets/postgres.ts`). */
-const TARGET_IMAGE_MAJOR = 16;
+/** The standalone database `deploy` creates (ADR-0011, `targets/postgres.ts`). */
 const TARGET_USER = POSTGRES_USER;
 const TARGET_DB = POSTGRES_DB;
 
@@ -32,20 +32,24 @@ interface CopySource {
  */
 export function postgresCopySection(manifest: ManifestV1): string {
   if (!manifest.database.postgres.detected) {
+    if (manifest.database.postgres.hints.envVarNames.length > 0) {
+      return "Managed Postgres is disabled. Check the application's database settings and arrange any data transfer separately.\n";
+    }
     return "No Postgres database was detected, so there is no data to copy.\n";
   }
+  const major = postgresMajor(manifest);
   const source = copySource(manifest);
   const host = manifestHost(manifest);
   // libpq PG* variables need no URL argument.
   const conn = source.exportLine === null ? "" : '"$SOURCE_DATABASE_URL" ';
   const lines: string[] = [
-    `Source: ${source.label}. The target is the standalone ${host.label} Postgres that \`epsylon deploy\` creates (\`${databaseName(manifest)}\`, Postgres ${TARGET_IMAGE_MAJOR}, user \`${TARGET_USER}\`, database \`${TARGET_DB}\`), which is not published outside the ${host.label} server. Epsylon does not copy data; run these steps yourself.`,
+    `Source: ${source.label}. The target is the standalone ${host.label} Postgres that \`epsylon deploy\` creates (\`${databaseName(manifest)}\`, Postgres ${major}, user \`${TARGET_USER}\`, database \`${TARGET_DB}\`), which is not published outside the ${host.label} server. Epsylon does not copy data; run these steps yourself.`,
     "",
     "### Before the copy",
     "",
     "- **Freeze writes.** Put the app in maintenance or read-only mode on Vercel, or rows written after the dump are lost.",
-    `- **Versions.** \`pg_dump\` must be at least the source server's version, and \`pg_restore\` refuses a dump from a newer major than ${TARGET_IMAGE_MAJOR}. Check the source with \`psql ${conn}-c 'SHOW server_version'\`; if it is newer than ${TARGET_IMAGE_MAJOR}, change the image of the ${host.label} database to that major (database, ${host.id === "dokploy" ? "Advanced" : "Configuration"}) before the import.`,
-    `- **Extensions.** List them with \`psql ${conn}-c 'SELECT extname FROM pg_extension'\`. \`postgres:${TARGET_IMAGE_MAJOR}-alpine\` has the contrib extensions, not \`pgvector\` or \`postgis\`: use an image that ships them.`,
+    `- **Versions.** Check the source with \`psql ${conn}-c 'SHOW server_version'\` before the first deploy. If it is newer than Postgres ${major}, set \`database.postgres.major\` to match the source, then run \`epsylon plan\` again. Use \`pg_dump\` and \`pg_restore\` from the target major. Epsylon never upgrades an existing database.`,
+    `- **Extensions.** List them with \`psql ${conn}-c 'SELECT extname FROM pg_extension'\`. The official \`${postgresImage(major)}\` image does not include pgvector or PostGIS. Epsylon cannot select a custom image. Resolve these dependencies before importing.`,
     "- **Direct connection.** Use the non-pooled URL: `pg_dump` does not work through a transaction pooler (Neon `-pooler` hosts, Supabase port `6543`).",
   ];
   if (source.note !== null) {

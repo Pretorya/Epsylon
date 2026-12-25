@@ -66,6 +66,15 @@ This covers `stack.framework`, `stack.nextVersion`, `stack.packageManager`,
 `vercel.edge.middleware`, `vercel.images.usesNextImage` and
 `vercel.cache.unstableCache`.
 
+Since 0.6 (#187), `database.postgres.detected: false` survives a refresh
+when the same `DATABASE_URL` is still the only hint. Stronger evidence
+that switches Postgres on triggers a warning explaining how to opt out.
+Literal Prisma providers and Drizzle dialects take priority over drivers.
+MySQL or SQLite evidence disables managed Postgres. If a migration command
+is already configured, the update stops with instructions so the operator
+can review the command before disabling it. The optional
+`database.postgres.major` is always user-owned (ADR-0011).
+
 **The versions of the image** (`stack.packageManagerVersion` and
 `stack.nodeVersion`, added in 0.6, #193) are detected, but the user may choose
 another one, and the repository often allows several. An existing version is:
