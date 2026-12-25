@@ -13,7 +13,8 @@ const COMPOSE_FILE = ".epsylon/docker-compose.yml";
 const DATABASE_IMAGE = /(^|\/)(postgres|pgvector|redis|valkey|keydb)(:|@|$)/;
 const PLAN_REMEDIATION = "Run epsylon plan.";
 
-const INTERPOLATION = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
+/** Compose may fall back to another variable. A literal default still needs review. */
+const INTERPOLATION = /^\$\{[A-Za-z_][A-Za-z0-9_]*(?::-\$\{[A-Za-z_][A-Za-z0-9_]*\})?\}$/;
 /** `scheme://user:password@`. A password that is only a `${NAME}` interpolation is not a value. */
 const CREDENTIAL_URL =
   /[a-z][a-z0-9+.-]*:\/\/[^\s/@'"]+:(?!\$\{[A-Za-z_][A-Za-z0-9_]*\}@)[^\s/@'"]+@/i;

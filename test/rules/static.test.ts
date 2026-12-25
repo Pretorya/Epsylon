@@ -67,6 +67,18 @@ describe("static evaluators", () => {
     expect(tls).toMatchObject({ outcome: "pass", evidence: "static" });
   });
 
+  it("distinguishes a Compose database alias from a literal default (#192)", () => {
+    const cwd = writeGenerated();
+    const file = join(cwd, ".epsylon/docker-compose.yml");
+    const check = () => secretsNotInRepo(rule("secrets-not-in-repo"), evaluation(cwd));
+    writeFileSync(file, `DATABASE_URL_UNPOOLED: \${DATABASE_URL_UNPOOLED:-\${DATABASE_URL}}\n`);
+    expect(check().outcome).toBe("pass");
+    writeFileSync(file, `DATABASE_URL_UNPOOLED: \${DATABASE_URL_UNPOOLED:-literal-default}\n`);
+    const result = check();
+    expect(result.outcome).toBe("fail");
+    expect(result.message).not.toContain("literal-default");
+  });
+
   it("flags a plaintext secret without repeating the value", () => {
     const cwd = writeGenerated();
     writeFileSync(
