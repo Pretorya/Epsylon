@@ -49,8 +49,8 @@ existing manifest. It never runs without an existing, valid manifest.
 **Kept as they are** (owned by the user or by `deploy`):
 
 - `schemaVersion`
-- `project.name` and `project.root`: `deploy` names the Coolify application
-  after `project.name`, and the user may have renamed it.
+- `project.name` remains the user's choice. In pnpm workspaces, detection
+  refreshes `project.root` to locate the app inside the clone ([ADR-0014](./0014-pnpm-workspaces.md)).
 - `compliance.*`, with one exception: when detection asks for
   `compliance.objectStorage` (`@vercel/blob`, #142) and the manifest has no such
   block, it is added with `region: null`. An existing block is never changed.
@@ -128,6 +128,10 @@ something to put in it, so a manifest without rewrites stays readable by
 Epsylon 0.2.
 
 ### `vercel.json` gone or unreadable
+
+The same preservation rule applies whenever `vercel.ts` exists, even alongside
+valid JSON. See [ADR-0004](./0004-manifest-v1-and-init.md) for the warning and
+the decision to avoid executing project code.
 
 After the cutover, a user may delete `vercel.json`. Read literally, the mirror
 rule would then empty `vercel.crons`, and the next `deploy` would delete every

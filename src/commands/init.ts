@@ -8,16 +8,17 @@ import { mergeFragments } from "../detectors/merge.js";
 import { buildScriptWarning, migrationTools } from "../detectors/migrations.js";
 import {
   detectStack,
-  readPackageJson,
+  toolchainInput,
   UNSUPPORTED_STACK,
   UnsupportedStackError,
+  workspaceApps,
 } from "../detectors/stack.js";
 import {
   acceptsNodeVersion,
   acceptsPackageManagerVersion,
   detectLockfiles,
 } from "../detectors/toolchain.js";
-import { detectVercel, vercelConfigReadable } from "../detectors/vercel.js";
+import { detectVercel, hasVercelTs, vercelConfigReadable } from "../detectors/vercel.js";
 import type { ProgramIO } from "../io.js";
 import {
   MANIFEST_FILENAME,
@@ -108,9 +109,22 @@ export function runInit(options: InitOptions, io: ProgramIO): number {
   }
 
   try {
-    const { manifest, unsupported } = buildManifest(cwd, requested ?? existingHost(filePath));
+    const apps = workspaceApps(cwd);
+    if (apps.length) {
+      if (json) writeJsonEnvelope(io, { command: "init", status: "success", data: { apps } });
+      else {
+        const target = requested ? ` --target ${requested}` : "";
+        io.writeOut("Next.js apps in this pnpm workspace. Choose one to initialise:\n");
+        for (const app of apps) io.writeOut(`  epsylon init --cwd ${app}${target}\n`);
+      }
+      return EXIT_SUCCESS;
+    }
+    const { manifest, unsupported, tools } = buildManifest(
+      cwd,
+      requested ?? existingHost(filePath),
+    );
     writeManifestFile(filePath, manifest);
-    const warnings = detectionWarnings(cwd, manifest, unsupported);
+    const warnings = detectionWarnings(cwd, manifest, unsupported, tools);
     if (json) {
       const data: JsonObject = { manifestPath };
       if (warnings.length > 0) {
@@ -149,6 +163,7 @@ function runUpdate(
     const readable = vercelConfigReadable(cwd);
     const {
       manifest: detected,
+      tools,
       unsupported,
       urlOnly,
     } = buildManifest(cwd, manifestHost(existing).id);
@@ -166,15 +181,15 @@ function runUpdate(
       detected.database.postgres.detected = false;
       delete detected.database.migrations;
     }
+    const { dir, pkg } = tools;
     const update = updateManifest(existing, detected, {
       vercelConfigReadable: readable,
       acceptsVersion: (field, version) => {
-        const pkg = readPackageJson(cwd) ?? {};
         return field === "nodeVersion"
           ? acceptsNodeVersion(pkg, version)
-          : acceptsPackageManagerVersion(cwd, pkg, existing.stack.packageManager, version);
+          : acceptsPackageManagerVersion(dir, pkg, existing.stack.packageManager, version);
       },
-      fileExists: (path) => existsSync(join(cwd, path)),
+      fileExists: (path) => existsSync(join(dir, path)),
     });
     const parsed = manifestV1Schema.safeParse(update.manifest);
     if (!parsed.success) {
@@ -185,13 +200,13 @@ function runUpdate(
       writeManifestFields(filePath, source, parsed.data, update.changedPaths);
     }
 
-    const warnings = detectionWarnings(cwd, parsed.data, unsupported);
+    const warnings = detectionWarnings(cwd, parsed.data, unsupported, tools);
     if (!previous.detected && parsed.data.database.postgres.detected) {
       warnings.push(
         "Postgres was detected. If this is wrong, set database.postgres.detected to false and database.migrations to null before running epsylon plan.",
       );
     }
-    if (!readable && hasVercelJsonData(existing)) {
+    if (!readable && !hasVercelTs(cwd) && hasVercelJsonData(existing)) {
       warnings.push(
         "vercel.json is missing or not valid JSON; vercel.crons and vercel.routing were kept as they are.",
       );
@@ -302,7 +317,8 @@ const EMPTY_TARGETS: Readonly<Record<HostId, ManifestV1["target"]>> = {
 };
 
 function buildManifest(cwd: string, host: HostId) {
-  const stack = detectStack(cwd);
+  const tools = toolchainInput(cwd);
+  const stack = detectStack(cwd, tools);
   const usage = scanEnv(cwd);
   const { database, unsupported, urlOnly } = inspectDatabase(cwd, usage);
   const draft = mergeFragments(
@@ -320,7 +336,7 @@ function buildManifest(cwd: string, host: HostId) {
   if (!parsed.success) {
     throw new ManifestValidationError(manifestIssuesToErrors(parsed.error.issues));
   }
-  return { manifest: withObjectStorage(withCronSecret(parsed.data)), unsupported, urlOnly };
+  return { manifest: withObjectStorage(withCronSecret(parsed.data)), tools, unsupported, urlOnly };
 }
 
 /**
@@ -376,9 +392,19 @@ function withObjectStorage(manifest: ManifestV1): ManifestV1 {
   };
 }
 
-function detectionWarnings(cwd: string, manifest: ManifestV1, unsupported: string[]): string[] {
+function detectionWarnings(
+  cwd: string,
+  manifest: ManifestV1,
+  unsupported: string[],
+  tools: ReturnType<typeof toolchainInput>,
+): string[] {
   const { stack } = manifest;
   const warnings: string[] = [];
+  if (hasVercelTs(cwd)) {
+    warnings.push(
+      "vercel.ts was not evaluated. Crons, redirects, headers and rewrites may be missing. Review vercel.crons and vercel.routing in epsylon.yaml. Only vercel.json is imported, and --update preserves existing entries while vercel.ts is present.",
+    );
+  }
   if (unsupported.length)
     warnings.push(
       `${unsupported.join(" and ")} detected. This database is not supported by Epsylon. Managed Postgres and automatic migrations are disabled. Keep database.postgres.detected false and configure the database separately.`,
@@ -401,7 +427,8 @@ function detectionWarnings(cwd: string, manifest: ManifestV1, unsupported: strin
   if (stack.packageManager === "unknown") {
     warnings.push("Package manager was not detected; set stack.packageManager in epsylon.yaml.");
   }
-  const [chosen, ...others] = detectLockfiles(cwd, readPackageJson(cwd) ?? {});
+  const { dir, pkg } = tools;
+  const [chosen, ...others] = detectLockfiles(dir, pkg);
   if (chosen !== undefined && others.length > 0) {
     warnings.push(
       `Several lockfiles were found: ${chosen.file} is used (${chosen.manager}), not ${others.map(({ file }) => file).join(", ")}. If that is wrong, delete the ones the project no longer uses, or set packageManager in package.json, then run epsylon init --update.`,

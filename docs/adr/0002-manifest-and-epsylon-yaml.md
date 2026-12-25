@@ -25,7 +25,7 @@ validation, documentation, and tests.
 
 ### File location and versioning
 
-- Filename: **`epsylon.yaml`** at the **root** of the user repository.
+- Filename: **`epsylon.yaml`** at the **root** of the user repository. For a pnpm workspace member, use the app directory ([ADR-0014](./0014-pnpm-workspaces.md)).
 - Include a **`schemaVersion`** field in the manifest — a **positive integer**
   independent of the npm package version. Format and v1 fields are normative in
   [ADR-0004](./0004-manifest-v1-and-init.md).

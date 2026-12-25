@@ -16,7 +16,8 @@
         },
         "root": {
           "type": "string",
-          "minLength": 1
+          "pattern": "^(?:\\.|\\w[\\w.@-]*(?:\\/[\\w@-][\\w.@-]*)*)$",
+          "description": "Application directory relative to the build context. Single apps use ."
         }
       },
       "required": [

@@ -69,6 +69,17 @@ function fullManifest(): ManifestV1 {
   };
 }
 
+it.each(["../web", "/root", "apps/../web", "apps/web\nRUN anything", "apps/$APP", "apps/web;echo"])(
+  "rejects unsafe workspace paths such as %j",
+  (root) => {
+    const source = serializeManifestYaml(fullManifest()).replace(
+      "root: .",
+      `root: ${JSON.stringify(root)}`,
+    );
+    expect(() => parseManifestYaml(source)).toThrow(ManifestValidationError);
+  },
+);
+
 function emptyManifest(): ManifestV1 {
   return {
     schemaVersion: 1,

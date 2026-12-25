@@ -33,7 +33,14 @@ const hostApiUrl = z.url().refine(
 
 const projectSchema = z.strictObject({
   name: z.string().min(1),
-  root: z.string().min(1),
+  root: z
+    .string()
+    .regex(/^(?:\.|\w[\w.@-]*(?:\/[\w@-][\w.@-]*)*)$/, {
+      error: "project.root must be . or a workspace-relative app path such as apps/web",
+    })
+    .meta({
+      description: "Application directory relative to the build context. Single apps use .",
+    }),
 });
 
 /** Goes into the generated Dockerfile. YAML reads an unquoted 10 as a number, and 9.10 as 9.1. */

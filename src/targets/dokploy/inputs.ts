@@ -1,4 +1,3 @@
-import { COMPOSE_RELATIVE_PATH } from "../../generators/docker.js";
 import { DeployPrerequisiteError } from "../errors.js";
 import {
   blankToUndefined,
@@ -23,9 +22,6 @@ export const DOKPLOY_NAMES: HostNames = {
   urlEnv: "DOKPLOY_URL",
   domainEnv: DOKPLOY_DOMAIN,
 };
-
-/** Compose path inside the clone. */
-export const DOKPLOY_COMPOSE_PATH = COMPOSE_RELATIVE_PATH;
 
 /** `{origin}/api`. A URL that already ends in `/api` is left alone. */
 export function dokployApiRoot(apiUrl: string): string {

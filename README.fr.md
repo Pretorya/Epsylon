@@ -37,6 +37,20 @@ personne qui suit la protection des données. Voir
 `epsylon check` aide à repérer des manques techniques. Il ne certifie pas la
 conformité au RGPD.
 
+## Espaces de travail pnpm
+
+Lancez `epsylon init` à la racine pour lister les applications Next.js.
+Choisissez-en une avec `epsylon init --cwd apps/web`. Lancez les commandes
+suivantes dans `apps/web`, où Epsylon écrit `epsylon.yaml` et `.epsylon/`.
+Versionnez le fichier `pnpm-lock.yaml` à la racine. Dans la configuration
+Next.js de l'application, ajoutez `output: "standalone"` et indiquez le chemin
+absolu de la racine de l'espace de travail dans `outputFileTracingRoot`.
+Voir [la construction des images](docs/adr/0014-pnpm-workspaces.md).
+
+Si vous utilisez `vercel.ts`, vérifiez manuellement les tâches cron, les
+redirections, les en-têtes et les réécritures dans le manifeste. Epsylon
+n'exécute jamais cette configuration.
+
 ## Développement
 
 La documentation pour contribuer est en anglais : [README.md](README.md#development)

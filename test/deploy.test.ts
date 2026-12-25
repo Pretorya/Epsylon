@@ -85,6 +85,22 @@ describe("epsylon deploy", () => {
     expect(missingDockerfile.stderr).toContain("Dockerfile");
   });
 
+  it("keeps the Coolify base at the clone root for a workspace app", async () => {
+    const manifest = sampleManifest();
+    manifest.project.root = "apps/web";
+    const cwd = writeProject(manifest);
+    const stale = await deploy(cwd, baseEnv(), failingFetch());
+    expect(stale.code).toBe(1);
+    expect(stale.stderr).toContain("apps/web/.epsylon/Dockerfile");
+    expect((await runCli("plan", "--cwd", cwd)).exitCode).toBe(0);
+    const { fetch, calls } = recordedFetch(happyPath());
+    expect((await deploy(cwd, baseEnv(), fetch)).code).toBe(0);
+    expect(calls.find((call) => call.method === "POST")?.body).toMatchObject({
+      base_directory: "/",
+      docker_compose_location: "/apps/web/.epsylon/docker-compose.yml",
+    });
+  });
+
   it("creates a service, locks secrets, and writes only applicationUuid", async () => {
     const cwd = writeProject(sampleManifest());
     const before = readFileSync(join(cwd, "epsylon.yaml"), "utf8");
