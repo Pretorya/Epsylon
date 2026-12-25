@@ -7,7 +7,8 @@ européenne souveraine avec [Coolify](https://coolify.io) ou un
 [Dokploy](https://dokploy.com) auto-hébergé, avec des contrôles
 techniques liés au RGPD.
 
-Installation : `npm install -g epsylon` (Node.js 24 ou plus). Le parcours
+Installez [Epsylon 0.6.0](docs/release/0.6.0.md) avec `npm install -g epsylon`
+(Node.js 24 ou plus). Le parcours
 Coolify complet, avec les variables d'environnement et
 `target.coolify.applicationUuid`, est dans
 [docs/deploy.fr.md](docs/deploy.fr.md). Pour Dokploy, lancez

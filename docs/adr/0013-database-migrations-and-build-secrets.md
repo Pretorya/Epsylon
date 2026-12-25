@@ -103,8 +103,8 @@ The Coolify and Dokploy API tests exercise creation, reuse and failure
 against simulated responses. The Docker Compose test runs Prisma against
 Postgres, checks both builder and runner history and probes the same web
 container after an invalid migration. A separate local Drizzle check used
-Dokploy's Compose paths and an isolated external network. Live host checks
-remain outstanding. On each host, deploy an additive migration, check the
-table, deploy another, then test invalid SQL on a disposable database.
-Confirm `deploy --wait` fails without printing credentials and the previous
-web version still answers.
+Dokploy's Compose paths and an isolated external network. The
+[0.6 live rehearsal](../dogfood/0.6-runbook.md) exercised both hosts with
+Prisma. Two migrations succeeded and a third failed. On both hosts
+`deploy --wait` returned exit 1 without printing credentials and the
+previous web version still answered with all 42 rows.
