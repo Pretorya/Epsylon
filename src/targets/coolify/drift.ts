@@ -9,6 +9,7 @@ import {
   variableDrift,
 } from "../drift.js";
 import { blankToUndefined, publicHttpsUrl } from "../inputs.js";
+import { postgresVersionDrift } from "../postgres.js";
 import type { DriftItem, DriftReport } from "../target.js";
 import { backupSpec } from "./backups.js";
 import type { CoolifyApplication, CoolifyClient } from "./client.js";
@@ -71,7 +72,7 @@ async function databaseDrift(client: CoolifyClient, manifest: ManifestV1): Promi
   if (uuid === null || database === null) {
     return [missingDatabase(manifest)];
   }
-  const items: DriftItem[] = [];
+  const items = postgresVersionDrift(manifest, uuid, database.major);
   if (database.isPublic) {
     items.push({
       kind: "database-public",

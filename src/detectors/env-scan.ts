@@ -22,6 +22,8 @@ export interface EnvUsage {
   /** References outside test suites, scripts and tool configuration. */
   application: ReadonlySet<string>;
   prismaAccelerate: boolean;
+  /** Literal datasource providers and dialects only. Never import project configuration. */
+  databaseProviders: ReadonlySet<string>;
 }
 
 function isTooling(path: string): boolean {
@@ -46,11 +48,21 @@ export function scanEnv(cwd: string): EnvUsage {
   const referenced = new Set<string>();
   const application = new Set<string>();
   let prismaAccelerate = false;
+  const databaseProviders = new Set<string>();
   for (const file of listSourceFiles(cwd)) {
     const text = readFileSync(file, "utf8");
     const path = relative(cwd, file).split(sep).join("/");
     const tooling = isTooling(path);
     const prismaConfig = /^prisma\.config\.[cm]?[jt]s$/.test(path);
+    const drizzleConfig = /^drizzle\.config\.[cm]?[jt]s$/.test(path);
+    if (drizzleConfig) {
+      const config = withoutComments(text);
+      for (const match of config.matchAll(
+        /(?:\bdialect\b|["']dialect["'])\s*:\s*["'](postgresql|mysql|sqlite|turso|libsql)["']/g,
+      )) {
+        if (match[1]) databaseProviders.add(match[1]);
+      }
+    }
     if (prismaConfig) {
       for (const match of text.matchAll(/\benv\(\s*["']([A-Za-z_]\w*)["']\s*\)/g)) {
         const name = match[1];
@@ -69,7 +81,7 @@ export function scanEnv(cwd: string): EnvUsage {
           if (!tooling) application.add(name);
           else if (
             /^next\.config\.[cm]?[jt]s$/.test(path) ||
-            ((prismaConfig || /^drizzle\.config\.[cm]?[jt]s$/.test(path)) && isPostgresUrl(name))
+            ((prismaConfig || drizzleConfig) && isPostgresUrl(name))
           )
             declared.add(name);
         }
@@ -86,6 +98,10 @@ export function scanEnv(cwd: string): EnvUsage {
       if (isEnoent(error)) continue;
       throw error;
     }
+    text = withoutComments(text);
+    for (const match of text.matchAll(/\bprovider\s*=\s*"(postgresql|mysql|sqlite)"/g)) {
+      if (match[1]) databaseProviders.add(match[1]);
+    }
     for (const match of text.matchAll(
       /^\s*(?:url|directUrl)\s*=\s*env\(\s*"([A-Za-z_]\w*)"\s*\)/gm,
     )) {
@@ -96,7 +112,15 @@ export function scanEnv(cwd: string): EnvUsage {
       }
     }
   }
-  return { declared, referenced, application, prismaAccelerate };
+  return { declared, referenced, application, prismaAccelerate, databaseProviders };
+}
+
+/** Keep quoted URLs intact when removing examples in comments. */
+function withoutComments(text: string): string {
+  return text.replace(
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+    (token) => (token.startsWith("/") ? " " : token),
+  );
 }
 
 export function parseEnvExample(text: string): string[] {

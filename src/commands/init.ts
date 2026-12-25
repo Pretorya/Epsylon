@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
-import { detectDatabase } from "../detectors/database.js";
+import { inspectDatabase } from "../detectors/database.js";
 import { scanEnv } from "../detectors/env-scan.js";
 import { detectEnvironment } from "../detectors/environment.js";
 import { mergeFragments } from "../detectors/merge.js";
@@ -108,9 +108,9 @@ export function runInit(options: InitOptions, io: ProgramIO): number {
   }
 
   try {
-    const manifest = buildManifest(cwd, requested ?? existingHost(filePath));
+    const { manifest, unsupported } = buildManifest(cwd, requested ?? existingHost(filePath));
     writeManifestFile(filePath, manifest);
-    const warnings = detectionWarnings(cwd, manifest);
+    const warnings = detectionWarnings(cwd, manifest, unsupported);
     if (json) {
       const data: JsonObject = { manifestPath };
       if (warnings.length > 0) {
@@ -147,7 +147,26 @@ function runUpdate(
     const source = readFileSync(filePath, "utf8");
     const existing = parseManifestYaml(source);
     const readable = vercelConfigReadable(cwd);
-    const update = updateManifest(existing, buildManifest(cwd, manifestHost(existing).id), {
+    const {
+      manifest: detected,
+      unsupported,
+      urlOnly,
+    } = buildManifest(cwd, manifestHost(existing).id);
+    if (unsupported.length && existing.database.migrations) {
+      return fail(
+        io,
+        json,
+        "INIT_FAILED",
+        `${unsupported.join(" and ")} detected. Managed migrations are not supported. Set database.migrations to null and database.postgres.detected to false before running epsylon init --update again.`,
+      );
+    }
+    // A previous manual opt-out must survive the same ambiguous URL on refresh.
+    const previous = existing.database.postgres;
+    if (urlOnly && !previous.detected && previous.hints.envVarNames.includes("DATABASE_URL")) {
+      detected.database.postgres.detected = false;
+      delete detected.database.migrations;
+    }
+    const update = updateManifest(existing, detected, {
       vercelConfigReadable: readable,
       acceptsVersion: (field, version) => {
         const pkg = readPackageJson(cwd) ?? {};
@@ -166,7 +185,12 @@ function runUpdate(
       writeManifestFields(filePath, source, parsed.data, update.changedPaths);
     }
 
-    const warnings = detectionWarnings(cwd, parsed.data);
+    const warnings = detectionWarnings(cwd, parsed.data, unsupported);
+    if (!previous.detected && parsed.data.database.postgres.detected) {
+      warnings.push(
+        "Postgres was detected. If this is wrong, set database.postgres.detected to false and database.migrations to null before running epsylon plan.",
+      );
+    }
     if (!readable && hasVercelJsonData(existing)) {
       warnings.push(
         "vercel.json is missing or not valid JSON; vercel.crons and vercel.routing were kept as they are.",
@@ -280,9 +304,10 @@ const EMPTY_TARGETS: Readonly<Record<HostId, ManifestV1["target"]>> = {
 function buildManifest(cwd: string, host: HostId) {
   const stack = detectStack(cwd);
   const usage = scanEnv(cwd);
+  const { database, unsupported, urlOnly } = inspectDatabase(cwd, usage);
   const draft = mergeFragments(
     stack,
-    detectDatabase(cwd, usage),
+    { database },
     detectEnvironment(cwd, usage),
     detectVercel(cwd),
     {
@@ -295,7 +320,7 @@ function buildManifest(cwd: string, host: HostId) {
   if (!parsed.success) {
     throw new ManifestValidationError(manifestIssuesToErrors(parsed.error.issues));
   }
-  return withObjectStorage(withCronSecret(parsed.data));
+  return { manifest: withObjectStorage(withCronSecret(parsed.data)), unsupported, urlOnly };
 }
 
 /**
@@ -351,12 +376,20 @@ function withObjectStorage(manifest: ManifestV1): ManifestV1 {
   };
 }
 
-function detectionWarnings(cwd: string, manifest: ManifestV1): string[] {
+function detectionWarnings(cwd: string, manifest: ManifestV1, unsupported: string[]): string[] {
   const { stack } = manifest;
   const warnings: string[] = [];
+  if (unsupported.length)
+    warnings.push(
+      `${unsupported.join(" and ")} detected. This database is not supported by Epsylon. Managed Postgres and automatic migrations are disabled. Keep database.postgres.detected false and configure the database separately.`,
+    );
   const unsafe = buildScriptWarning(cwd);
   if (unsafe) warnings.push(unsafe);
-  if (manifest.database.migrations === undefined && migrationTools(cwd).length > 1)
+  if (
+    manifest.database.postgres.detected &&
+    manifest.database.migrations === undefined &&
+    migrationTools(cwd).length > 1
+  )
     warnings.push(
       "Both Prisma and Drizzle migrations found. Choose database.migrations in epsylon.yaml.",
     );

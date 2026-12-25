@@ -1,8 +1,14 @@
-import { POSTGRES_DB, POSTGRES_IMAGE, POSTGRES_USER } from "../../generators/docker.js";
+import { POSTGRES_DB, POSTGRES_USER } from "../../generators/docker.js";
 import { dokployBlock } from "../../manifest/host.js";
+import { postgresImage, postgresMajor } from "../../manifest/postgres.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
-import { databaseName, generateDatabasePassword, withSecretHidden } from "../postgres.js";
+import {
+  databaseName,
+  generateDatabasePassword,
+  requirePostgresVersion,
+  withSecretHidden,
+} from "../postgres.js";
 import type { DokployClient, DokployPostgres } from "./client.js";
 import { appNameFor } from "./inputs.js";
 
@@ -39,6 +45,7 @@ export async function savedDatabase(
       `Dokploy database ${id} runs on a remote server, which epsylon does not support.`,
     );
   }
+  requirePostgresVersion(manifest, id, database.major);
   return database;
 }
 
@@ -58,7 +65,8 @@ export async function createDatabase(
       databaseName: POSTGRES_DB,
       databaseUser: POSTGRES_USER,
       databasePassword: password,
-      dockerImage: POSTGRES_IMAGE,
+      // Dokploy derives the versioned PGDATA mount from this official tag (ADR-0011).
+      dockerImage: postgresImage(postgresMajor(manifest)),
     }),
   );
 }

@@ -336,12 +336,29 @@ commit, push and deploy pending changes. See [ADR-0013](adr/0013-database-migrat
 
 ## Postgres
 
+Check the source with `SHOW server_version` before the first deployment.
+Set `database.postgres.major` to an integer from 15 through 19, at least as
+recent as the source, then run `epsylon plan`. For example, use `major: 18`
+under `database.postgres` for a Postgres 18 source. The default is 16.
+Only official Alpine images are available. Custom images with pgvector or
+PostGIS are unsupported.
+
+For 18 and later, verify that Coolify mounts `/var/lib/postgresql`.
+Use a fresh local Compose volume when changing major. Epsylon never upgrades
+a database. A mismatch stops deployment and appears as `database-version`
+in `status --drift`. Check the image tag before correcting the manifest.
+
+`init` checks Prisma providers, Drizzle dialects and database drivers.
+MySQL and SQLite trigger a warning and disable managed Postgres.
+`DATABASE_URL` alone still suggests Postgres. If that is wrong, set
+`database.postgres.detected` to `false` and `database.migrations` to `null`.
+
 When `init` detected Postgres, `deploy` keeps a standalone Coolify Postgres
 beside the application ([ADR-0011](adr/0011-postgres-standalone-database-and-backups.md)),
 so Coolify can back it up and restore it.
 
 - The first `deploy` creates it before the application: `<project.name>-postgres`,
-  `postgres:16-alpine`, user and database `epsylon`, **not public**, in the
+  `postgres:16-alpine` by default, user and database `epsylon`, **not public**, in the
   same project, environment and server. It saves its uuid in
   `target.coolify.databaseUuid`, adding the line after `applicationUuid` when
   the manifest has none. A database created before a later step fails is

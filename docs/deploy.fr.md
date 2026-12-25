@@ -357,12 +357,31 @@ les changements en attente. Voir [ADR-0013](adr/0013-database-migrations-and-bui
 
 ## Postgres
 
+Vérifiez la source avec `SHOW server_version` avant le premier déploiement.
+Choisissez pour `database.postgres.major` un entier de 15 à 19 au moins égal
+à la version majeure de la source, puis lancez `epsylon plan`. Par exemple,
+indiquez `major: 18` sous `database.postgres` pour une source Postgres 18.
+La valeur par défaut est 16. Seules les images Alpine officielles sont prises
+en charge. Les images personnalisées avec pgvector ou PostGIS sont exclues.
+
+À partir de la version 18, vérifiez que Coolify monte `/var/lib/postgresql`.
+Utilisez un nouveau volume Compose local si vous changez de version majeure.
+Epsylon ne met jamais à niveau une base existante. Un écart bloque le
+déploiement et apparaît sous `database-version` dans `status --drift`.
+Vérifiez l’image de la base avant de corriger le manifeste.
+
+`init` examine les fournisseurs Prisma, les dialectes Drizzle et les pilotes
+de base de données. MySQL et SQLite déclenchent un avertissement et désactivent
+Postgres géré. Une variable `DATABASE_URL` seule fait toujours supposer
+Postgres. Si nécessaire, passez `database.postgres.detected` à `false`
+et `database.migrations` à `null`.
+
 Quand `init` a détecté Postgres, `deploy` tient une base Postgres Coolify
 autonome à côté de l'application ([ADR-0011](adr/0011-postgres-standalone-database-and-backups.md)),
 pour que Coolify puisse la sauvegarder et la restaurer.
 
 - Le premier `deploy` la crée avant l'application : `<project.name>-postgres`,
-  `postgres:16-alpine`, utilisateur et base `epsylon`, **non publique**, dans
+  `postgres:16-alpine` par défaut, utilisateur et base `epsylon`, **non publique**, dans
   le même projet, environnement et serveur. Il enregistre son identifiant dans
   `target.coolify.databaseUuid`, en ajoutant la ligne après `applicationUuid`
   si le manifeste ne l'a pas. Une base créée avant l'échec d'une étape

@@ -82,8 +82,8 @@ Source: Vercel Postgres or a Vercel storage integration (Neon), from the `POSTGR
 ### Before the copy
 
 - **Freeze writes.** Put the app in maintenance or read-only mode on Vercel, or rows written after the dump are lost.
-- **Versions.** `pg_dump` must be at least the source server's version, and `pg_restore` refuses a dump from a newer major than 16. Check the source with `psql "$SOURCE_DATABASE_URL" -c 'SHOW server_version'`; if it is newer than 16, change the image of the Dokploy database to that major (database, Advanced) before the import.
-- **Extensions.** List them with `psql "$SOURCE_DATABASE_URL" -c 'SELECT extname FROM pg_extension'`. `postgres:16-alpine` has the contrib extensions, not `pgvector` or `postgis`: use an image that ships them.
+- **Versions.** Check the source with `psql "$SOURCE_DATABASE_URL" -c 'SHOW server_version'` before the first deploy. If it is newer than Postgres 16, set `database.postgres.major` to match the source, then run `epsylon plan` again. Use `pg_dump` and `pg_restore` from the target major. Epsylon never upgrades an existing database.
+- **Extensions.** List them with `psql "$SOURCE_DATABASE_URL" -c 'SELECT extname FROM pg_extension'`. The official `postgres:16-alpine` image does not include pgvector or PostGIS. Epsylon cannot select a custom image. Resolve these dependencies before importing.
 - **Direct connection.** Use the non-pooled URL: `pg_dump` does not work through a transaction pooler (Neon `-pooler` hosts, Supabase port `6543`).
 - `POSTGRES_URL_NON_POOLING` is the direct URL Vercel sets; `POSTGRES_URL` goes through the pooler. Delete `.env.source` afterwards.
 

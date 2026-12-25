@@ -18,6 +18,36 @@ import { type ManifestV1, manifestV1Schema } from "../../src/manifest/schema.js"
 const snapshots = join(dirname(fileURLToPath(import.meta.url)), "snapshots");
 
 describe("migration runbook", () => {
+  it.each([15, 16, 17, 18, 19])(
+    "uses Postgres %i in the local volume layout and import guide",
+    (major) => {
+      const manifest = sampleManifest();
+      manifest.database.postgres.major = major;
+      expect(manifestV1Schema.safeParse(manifest).success).toBe(true);
+      const local = generatePlanFiles(manifest).find(
+        (file) => file.relativePath === LOCAL_COMPOSE_RELATIVE_PATH,
+      )?.contents;
+      expect(local).toContain(`image: postgres:${major}-alpine`);
+      expect(local).toContain(`postgres-data:/var/lib/postgresql${major >= 18 ? "" : "/data"}\n`);
+      const guide = generateMigration(manifest);
+      expect(guide).toContain(`Postgres ${major}, user`);
+      expect(guide).toContain(`postgres:${major}-alpine`);
+      expect(guide).toContain("database.postgres.major");
+      expect(guide).not.toContain("change the image");
+    },
+  );
+  it.each([14, 20, 17.1, "18", "pgvector/pgvector:pg18", null])(
+    "rejects invalid majors and custom images (%s)",
+    (value) => {
+      const manifest = sampleManifest();
+      expect(
+        manifestV1Schema.shape.database.safeParse({
+          postgres: { ...manifest.database.postgres, major: value },
+        }).success,
+      ).toBe(false);
+    },
+  );
+
   it("matches the minimal snapshot and lists four plan files", () => {
     const manifest = sampleManifest();
     const files = generatePlanFiles(manifest);

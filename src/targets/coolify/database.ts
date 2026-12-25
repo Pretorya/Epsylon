@@ -1,4 +1,5 @@
-import { POSTGRES_DB, POSTGRES_IMAGE, POSTGRES_USER } from "../../generators/docker.js";
+import { POSTGRES_DB, POSTGRES_USER } from "../../generators/docker.js";
+import { postgresImage, postgresMajor } from "../../manifest/postgres.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { connectionValues, databaseName } from "../postgres.js";
 import type { CoolifyPostgresBody } from "./client.js";
@@ -31,7 +32,8 @@ export function postgresBody(
     name: databaseName(manifest),
     project_uuid: placement.projectUuid,
     server_uuid: placement.serverUuid,
-    image: POSTGRES_IMAGE,
+    // Coolify selects the volume mount from the image tag at creation (ADR-0011).
+    image: postgresImage(postgresMajor(manifest)),
     postgres_user: POSTGRES_USER,
     postgres_password: password,
     postgres_db: POSTGRES_DB,

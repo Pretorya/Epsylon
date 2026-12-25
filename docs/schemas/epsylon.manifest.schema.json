@@ -120,6 +120,12 @@
             "detected": {
               "type": "boolean"
             },
+            "major": {
+              "description": "Major version of the official Postgres Alpine image for new databases. Defaults to 16. Existing databases are never upgraded.",
+              "type": "integer",
+              "minimum": 15,
+              "maximum": 19
+            },
             "hints": {
               "type": "object",
               "properties": {

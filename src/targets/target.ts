@@ -68,6 +68,7 @@ export interface DriftItem {
     | "cron-disabled"
     | "database-missing"
     | "database-public"
+    | "database-version"
     | "backup-invalid"
     | "backup-missing"
     | "backup-changed"

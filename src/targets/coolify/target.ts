@@ -23,6 +23,7 @@ import { MigrationSetupError, runMigrations } from "../migrations.js";
 import {
   connectionVariableNames,
   generateDatabasePassword,
+  requirePostgresVersion,
   withSecretHidden,
 } from "../postgres.js";
 import type {
@@ -375,7 +376,8 @@ export class CoolifyTarget implements Target {
         `Coolify database ${uuid} (target.coolify.databaseUuid) was not found.`,
       );
     }
-    return database;
+    const { name, status, isPublic } = database;
+    return { uuid: database.uuid, name, status, isPublic };
   }
 
   async serverHost(input: TargetDeployInput, applicationUuid: string): Promise<ServerHost> {
@@ -738,6 +740,7 @@ async function ensureDatabase(
         `Coolify database ${database.uuid} is public. Turn off "Make it publicly available" in Coolify, then deploy again.`,
       );
     }
+    requirePostgresVersion(manifest, database.uuid, database.major);
     if (applicationUuid === null) {
       throw new DeployPrerequisiteError(
         `Coolify database ${database.uuid} exists but the application does not, and epsylon cannot read the database password to connect a new one. Set target.coolify.databaseUuid to null to create a new, empty database, or recreate the application in Coolify and set DATABASE_URL on it.`,

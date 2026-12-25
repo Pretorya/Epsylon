@@ -592,6 +592,31 @@ describe("Postgres on Dokploy (#164)", () => {
     expect(before.stdout + result.stdout + result.stderr).not.toContain(databasePassword());
   });
 
+  it("selects Postgres 18 on Dokploy and never starts or changes a mismatched database", async () => {
+    const manifest = postgresManifest();
+    manifest.database.postgres.major = 18;
+    const cwd = await project(manifest);
+    expect((await deploy(cwd, {})).code).toBe(0);
+    expect(dokploy.sent("postgres.create")?.dockerImage).toBe("postgres:18-alpine");
+    expect((await deploy(cwd, {})).code).toBe(0);
+    dokploy.postgres = {
+      ...dokploy.postgres,
+      dockerImage: "postgres:17.2",
+      applicationStatus: "idle",
+    };
+    dokploy.calls = [];
+    const result = await deploy(cwd, { json: true });
+    expect(result.code).not.toBe(0);
+    expect(result.stdout).toContain("uses Postgres 17");
+    expect(dokploy.procedures("POST")).toHaveLength(0);
+    const drift = await status(cwd, { json: true, drift: true, strict: true });
+    expect(drift.code).toBe(1);
+    expect(JSON.parse(drift.stdout).data.drift.items).toContainEqual(
+      expect.objectContaining({ kind: "database-version", item: POSTGRES }),
+    );
+    expect(drift.stdout).not.toContain(databasePassword());
+  });
+
   it("creates a private database, starts it, and gives the application its connection", async () => {
     const cwd = await project(postgresManifest());
     const result = await deploy(cwd, {});
