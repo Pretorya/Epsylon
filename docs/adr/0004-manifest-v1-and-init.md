@@ -62,7 +62,7 @@ protected by the default refuse behaviour. Unsupported stacks: [ADR-0006](./0006
 schemaVersion: 1
 project:
   name: string          # package.json name when present
-  root: .               # relative path analysed
+  root: .               # app path from the build context, e.g. apps/web (ADR-0014)
 stack:
   framework: nextjs     # fixed enum in v1
   nextVersion: string | null
@@ -248,6 +248,21 @@ For a fixture matching `test/fixtures/next-postgres-vercel-minimal/`:
 - Populates `vercel.*` arrays/objects when inputs exist (no silent omission of
   known crons or vendor packages).
 - Second `init` without `--force` exits non-zero and leaves the file unchanged.
+
+### Programmatic Vercel configuration (#190)
+
+[vercel.ts](https://vercel.com/docs/project-configuration/vercel-ts) can run
+arbitrary code to compute configuration. `init` detects the file and treats
+it as a Vercel signal. It never imports, executes or attempts to interpret
+the configuration. Ordinary text scanning for source hints still applies.
+Only `vercel.json` supplies cron and routing entries on a fresh scan.
+There is no code execution option.
+
+Both `init` and `init --update` warn on stderr or in `data.warnings` in
+JSON mode. Check crons, redirects, headers and rewrites manually in
+`epsylon.yaml`. While `vercel.ts` exists, updates preserve those four lists
+even if a stale `vercel.json` remains. An explicit `--force` replaces the
+manifest as usual.
 
 ## Consequences
 

@@ -2,14 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 import {
-  BUILD_CONTEXT,
+  buildContext,
   COMPOSE_RELATIVE_PATH,
   DOCKERFILE_RELATIVE_PATH,
   directUrlFallback,
   kvUrlNames,
+  repositoryPath,
 } from "../generators/docker.js";
 import { applicationVariables, DIRECT_URL_NAMES } from "../manifest/environment.js";
-import type { HostId } from "../manifest/host.js";
+import { manifestHost } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { DeployPrerequisiteError } from "./errors.js";
 import { connectionVariableNames, rejectSuppliedConnectionValues } from "./postgres.js";
@@ -192,7 +193,7 @@ export function requirePublicUrl(env: NodeJS.ProcessEnv, names: HostNames): stri
   return publicHttpsUrl(raw, names.domainEnv);
 }
 
-export function readDeployFiles(cwd: string, host: HostId, label: string): DeployFiles {
+export function readDeployFiles(cwd: string, manifest: ManifestV1): DeployFiles {
   const root = resolve(cwd);
   const composePath = join(root, COMPOSE_RELATIVE_PATH);
   const dockerPath = join(root, DOCKERFILE_RELATIVE_PATH);
@@ -211,7 +212,7 @@ export function readDeployFiles(cwd: string, host: HostId, label: string): Deplo
     throw new DeployPrerequisiteError(`${displayPath(composePath)} is empty.`);
   }
   const serviceName = appServiceName(composeYaml);
-  requireBuildContext(composeYaml, serviceName, BUILD_CONTEXT[host], label);
+  requireBuildContext(composeYaml, serviceName, manifest);
   return { composeYaml, serviceName };
 }
 
@@ -305,12 +306,9 @@ function hostOf(domain: string): string | undefined {
 }
 
 /** Each host resolves `build.context` from another directory: a file for the other one cannot build. */
-function requireBuildContext(
-  composeYaml: string,
-  serviceName: string,
-  expected: string,
-  hostLabel: string,
-): void {
+function requireBuildContext(composeYaml: string, serviceName: string, manifest: ManifestV1): void {
+  const expected = buildContext(manifest);
+  const hostLabel = manifestHost(manifest).label;
   const service = composeService(composeYaml, serviceName);
   const build = service.build;
   const context = typeof build === "string" ? build : isRecord(build) ? build.context : undefined;
@@ -318,6 +316,14 @@ function requireBuildContext(
     throw new DeployPrerequisiteError(
       `Build context for ${serviceName} must be "${expected}" so ${hostLabel} builds inside the cloned repository. Run epsylon plan again.`,
     );
+  }
+  if (manifest.project.root !== ".") {
+    const path = repositoryPath(manifest, DOCKERFILE_RELATIVE_PATH);
+    if (!isRecord(build) || build.dockerfile !== path) {
+      throw new DeployPrerequisiteError(
+        `The workspace Dockerfile must be "${path}". Run epsylon plan again.`,
+      );
+    }
   }
 }
 

@@ -36,6 +36,18 @@ summary of every rule you can hand to whoever reviews data protection. See
 
 `epsylon check` helps you spot technical gaps. It does not certify GDPR compliance.
 
+## pnpm workspaces
+
+Run `epsylon init` at the workspace root to list Next.js apps. Choose one
+with `epsylon init --cwd apps/web`. Run subsequent commands in `apps/web`,
+where Epsylon writes `epsylon.yaml` and `.epsylon/`. Commit the root
+`pnpm-lock.yaml` and set `outputFileTracingRoot` in the app's Next.js
+configuration to the absolute workspace root alongside `output: "standalone"`.
+See [workspace builds](docs/adr/0014-pnpm-workspaces.md).
+
+If you use `vercel.ts`, check crons, redirects, headers and rewrites
+in the manifest manually. Epsylon never executes that configuration.
+
 ## Development
 
 Requires Node.js 24 or later and pnpm.

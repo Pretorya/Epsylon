@@ -25,6 +25,7 @@ the French docs when behaviour is implemented.
 | [0011](./0011-postgres-standalone-database-and-backups.md) | Postgres as a standalone Coolify database, backed up to S3 | Accepted |
 | [0012](./0012-dokploy-as-a-second-host.md) | Dokploy as a second deployment host | Accepted |
 | [0013](./0013-database-migrations-and-build-secrets.md) | Database migrations and build secrets | Accepted |
+| [0014](./0014-pnpm-workspaces.md) | One Next.js app per pnpm workspace manifest | Accepted |
 
 ## Implementation tracking
 
@@ -64,5 +65,5 @@ Each ADR uses:
 - **Consequences** — Trade-offs and follow-ups
 
 ```bash
-# Next number: 0014
+# Next number: 0015
 ```

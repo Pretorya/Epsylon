@@ -36,6 +36,167 @@ afterEach(() => {
   process.exitCode = undefined;
 });
 
+describe("pnpm workspaces (#191)", () => {
+  function workspace() {
+    const dir = mkdtempSync(join(tmpdir(), "epsylon-workspace-"));
+    cpSync(join(import.meta.dirname, "e2e/pnpm-turbo"), dir, { recursive: true });
+    return dir;
+  }
+
+  it("lists matching apps without creating a root manifest or choosing a sibling", async () => {
+    const root = workspace();
+    const single = await run("init", "--cwd", root);
+    expect(single.exitCode).toBe(0);
+    expect(single.stdout).toContain("epsylon init --cwd apps/web");
+    expect(single.stdout).not.toContain("packages/shared");
+    for (const path of ["apps/docs", "apps/demo", "unlisted", "node_modules/fake"]) {
+      mkdirSync(join(root, path), { recursive: true });
+      writeFileSync(
+        join(root, path, "package.json"),
+        JSON.stringify({ devDependencies: { next: "16" } }),
+      );
+    }
+    writeFileSync(
+      join(root, "pnpm-workspace.yaml"),
+      "packages: ['./apps/*', '!apps/demo', 'packages/*']\n",
+    );
+    const result = await run("init", "--cwd", root, "--json");
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status: "success",
+      data: { apps: ["apps/docs", "apps/web"] },
+    });
+    expect(existsSync(join(root, "epsylon.yaml"))).toBe(false);
+    expect(existsSync(join(root, "apps/web/epsylon.yaml"))).toBe(false);
+    const excluded = join(root, "apps/demo");
+    expect((await run("init", "--cwd", excluded)).exitCode).toBe(0);
+    expect(readManifestFile(join(excluded, "epsylon.yaml")).project.root).toBe(".");
+  });
+
+  it("refuses to build a pnpm workspace with a conflicting package manager", async () => {
+    const app = join(workspace(), "apps/web");
+    expect((await run("init", "--cwd", app)).exitCode).toBe(0);
+    const file = join(app, "epsylon.yaml");
+    const manifest = readManifestFile(file);
+    manifest.stack.packageManager = "npm";
+    writeManifestFile(file, manifest);
+    const result = await run("plan", "--cwd", app);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("requires a pnpm workspace");
+    expect(existsSync(join(app, ".epsylon"))).toBe(false);
+  });
+
+  it("updates older app-local manifests from the root lockfile and preserves the user's name", async () => {
+    const root = workspace();
+    const app = join(root, "apps/web");
+    const file = join(app, "epsylon.yaml");
+    const rootPackage = join(root, "package.json");
+    writeFileSync(rootPackage, JSON.stringify({ engines: { node: "24.x" } }));
+    const result = await run("init", "--cwd", app, "--json");
+    expect(JSON.parse(result.stdout).data.warnings).toBeUndefined();
+    const manifest = readManifestFile(file);
+    expect(manifest.project).toEqual({ name: "web", root: "apps/web" });
+    expect(manifest.stack).toMatchObject({
+      packageManager: "pnpm",
+      packageManagerVersion: "10",
+      nodeVersion: "24",
+      installFiles: ["pnpm-workspace.yaml"],
+    });
+    manifest.project = { name: "custom", root: "." };
+    manifest.stack.packageManager = "unknown";
+    delete manifest.stack.packageManagerVersion;
+    writeManifestFile(file, manifest);
+    writeFileSync(rootPackage, JSON.stringify({ packageManager: "pnpm@10.33.0" }));
+    expect((await run("init", "--update", "--cwd", app)).exitCode).toBe(0);
+    expect(readManifestFile(file)).toMatchObject({
+      project: { name: "custom", root: "apps/web" },
+      stack: { packageManager: "pnpm", packageManagerVersion: "10.33.0" },
+    });
+    expect(
+      JSON.parse((await run("init", "--update", "--cwd", app, "--json")).stdout).data.updated,
+    ).toBe(false);
+  });
+
+  it.each([
+    ["coolify", "."],
+    ["dokploy", "../../.."],
+  ])("builds from the workspace for %s", async (host, context) => {
+    const root = workspace();
+    const app = join(root, "apps/web");
+    expect((await run("init", "--cwd", app, "--target", host)).exitCode).toBe(0);
+    const file = join(app, "epsylon.yaml");
+    const manifest = readManifestFile(file);
+    manifest.database.migrations = "prisma";
+    writeManifestFile(file, manifest);
+    expect((await run("plan", "--cwd", app)).exitCode).toBe(0);
+    expect(existsSync(join(root, ".epsylon"))).toBe(false);
+    const generated = (path: string) => readFileSync(join(app, ".epsylon", path), "utf8");
+    const dockerfile = generated("Dockerfile");
+    expect(dockerfile).toContain("pnpm@10.33.0");
+    expect(dockerfile).toContain("pnpm install --frozen-lockfile");
+    expect(dockerfile).toContain("pnpm --filter '{./apps/web}...' run build");
+    expect(dockerfile).toContain("FROM deps AS migrator\nWORKDIR /app/apps/web");
+    expect(dockerfile).toContain("/app/apps/web/.next/static ./apps/web/.next/static");
+    expect(dockerfile).toContain('CMD ["node", "apps/web/server.js"]');
+    for (const name of ["docker-compose.yml", "docker-compose.migrate.yml"]) {
+      expect(generated(name)).toContain(
+        `context: ${context}\n      dockerfile: apps/web/.epsylon/Dockerfile`,
+      );
+    }
+    expect(generated("MIGRATION.md")).toContain("outputFileTracingRoot");
+    expect(generated("MIGRATION.md")).toContain(
+      "-f apps/web/.epsylon/docker-compose.yml -f apps/web/.epsylon/docker-compose.local.yml",
+    );
+  });
+});
+
+describe("programmatic Vercel configuration (#190)", () => {
+  it("warns without executing vercel.ts and keeps cron and routing data on update", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "epsylon-vercel-ts-"));
+    writeFileSync(join(cwd, "package.json"), JSON.stringify({ dependencies: { next: "16" } }));
+    const ts = join(cwd, "vercel.ts");
+    const config = join(cwd, "vercel.json");
+    const file = join(cwd, "epsylon.yaml");
+    const code = 'throw new Error("never execute this configuration");';
+    writeFileSync(ts, code);
+    const warning = /vercel\.ts.*[Cc]rons.*redirects.*headers.*rewrites/;
+    const init = await run("init", "--cwd", cwd);
+    expect(init.exitCode).toBe(0);
+    expect(init.stderr).toMatch(warning);
+    expect(readManifestFile(file).vercel.projectDetected).toBe(true);
+    const fresh = await run("init", "--force", "--cwd", cwd, "--json");
+    expect(JSON.parse(fresh.stdout).data.warnings.join(" ")).toMatch(warning);
+    expect(fresh.stderr).toBe("");
+
+    rmSync(ts);
+    const routes = [{ source: "/old", destination: "/new" }];
+    writeFileSync(
+      config,
+      JSON.stringify({
+        crons: [{ path: "/api/job", schedule: "0 1 * * *" }],
+        redirects: routes,
+        rewrites: routes,
+        headers: [{ source: "/api", headers: [] }],
+      }),
+    );
+    expect((await run("init", "--update", "--cwd", cwd)).exitCode).toBe(0);
+    const before = readManifestFile(file).vercel;
+    expect(before.crons).toHaveLength(1);
+    rmSync(config);
+    writeFileSync(ts, code);
+    const update = await run("init", "--update", "--cwd", cwd, "--json");
+    expect(update.exitCode).toBe(0);
+    expect(JSON.parse(update.stdout).data.warnings.join(" ")).toMatch(warning);
+    expect(update.stderr).toBe("");
+    expect(readManifestFile(file).vercel).toEqual(before);
+    writeFileSync(config, "{}");
+    const both = await run("init", "--update", "--cwd", cwd);
+    expect(both.stderr).toMatch(warning);
+    expect(readManifestFile(file).vercel).toEqual(before);
+  });
+});
+
 describe("database selection (#187)", () => {
   function repository(driver?: string) {
     const cwd = mkdtempSync(join(tmpdir(), "epsylon-dialect-"));

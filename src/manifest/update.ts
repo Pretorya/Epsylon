@@ -51,6 +51,8 @@ type Scalar = string | boolean | null;
 
 /** Detected scalars. A value in `empty` means "not found" and never replaces an existing one. */
 const SCALARS: readonly { path: string[]; empty: readonly Scalar[] }[] = [
+  // A workspace member needs its detected path even when upgrading an older app-local manifest.
+  { path: ["project", "root"], empty: ["."] },
   { path: ["stack", "framework"], empty: [] },
   { path: ["stack", "nextVersion"], empty: [null] },
   { path: ["stack", "packageManager"], empty: ["unknown"] },

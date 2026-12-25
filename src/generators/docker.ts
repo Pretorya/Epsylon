@@ -1,5 +1,5 @@
 import { applicationVariables, DIRECT_URL_NAMES, isPostgresUrl } from "../manifest/environment.js";
-import { type HostId, manifestHost } from "../manifest/host.js";
+import { manifestHost } from "../manifest/host.js";
 import { DEFAULT_POSTGRES_MAJOR, postgresImage, postgresMajor } from "../manifest/postgres.js";
 import { DEFAULT_NODE_MAJOR, type ManifestV1 } from "../manifest/schema.js";
 
@@ -73,7 +73,19 @@ export function buildTimeVariables(manifest: ManifestV1): string[] {
  * repository root. Dokploy gives Compose none, so it is the file's own directory, `.epsylon/`
  * (ADR-0012).
  */
-export const BUILD_CONTEXT: Readonly<Record<HostId, string>> = { coolify: ".", dokploy: ".." };
+export function buildContext(manifest: ManifestV1): string {
+  if (manifestHost(manifest).id === "coolify") return ".";
+  return repositoryPath(manifest, ".epsylon")
+    .split("/")
+    .map(() => "..")
+    .join("/");
+}
+
+/** Path in the Git clone, as opposed to a path relative to epsylon.yaml. */
+export function repositoryPath(manifest: ManifestV1, file: string): string {
+  const root = manifest.project.root;
+  return root === "." ? file : `${root}/${file}`;
+}
 
 export interface GeneratedFile {
   relativePath: string;
@@ -119,14 +131,18 @@ export function generateDockerFiles(manifest: ManifestV1): readonly GeneratedFil
 export function generateDockerfile(manifest: ManifestV1): string {
   const { stack } = manifest;
   const recipe = packageManagerRecipe(stack);
+  const workspace = manifest.project.root !== ".";
+  if (workspace && stack.packageManager !== "pnpm")
+    throw new Error(
+      "A nested project.root requires a pnpm workspace. Check stack.packageManager and run epsylon init --update.",
+    );
+  const prefix = workspace ? `${manifest.project.root}/` : "";
   const version =
     stack.nextVersion === null
       ? "# stack.nextVersion is null; set it in epsylon.yaml before building."
       : `# next@${stack.nextVersion}`;
   // One COPY per entry: a file and a directory then land at the same path.
-  const installFiles = (stack.installFiles ?? [])
-    .map((file) => `COPY ${file} ./${file}\n`)
-    .join("");
+  const installFiles = (stack.installFiles ?? []).map((file) => `COPY ${file} ./${file}`);
   const tool = recipe.toolLines.length === 0 ? "" : `${recipe.toolLines.join("\n")}\n`;
   const buildArgs = buildTimeVariables(manifest);
   const privateNames = buildSecretNames(manifest);
@@ -138,6 +154,19 @@ export function generateDockerfile(manifest: ManifestV1): string {
     migrations || mounts
       ? "COPY --exclude=.env* --exclude=.epsylon/.env* --exclude=.git --exclude=node_modules . ."
       : "COPY . .";
+  // Preserve workspace links and package-local node_modules between stages. Include the
+  // shared sources for postinstall scripts, but never copy local build products or env files.
+  const workspaceCopy =
+    "COPY --exclude=**/node_modules --exclude=**/.next --exclude=**/.turbo --exclude=**/.env* --exclude=.git . .";
+  const dependencies = workspace
+    ? workspaceCopy
+    : [`COPY ${recipe.copy} ./`, ...installFiles].join("\n");
+  const builder = workspace
+    ? "FROM deps AS builder"
+    : `FROM base AS builder\n${tool}COPY --from=deps /app/node_modules ./node_modules\n${copy}`;
+  const build = workspace
+    ? `pnpm --filter '{./${manifest.project.root}}...' run build`
+    : recipe.build;
   const command =
     migrations === "prisma"
       ? ["./node_modules/.bin/prisma", "migrate", "deploy"]
@@ -147,7 +176,7 @@ export function generateDockerfile(manifest: ManifestV1): string {
   const migrator = command
     ? `
 FROM deps AS migrator
-${copy}
+${workspace ? `WORKDIR /app/${manifest.project.root}` : copy}
 CMD ${JSON.stringify(command)}
 `
     : "";
@@ -167,15 +196,13 @@ RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
 FROM base AS deps
-${tool}COPY ${recipe.copy} ./
-${installFiles}RUN ${recipe.install}
+${tool}${dependencies}
+RUN ${recipe.install}
 ${migrator}
-FROM base AS builder
-${tool}COPY --from=deps /app/node_modules ./node_modules
-${copy}
-RUN mkdir -p public
+${builder}
+RUN mkdir -p ${prefix}public
 ENV NEXT_TELEMETRY_DISABLED=1
-${args}${mounts ? "ARG EPSYLON_BUILD_ID\n" : ""}RUN ${mounts}${recipe.build}
+${args}${mounts ? "ARG EPSYLON_BUILD_ID\n" : ""}RUN ${mounts}${build}
 
 FROM base AS runner
 ENV NODE_ENV=production
@@ -184,12 +211,12 @@ ENV PORT=${APP_PORT}
 ENV HOSTNAME=0.0.0.0
 RUN addgroup --system --gid 1001 nodejs \\
   && adduser --system --uid 1001 nextjs
-COPY --from=builder /app/public ./public
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder /app/${prefix}public ./${prefix}public
+COPY --from=builder --chown=nextjs:nodejs /app/${prefix}.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/${prefix}.next/static ./${prefix}.next/static
 USER nextjs
 EXPOSE ${APP_PORT}
-CMD ["node", "server.js"]
+CMD ["node", "${prefix}server.js"]
 `;
 }
 
@@ -217,16 +244,16 @@ export function generateMigrationCompose(manifest: ManifestV1): string {
 services:
   migrate:
     build:
-      context: ${BUILD_CONTEXT[host]}
-      dockerfile: .epsylon/Dockerfile
+      context: ${buildContext(manifest)}
+      dockerfile: ${repositoryPath(manifest, DOCKERFILE_RELATIVE_PATH)}
       target: migrator
 ${urls}
       EPSYLON_MIGRATION_RUN: \${EPSYLON_MIGRATION_RUN:-local}
     restart: "no"
   completed:
     build:
-      context: ${BUILD_CONTEXT[host]}
-      dockerfile: .epsylon/Dockerfile
+      context: ${buildContext(manifest)}
+      dockerfile: ${repositoryPath(manifest, DOCKERFILE_RELATIVE_PATH)}
       target: base
     command: ["true"]
     depends_on:
@@ -272,8 +299,8 @@ export function generateCompose(manifest: ManifestV1): string {
   const app = [
     "  app:",
     "    build:",
-    `      context: ${BUILD_CONTEXT[host.id]}`,
-    "      dockerfile: .epsylon/Dockerfile",
+    `      context: ${buildContext(manifest)}`,
+    `      dockerfile: ${repositoryPath(manifest, DOCKERFILE_RELATIVE_PATH)}`,
     renderMapping("args", buildArgs, 8, reference),
     secrets.length ? `      secrets: ${JSON.stringify(secrets)}` : "",
     // The host's proxy reaches the container on the internal network; host-published

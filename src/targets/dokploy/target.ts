@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
 import {
   buildSecretNames,
+  COMPOSE_RELATIVE_PATH,
   KV_PASSWORD,
   MIGRATION_COMPOSE_PATH,
+  repositoryPath,
   usesKv,
 } from "../../generators/docker.js";
 import { dokployBlock } from "../../manifest/host.js";
@@ -48,7 +50,6 @@ import { computeDrift } from "./drift.js";
 import { EnvTextError, mergeEnvText, readEnvText } from "./env-text.js";
 import {
   appNameFor,
-  DOKPLOY_COMPOSE_PATH,
   DOKPLOY_DOMAIN,
   DOKPLOY_ENVIRONMENT_ID,
   DOKPLOY_NAMES,
@@ -238,7 +239,7 @@ export class DokployTarget implements Target {
     }
     let serviceName = "app";
     try {
-      serviceName = readDeployFiles(input.cwd, "dokploy", DOKPLOY_NAMES.label).serviceName;
+      serviceName = readDeployFiles(input.cwd, input.manifest).serviceName;
     } catch {
       // No generated Compose file here: the service name plan writes.
     }
@@ -257,7 +258,7 @@ export class DokployTarget implements Target {
     const { manifest, env } = input;
     requireApiKey(env);
     apiUrlOf(input);
-    const { serviceName } = readDeployFiles(input.cwd, "dokploy", DOKPLOY_NAMES.label);
+    const { serviceName } = readDeployFiles(input.cwd, input.manifest);
     const publicUrl = requirePublicUrl(env, DOKPLOY_NAMES);
     const { hostname, port } = new URL(publicUrl);
     if (port !== "") {
@@ -438,7 +439,10 @@ export class DokployTarget implements Target {
       customGitUrl: git.url,
       customGitBranch: git.branch,
       customGitSSHKeyId: git.sshKeyId,
-      composePath: migration ? MIGRATION_COMPOSE_PATH : DOKPLOY_COMPOSE_PATH,
+      composePath: repositoryPath(
+        input.manifest,
+        migration ? MIGRATION_COMPOSE_PATH : COMPOSE_RELATIVE_PATH,
+      ),
       ...(input.manifest.database.migrations ? { autoDeploy: false } : {}),
     });
     if (env !== null) {

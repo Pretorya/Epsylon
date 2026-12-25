@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import {
   buildSecretNames,
   buildTimeVariables,
+  COMPOSE_RELATIVE_PATH,
   KV_PASSWORD,
   MIGRATION_COMPOSE_PATH,
+  repositoryPath,
   usesKv,
 } from "../../generators/docker.js";
 import { DIRECT_URL_NAMES } from "../../manifest/environment.js";
@@ -67,7 +69,6 @@ import {
 import { connectionEnv, postgresBody } from "./database.js";
 import { computeDrift } from "./drift.js";
 import {
-  COOLIFY_COMPOSE_LOCATION,
   COOLIFY_NAMES,
   collectServiceEnv,
   PRIVATE_KEY_ENV,
@@ -350,7 +351,7 @@ export class CoolifyTarget implements Target {
     }
     let serviceName = "app";
     try {
-      serviceName = readDeployFiles(input.cwd, "coolify", COOLIFY_NAMES.label).serviceName;
+      serviceName = readDeployFiles(input.cwd, input.manifest).serviceName;
     } catch {
       // No generated Compose file here: the service name plan writes.
     }
@@ -401,7 +402,7 @@ export class CoolifyTarget implements Target {
   private async prepare(input: TargetDeployInput): Promise<DeployPlan> {
     requireToken(input.env);
     resolveApiUrl(coolifyBlock(input.manifest).apiUrl, input.env.COOLIFY_URL, COOLIFY_NAMES);
-    const files = readDeployFiles(input.cwd, "coolify", COOLIFY_NAMES.label);
+    const files = readDeployFiles(input.cwd, input.manifest);
     const publicUrl = requirePublicUrl(input.env, COOLIFY_NAMES);
     const envs = collectServiceEnv(input.manifest, input.env);
     const git = requireGitSource(input.env);
@@ -468,7 +469,7 @@ async function startMigrations(
   let id = coolifyBlock(input.manifest).migrationUuid;
   const body = applicationBody(input.manifest, plan, !id, false);
   body.name += "-migrations";
-  body.docker_compose_location = `/${MIGRATION_COMPOSE_PATH}`;
+  body.docker_compose_location = `/${repositoryPath(input.manifest, MIGRATION_COMPOSE_PATH)}`;
   if (!id) {
     id = (await createApplication(plan, body)).uuid;
     input.migration?.saveId(id);
@@ -529,7 +530,7 @@ function applicationBody(
     git_branch: plan.branch,
     build_pack: "dockercompose",
     base_directory: "/",
-    docker_compose_location: COOLIFY_COMPOSE_LOCATION,
+    docker_compose_location: `/${repositoryPath(manifest, COMPOSE_RELATIVE_PATH)}`,
   };
   if (manifest.database.migrations) body.is_auto_deploy_enabled = false;
   if (buildSecretNames(manifest).length) body.use_build_secrets = true;

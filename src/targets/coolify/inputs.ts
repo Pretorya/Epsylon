@@ -1,4 +1,3 @@
-import { COMPOSE_RELATIVE_PATH } from "../../generators/docker.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployPrerequisiteError } from "../errors.js";
 import {
@@ -16,9 +15,6 @@ export const COOLIFY_DOMAIN = "COOLIFY_DOMAIN";
 
 /** Uuid of a private key already stored in Coolify (ADR-0007). Selects the deploy-key route. */
 export const PRIVATE_KEY_ENV = "COOLIFY_PRIVATE_KEY_UUID";
-
-/** Compose path inside the clone. Coolify resolves it from `base_directory` `/`. */
-export const COOLIFY_COMPOSE_LOCATION = `/${COMPOSE_RELATIVE_PATH}`;
 
 export const COOLIFY_NAMES: HostNames = {
   label: "Coolify",

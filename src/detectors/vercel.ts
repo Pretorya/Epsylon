@@ -47,7 +47,11 @@ export function detectVercel(cwd: string): VercelFragment {
   return {
     vercel: {
       projectDetected:
-        config.exists || vendorServices.length > 0 || middleware || edgeRoutes.length > 0,
+        config.exists ||
+        hasVercelTs(cwd) ||
+        vendorServices.length > 0 ||
+        middleware ||
+        edgeRoutes.length > 0,
       crons,
       edge: { edgeRoutes, middleware, ...(middleware ? { middlewareFiles } : {}) },
       images: { usesNextImage },
@@ -62,9 +66,14 @@ function repoRelative(cwd: string, file: string): string {
   return relative(cwd, file).split(sep).join("/");
 }
 
-/** True when `vercel.json` exists and is a JSON object, so crons and routing were really read. */
+/** Programmatic configuration is never evaluated by init. */
+export function hasVercelTs(cwd: string): boolean {
+  return existsSync(join(cwd, "vercel.ts"));
+}
+
+/** Only an unambiguous JSON configuration can replace existing crons and routes. */
 export function vercelConfigReadable(cwd: string): boolean {
-  return readVercelConfig(cwd).value !== undefined;
+  return !hasVercelTs(cwd) && readVercelConfig(cwd).value !== undefined;
 }
 
 function readVercelConfig(cwd: string): {

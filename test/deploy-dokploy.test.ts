@@ -265,6 +265,17 @@ beforeEach(() => {
 });
 
 describe("epsylon deploy on Dokploy (#163)", () => {
+  it("uses the nested app and migration Compose files in a workspace", async () => {
+    const manifest = postgresManifest();
+    manifest.project.root = "apps/web";
+    manifest.database.migrations = "drizzle";
+    const cwd = await project(manifest);
+    const result = await deploy(cwd, { wait: true });
+    expect(result.code).toBe(0);
+    expect(dokploy.compose?.composePath).toBe("apps/web/.epsylon/docker-compose.yml");
+    expect(dokploy.migration?.composePath).toBe("apps/web/.epsylon/docker-compose.migrate.yml");
+  });
+
   it("gates first and subsequent Dokploy web deployments on the migration result", async () => {
     const manifest = postgresManifest();
     manifest.database.migrations = "drizzle";
