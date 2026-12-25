@@ -92,6 +92,14 @@ export function updateManifest(
   for (const { path, empty } of SCALARS) {
     const before = getIn(existing, path) as Scalar;
     const after = getIn(detected, path) as Scalar;
+    // An explicit migration command still needs its managed database, even with no code hints.
+    if (
+      path[0] === "database" &&
+      path.at(-1) === "detected" &&
+      existing.database.migrations &&
+      after === false
+    )
+      continue;
     if (after === before || empty.includes(after)) {
       continue;
     }
@@ -133,6 +141,13 @@ export function updateManifest(
     }
     changes.push(...diffList(pointer(INSTALL_FILES_PATH), filesBefore, filesAfter, String));
     changedPaths.push(INSTALL_FILES_PATH);
+  }
+
+  if (existing.database.migrations === undefined && detected.database.migrations != null) {
+    const path = ["database", "migrations"];
+    manifest.database.migrations = detected.database.migrations;
+    changes.push({ path: pointer(path), action: "added" });
+    changedPaths.push(path);
   }
 
   const accelerate = detected.database.prismaAccelerate;

@@ -60,6 +60,40 @@ Dans le dépôt, ajoutez `.epsylon/.env` au fichier `.dockerignore`. Dokploy éc
 les variables dans ce fichier, dans son clone, avant le build, et `COPY . .` le
 prendrait dans les couches de build. L'image finale ne le contient pas.
 
+## Migrations et secrets de build
+
+Avec Postgres géré, vérifiez `database.migrations` après `init` ou
+`init --update`. Choisissez `prisma`, `drizzle`, une commande comme
+`["node", "scripts/migrate.mjs"]` ou `null` pour désactiver les migrations.
+Retirez les migrations des scripts d’installation et de build. Conservez
+`prisma generate` et `next build`. Désactivez les déclencheurs Git existants
+avant de pousser le code. Lancez `plan` et poussez l’historique des migrations,
+la configuration de l’outil, le fichier de verrouillage et les fichiers générés.
+
+À chaque `deploy`, dès le premier, Dokploy lance
+`.epsylon/docker-compose.migrate.yml` dans un projet Compose dédié sur
+`dokploy-network`, sans domaine. Conservez `target.dokploy.migrationId`.
+Epsylon désactive le déploiement Git automatique des deux applications en
+configurant les migrations. Gardez la branche stable et déployez une seule
+révision à la fois. Même sans `--wait`, un échec bloque le déploiement web.
+Consultez le projet de migration dans Dokploy avant de réessayer. Prévoyez
+des changements compatibles avec la version en service. Epsylon n’annule
+pas les modifications SQL.
+
+Pour « Copy the data », le dump contient déjà le schéma. Avec
+`database.migrations: null`, lancez `plan`, poussez les fichiers et déployez
+pour créer une base vide. Restaurez le dump et l’historique des migrations
+avant de réactiver les migrations et de répéter le déploiement. Gardez le
+trafic sur l’ancien site jusqu’à la fin des vérifications.
+
+Si `next build` a besoin d’une variable serveur, ajoutez `build: true` à son
+entrée sous `environment.variables`. Fournissez sa valeur à chaque déploiement
+via le shell ou `--env-file`. Compose lit le fichier `.epsylon/.env` de
+Dokploy et BuildKit monte le secret pendant le script de build. Utilisez
+une version récente de Docker qui accepte les secrets en variables
+d’environnement et `COPY --exclude`. Gardez les valeurs hors des journaux et
+des pages générées. Voir [l’exemple](deploy.fr.md#variables-serveur-pendant-le-build).
+
 ## Environnement
 
 À définir dans l'environnement du processus. Aucune n'est écrite dans

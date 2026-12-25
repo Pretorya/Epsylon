@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
+import { buildScriptWarning } from "../detectors/migrations.js";
 import { generatePlanFiles } from "../generators/migration.js";
 import type { ProgramIO } from "../io.js";
 import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
@@ -41,6 +42,8 @@ export function runPlan(options: PlanOptions, io: ProgramIO): number {
 
   try {
     const manifest = readManifestFile(manifestPath);
+    const unsafe = buildScriptWarning(cwd);
+    if (unsafe) return fail(io, json, "PLAN_FAILED", unsafe);
     const files = generatePlanFiles(manifest);
     const outputs: string[] = [];
     for (const file of files) {

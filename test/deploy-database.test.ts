@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDeploy } from "../src/commands/deploy.js";
 import { runStatus } from "../src/commands/status.js";
-import { generateCompose } from "../src/generators/docker.js";
+import { generateCompose, generateDockerFiles } from "../src/generators/docker.js";
 import {
   readManifestFile,
   serializeManifestYaml,
@@ -38,6 +38,7 @@ interface Recorded {
 }
 
 interface FakeOptions {
+  migrationStatus?: string;
   /** `GET /databases/{uuid}`; `null` answers 404. */
   database?: { is_public?: boolean; status?: string } | null;
   /** Keys returned by `GET /applications/{uuid}/envs`. */
@@ -72,6 +73,95 @@ afterEach(() => {
 });
 
 describe("deploy with a standalone Coolify Postgres", () => {
+  it("waits for migrations before starting the Coolify web deployment, including updates", async () => {
+    const manifest = postgresManifest();
+    manifest.database.migrations = "prisma";
+    manifest.environment.variables.push({
+      name: "BUILD_KEY",
+      required: false,
+      secret: true,
+      build: true,
+    });
+    const cwd = writeProject(manifest);
+    const env = { BUILD_KEY: "test-private-key" };
+    const missing = fakeCoolify();
+    expect((await deploy(cwd, missing.fetch)).stderr).toContain("BUILD_KEY");
+    expect(missing.calls).toHaveLength(0);
+    for (const first of [true, false]) {
+      const host = fakeCoolify();
+      const result = await deploy(cwd, host.fetch, { env });
+      expect(result.stderr).toBe("");
+      expect(result.code).toBe(0);
+      expect(
+        host.calls
+          .filter((c) => c.url.includes("/deploy?"))
+          .map((c) => new URL(c.url).searchParams.get("uuid")),
+      ).toEqual(["worker0001", APP]);
+      expect(host.calls.filter((c) => c.url.endsWith("/applications/public"))).toHaveLength(
+        first ? 2 : 0,
+      );
+      expect(host.calls.find((c) => c.url.endsWith(`/${APP}/envs/bulk`))?.body).toMatchObject({
+        data: expect.arrayContaining([
+          expect.objectContaining({ key: "BUILD_KEY", is_shown_once: true, is_buildtime: true }),
+          expect.objectContaining({ key: "API_TOKEN", is_buildtime: false }),
+        ]),
+      });
+      const workerEnv = host.calls.find((c) => c.url.endsWith("/worker0001/envs/bulk"));
+      expect(JSON.stringify(workerEnv?.body)).not.toMatch(/BUILD_KEY|API_TOKEN/);
+      expect(JSON.stringify(workerEnv?.body).includes("DATABASE_URL")).toBe(first);
+      expect(coolifyBlock(readManifestFile(join(cwd, "epsylon.yaml"))).migrationUuid).toBe(
+        "worker0001",
+      );
+    }
+    const host = fakeCoolify({ migrationStatus: "failed" });
+    const result = await deploy(cwd, host.fetch, { wait: true, env });
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("Database migration failed");
+    expect(result.stdout + result.stderr).not.toMatch(/postgres:|hunter2|test-private-key/);
+    expect(host.calls.some((c) => c.url.endsWith(`uuid=${APP}`))).toBe(false);
+  });
+
+  it("retains all three Coolify ids when the first migration fails and reuses them on retry", async () => {
+    const manifest = postgresManifest();
+    manifest.database.migrations = "prisma";
+    const cwd = writeProject(manifest);
+    const host = fakeCoolify({ migrationStatus: "skipped" });
+    const failed = await deploy(cwd, host.fetch, { wait: true, json: true });
+    expect(failed.code).not.toBe(0);
+    expect(failed.stdout).toContain("Database migration failed");
+    expect(coolifyBlock(readManifestFile(join(cwd, "epsylon.yaml")))).toMatchObject({
+      migrationUuid: "worker0001",
+      applicationUuid: APP,
+      databaseUuid: DB,
+    });
+    const retry = fakeCoolify();
+    expect((await deploy(cwd, retry.fetch)).code).toBe(0);
+    expect(
+      retry.calls.filter((c) => c.method === "POST" && !c.url.includes("/deploy?")),
+    ).toHaveLength(0);
+  });
+
+  it("connects a new job to an existing managed database and fails closed if its URL is hidden", async () => {
+    const manifest = postgresManifest();
+    manifest.database.migrations = "prisma";
+    coolifyBlock(manifest).applicationUuid = APP;
+    coolifyBlock(manifest).databaseUuid = DB;
+    const url = `postgres://epsylon:sensitive@${DB}:5432/epsylon`;
+    const host = fakeCoolify({ databaseUrl: url });
+    const result = await deploy(writeProject(manifest), host.fetch);
+    expect(result.code).toBe(0);
+    expect(result.stdout + result.stderr).not.toContain("sensitive");
+    expect(host.calls.find((c) => c.url.endsWith("/worker0001/envs/bulk"))?.body).toMatchObject({
+      data: expect.arrayContaining([
+        expect.objectContaining({ key: "DATABASE_URL", value: url, is_buildtime: false }),
+      ]),
+    });
+    const hidden = fakeCoolify();
+    const failed = await deploy(writeProject(manifest), hidden.fetch);
+    expect(failed.stderr).toContain("internal DATABASE_URL");
+    expect(hidden.calls.some((c) => c.url.includes("/deploy?"))).toBe(false);
+  });
+
   it("uses only explicit machine settings and skips platform and missing optional names (#194)", async () => {
     const manifest = postgresManifest();
     manifest.environment.variables.push(
@@ -839,6 +929,20 @@ function fakeCoolify(options: FakeOptions = {}): {
         })),
       };
     }
+    if (path === "/applications/worker0001")
+      return { json: { uuid: "worker0001", git_repository: "example/demo" } };
+    if (path === "/applications/worker0001/envs")
+      return { json: [{ key: "DATABASE_URL", value: null }] };
+    if (path === "/deployments/migration")
+      return { json: { status: options.migrationStatus ?? "finished", logs: "postgres://hidden" } };
+    if (path === "/deploy" && call.url.endsWith("uuid=worker0001"))
+      return {
+        json: {
+          deployments: [
+            { message: "queued", resource_uuid: "worker0001", deployment_uuid: "migration" },
+          ],
+        },
+      };
     if (path.endsWith("/envs/bulk")) return { status: 201, json: [] };
     if (path.includes("/scheduled-tasks")) {
       return { json: call.method === "GET" ? (options.tasks ?? []) : [] };
@@ -850,6 +954,11 @@ function fakeCoolify(options: FakeOptions = {}): {
           json: { message: "Validation failed.", errors: { name: ["bad"] } },
         };
       }
+      if (
+        (call.body as { docker_compose_location: string }).docker_compose_location ===
+        "/.epsylon/docker-compose.migrate.yml"
+      )
+        return { status: 201, json: { uuid: "worker0001" } };
       return { status: 201, json: { uuid: APP } };
     }
     if (call.method === "PATCH" && path === `/applications/${APP}`) return { json: { uuid: APP } };
@@ -897,7 +1006,12 @@ function fakeCoolify(options: FakeOptions = {}): {
 async function deploy(
   cwd: string,
   fetchImpl: typeof globalThis.fetch,
-  options: { json?: boolean; createDatabase?: boolean; env?: NodeJS.ProcessEnv } = {},
+  options: {
+    json?: boolean;
+    wait?: boolean;
+    createDatabase?: boolean;
+    env?: NodeJS.ProcessEnv;
+  } = {},
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   let stdout = "";
   let stderr = "";
@@ -905,6 +1019,7 @@ async function deploy(
     {
       cwd,
       ...(options.json === true ? { json: true } : {}),
+      ...(options.wait ? { wait: true } : {}),
       ...(options.createDatabase === true ? { createDatabase: true } : {}),
     },
     {
@@ -965,6 +1080,9 @@ function writeProject(manifest: ManifestV1): string {
   mkdirSync(join(cwd, ".epsylon"));
   writeFileSync(join(cwd, ".epsylon/docker-compose.yml"), COMPOSE);
   writeFileSync(join(cwd, ".epsylon/Dockerfile"), "FROM node:22-alpine\n");
+  if (manifest.database.migrations)
+    for (const file of generateDockerFiles(manifest))
+      writeFileSync(join(cwd, file.relativePath), file.contents);
   return cwd;
 }
 

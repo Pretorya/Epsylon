@@ -16,6 +16,7 @@ export interface CoolifyEnvBinding {
   key: string;
   value: string;
   is_shown_once: boolean;
+  is_buildtime?: boolean;
 }
 
 /**
@@ -33,6 +34,8 @@ export interface CoolifyApplicationBody {
   git_repository: string;
   git_branch: string;
   build_pack: "dockercompose";
+  use_build_secrets?: boolean;
+  is_auto_deploy_enabled?: boolean;
   base_directory: "/";
   docker_compose_location: string;
   /** Deploy-key route only, on create (ADR-0007). `PATCH` does not accept it. */
@@ -290,6 +293,14 @@ export class CoolifyClient {
       status: typeof body.status === "string" && body.status !== "" ? body.status : null,
       isPublic: body.is_public === true,
     };
+  }
+
+  /** Only needed to connect a new migration application to an existing database. */
+  async internalDatabaseUrl(uuid: string): Promise<string | null> {
+    const body = await this.send("GET", databasePath(uuid));
+    return isRecord(body) && body.uuid === uuid && typeof body.internal_db_url === "string"
+      ? body.internal_db_url
+      : null;
   }
 
   /** `GET /api/v1/s3-storages`: the team's backup storages. */

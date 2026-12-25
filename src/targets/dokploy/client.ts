@@ -175,6 +175,7 @@ export class DokployClient {
       customGitBranch: string;
       customGitSSHKeyId: string | null;
       composePath: string;
+      autoDeploy?: boolean;
     },
   ): Promise<void> {
     await this.post("compose.update", {

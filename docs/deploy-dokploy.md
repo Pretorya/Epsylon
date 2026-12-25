@@ -59,6 +59,36 @@ In the repository, add `.epsylon/.env` to `.dockerignore`. Dokploy writes the
 variables to that file in its clone before the build, and `COPY . .` would take
 it into the build layers. The final image does not contain it.
 
+## Migrations and build secrets
+
+With managed Postgres, review `database.migrations` after `init` or
+`init --update`. Choose `prisma`, `drizzle`, a command such as
+`["node", "scripts/migrate.mjs"]` or `null` to skip. Move migrations out
+of install and build scripts. Keep `prisma generate` and `next build`.
+Disable existing Git deployment hooks before pushing. Run `plan` and push
+the migration history, tool configuration, lockfile and generated files.
+
+On each `deploy`, including the first, Dokploy runs
+`.epsylon/docker-compose.migrate.yml` in a dedicated Compose project on
+`dokploy-network` without a domain. Keep `target.dokploy.migrationId`.
+Epsylon disables automatic Git deployments for both applications when
+configuring migrations. Keep the branch stable and deploy one revision at
+a time. Even without `--wait`, a failed migration blocks web deployment.
+Check the migration project in Dokploy before retrying. Keep schema changes
+compatible with the serving version. There is no automatic SQL rollback.
+
+For “Copy the data”, the dump already includes the schema. Set
+`database.migrations: null`, plan, push and deploy to provision an empty
+database. Restore the dump and migration history before enabling migrations
+and repeating the deployment. Keep traffic on the old site until verified.
+
+Set `build: true` on a server entry under `environment.variables` when
+`next build` needs it. Supply the value at each deploy through the shell or
+`--env-file`. Compose reads Dokploy's `.epsylon/.env` and BuildKit mounts
+the secret during the build script. Use a recent builder with secret
+environment mounts and `COPY --exclude`. Keep values out of logs and
+generated pages. See the [example](deploy.md#server-variables-during-the-build).
+
 ## Environment
 
 Set these in the process environment. None of them are written to

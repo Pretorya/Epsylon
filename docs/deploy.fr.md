@@ -86,14 +86,34 @@ Si `postinstall` lance `prisma generate`, exécutez `epsylon init --update`
 puis `epsylon plan` sur un projet existant. Epsylon copie `prisma/schema.prisma`
 ou `schema.prisma` et la configuration Prisma à la racine avant d'installer les
 dépendances. Ajoutez les chemins de schéma personnalisés et les modules importés
-par la configuration à `stack.installFiles`. Si `postinstall` lance aussi des
-migrations, il lui faut toujours une connexion à la base pendant le build.
+par la configuration à `stack.installFiles`. Retirez les migrations des scripts
+d’installation et de build avant de lancer `plan`.
 
 ### Arguments de build
 
 Les variables `NEXT_PUBLIC_*` non secrètes du manifeste sont passées comme
 arguments de build, car Next.js les intègre au moment de `next build`. En
 changer une demande un nouveau déploiement, pas seulement un redémarrage.
+
+### Variables serveur pendant le build
+
+Si `next build` a besoin d’une variable serveur, modifiez son entrée sous
+`environment.variables` dans `epsylon.yaml`.
+
+```yaml
+- name: CMS_TOKEN
+  required: true
+  secret: true
+  build: true
+```
+
+Fournissez la valeur à chaque déploiement avec `deploy --env-file .env.production`
+ou dans le shell. Epsylon active les secrets de build de Coolify et monte la
+valeur pendant le script de build avec BuildKit. L’application continue à la
+recevoir à l’exécution. Utilisez une version récente de Docker qui accepte
+les secrets en variables d’environnement et `COPY --exclude`. Gardez les
+secrets hors des journaux, des pages statiques et du code envoyé au navigateur.
+Le build peut ne pas avoir accès au réseau privé de Postgres.
 
 ## Environnement
 
@@ -295,6 +315,45 @@ wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0
 
 Avec `--json`, `data.crons` contient `tasks` (`path`, `schedule`, `taskUuid`,
 `action` : `created`, `updated`, `unchanged` ou `deleted`) et `warnings`.
+
+## Migrations du schéma
+
+Avec Postgres géré, lancez `epsylon init --update` sur un projet existant.
+Vérifiez `database.migrations` avant de pousser le code. Choisissez `prisma`
+pour `prisma migrate deploy`, `drizzle` pour `drizzle-kit migrate` ou une
+liste d’arguments comme `["node", "scripts/migrate.mjs"]` pour votre commande.
+Versionnez l’historique des migrations, la configuration et le fichier de
+verrouillage incluant l’outil. Ne mettez aucun secret dans les arguments.
+Un champ absent ou à `null` désactive les migrations. La détection conserve
+un choix explicite de `null`.
+
+Remplacez `prisma migrate deploy && next build` par `next build`. Conservez
+`prisma generate`. Les changements de schéma reconnus dans les scripts
+d’installation ou de build bloquent `plan` et `deploy`. Vérifiez aussi
+les scripts personnalisés.
+
+Désactivez les déclencheurs Git existants avant de pousser le code. Lancez
+`epsylon plan`, versionnez et poussez les fichiers générés, dont
+`.epsylon/docker-compose.migrate.yml`, puis lancez `epsylon deploy --wait`.
+Au premier déploiement et à chaque mise à jour, les migrations tournent dans
+une application distincte sans domaine. Conservez `target.coolify.migrationUuid`.
+Si Coolify masque l’URL interne d’une base existante, renseignez `DATABASE_URL`
+dans cette application à la demande du CLI, puis réessayez. Gardez cette URL
+hors du manifeste.
+
+Epsylon désactive le déploiement Git automatique en configurant les deux
+applications. Lancez un seul déploiement à la fois et gardez la branche
+stable jusqu’à la fin. Même sans `--wait`, un échec bloque le déploiement
+web. Consultez les journaux de migration dans Coolify avant de réessayer.
+Prévoyez des changements rétrocompatibles, car l’ancienne version continue
+à répondre et Epsylon n’annule pas les modifications SQL.
+
+**Import de données** — Le dump complet de « Copy the data » contient déjà
+le schéma. Avec `database.migrations: null`, lancez `plan`, versionnez et
+poussez les fichiers, puis déployez pour créer une base vide. Gardez le trafic
+sur l’ancien site. Restaurez le dump avec l’historique des migrations et
+vérifiez-le. Réactivez les migrations et répétez ces étapes pour appliquer
+les changements en attente. Voir [ADR-0013](adr/0013-database-migrations-and-build-secrets.md).
 
 ## Postgres
 

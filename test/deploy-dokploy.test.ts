@@ -52,6 +52,7 @@ class FakeDokploy {
   environments = [{ environmentId: "env-1", name: "production", isDefault: true }];
   projects = 1;
   compose: Record<string, unknown> | null = null;
+  migration: Record<string, unknown> | null = null;
   domains: Record<string, unknown>[] = [];
   otherDomains: Record<string, unknown>[] = [];
   deployments: Deployment[] = [];
@@ -100,7 +101,26 @@ class FakeDokploy {
     return this.calls.findLast((call) => call.procedure === procedure)?.body;
   }
 
-  private answer({ procedure, body }: Call): Response {
+  private answer({ procedure, body, query }: Call): Response {
+    if (procedure === "compose.create" && String(body.name).endsWith("-migrations")) {
+      this.migration = {
+        ...body,
+        composeId: "worker",
+        appName: "migration-abc",
+        env: null,
+        serverId: null,
+      };
+      return Response.json(this.migration);
+    }
+    if (procedure === "compose.one" && query.composeId === "worker")
+      return Response.json(this.migration);
+    if (
+      (procedure === "compose.update" || procedure === "compose.saveEnvironment") &&
+      body.composeId === "worker"
+    ) {
+      this.migration = { ...this.migration, ...body };
+      return Response.json(true);
+    }
     switch (procedure) {
       case "settings.isCloud":
         return Response.json(this.cloud);
@@ -245,6 +265,69 @@ beforeEach(() => {
 });
 
 describe("epsylon deploy on Dokploy (#163)", () => {
+  it("gates first and subsequent Dokploy web deployments on the migration result", async () => {
+    const manifest = postgresManifest();
+    manifest.database.migrations = "drizzle";
+    const cwd = await project(manifest);
+    for (const first of [true, false]) {
+      dokploy.calls = [];
+      const result = await deploy(cwd, { wait: true });
+      expect(result.stderr).toBe("");
+      expect(result.code).toBe(0);
+      expect(
+        dokploy.calls.filter((c) => c.procedure === "compose.deploy").map((c) => c.body.composeId),
+      ).toEqual(["worker", COMPOSE]);
+      expect(dokploy.calls.filter((c) => c.procedure === "compose.create")).toHaveLength(
+        first ? 2 : 0,
+      );
+      expect(dokploy.compose?.autoDeploy).toBe(false);
+      expect(dokploy.migration?.autoDeploy).toBe(false);
+      expect(dokploy.migration?.composePath).toBe(".epsylon/docker-compose.migrate.yml");
+      const env = readEnvText(String(dokploy.migration?.env));
+      expect(env.get("DATABASE_URL")).toBe(variables().get("DATABASE_URL"));
+      expect(env.has("API_SECRET")).toBe(false);
+      expect(dokploy.domains).toHaveLength(1);
+    }
+    dokploy.calls = [];
+    dokploy.finalStatus = "error";
+    const failed = await deploy(cwd, { wait: true, json: true });
+    expect(failed.code).not.toBe(0);
+    expect(failed.stdout).toContain("Database migration failed");
+    expect(failed.stdout + failed.stderr).not.toContain(databasePassword());
+    expect(failed.stdout + failed.stderr).not.toContain("postgres://");
+    expect(
+      dokploy.calls.filter((c) => c.procedure === "compose.deploy").map((c) => c.body.composeId),
+    ).toEqual(["worker"]);
+  });
+
+  it("times out before the web rollout, reuses the saved job and hides raw host errors", async () => {
+    const manifest = postgresManifest();
+    manifest.database.migrations = "drizzle";
+    const cwd = await project(manifest);
+    dokploy.finalStatus = "running";
+    const failure = await deploy(cwd, { wait: true, timeout: "2" });
+    expect(failure.code).not.toBe(0);
+    expect(failure.stderr).toContain("timed out");
+    expect(dokploy.compose).toBeNull();
+    expect(readManifestFile(join(cwd, "epsylon.yaml")).target.dokploy).toMatchObject({
+      postgresId: POSTGRES,
+      migrationId: "worker",
+      composeId: null,
+    });
+    dokploy.failures.set("compose.deploy", {
+      status: 400,
+      body: { message: "postgres://epsylon:rawsecret@db/epsylon" },
+    });
+    const retry = await deploy(cwd, { wait: true, json: true });
+    expect(retry.code).not.toBe(0);
+    expect(retry.stdout + retry.stderr).not.toMatch(/postgres:|rawsecret/);
+    expect(dokploy.compose).toBeNull();
+    dokploy.failures.clear();
+    dokploy.finalStatus = "done";
+    expect((await deploy(cwd, { wait: true })).code).toBe(0);
+    expect(dokploy.calls.filter((c) => c.procedure === "compose.create")).toHaveLength(2);
+  });
+
   it("creates the application, sends variables and the domain, then deploys", async () => {
     const cwd = await project();
     const result = await deploy(cwd, {});

@@ -1,6 +1,8 @@
 import type { ManifestV1 } from "../manifest/schema.js";
+import type { Clock } from "./clock.js";
 
 export interface TargetDeployInput {
+  migration?: { clock: Clock; deadline: number; saveId: (id: string) => void };
   cwd: string;
   manifest: ManifestV1;
   env: NodeJS.ProcessEnv;

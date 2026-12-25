@@ -20,11 +20,17 @@ project="epsylon-e2e-$1-$$"
 # Postgres is a standalone Coolify database in production (ADR-0011); the local file adds it here.
 compose=(docker compose --project-name "$project" --project-directory "$work" -f "$work/.epsylon/docker-compose.yml" -f "$work/.epsylon/docker-compose.local.yml")
 
+migrate=(docker compose --project-name "$project-migrations" --project-directory "$work" -f "$work/.epsylon/docker-compose.migrate.yml" -f "$work/network.yml")
+
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ] && [ -f "$work/.epsylon/docker-compose.yml" ]; then
     echo "--- compose logs ---"
     "${compose[@]}" logs --no-color || true
+  fi
+  if [ -f "$work/network.yml" ]; then
+    docker image rm "$project-builder" >/dev/null 2>&1 || true
+    "${migrate[@]}" down --remove-orphans >/dev/null 2>&1 || true
   fi
   if [ -f "$work/.epsylon/docker-compose.yml" ]; then
     "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
@@ -41,6 +47,10 @@ case "$1" in
     cp -R "$fixture"/{app,prisma,.env.example,package.json,next.config.mjs} "$work"
     if [ "$1" = prisma-npm ]; then
       cp "$fixture/package-lock.json" "$work"
+      mkdir -p "$work/prisma/migrations/001"
+      echo 'CREATE TABLE example (id INTEGER PRIMARY KEY);' > "$work/prisma/migrations/001/migration.sql"
+      echo 'if (!process.env.E2E_BUILD_TOKEN) throw Error("missing build secret")' >> "$work/next.config.mjs"
+      echo 'E2E_BUILD_TOKEN=' >> "$work/.env.example"
     else
       cp "$fixture/pnpm-lock.yaml" "$work"
     fi
@@ -48,6 +58,10 @@ case "$1" in
   *) echo "Unknown app: $1" >&2; exit 1 ;;
 esac
 node "$cli" init --cwd "$work"
+if [ "$1" = prisma-npm ]; then
+  sed -i '/name: E2E_BUILD_TOKEN/a\      build: true' "$work/epsylon.yaml"
+  export E2E_BUILD_TOKEN="$(node -p 'crypto.randomUUID()')"
+fi
 node "$cli" plan --cwd "$work"
 
 # Throwaway values for this run only. The generated files contain names, not values.
@@ -58,6 +72,13 @@ export DATABASE_URL="postgres://epsylon:${POSTGRES_PASSWORD}@postgres:5432/epsyl
 export NEXT_PUBLIC_E2E_BUILD="e2e-$$-${RANDOM}"
 unset EPSYLON_OPTIONAL_MISSING DIRECT_DATABASE_URL
 export EPSYLON_OPTIONAL_PRESENT=provided
+
+if [ "$1" = prisma-npm ]; then
+  printf 'networks:\n  default:\n    external: true\n    name: %s_default\n' "$project" > "$work/network.yml"
+  export EPSYLON_BUILD_ID="$(node -p 'crypto.randomUUID()')"
+  "${compose[@]}" up --detach --wait postgres
+  EPSYLON_MIGRATION_RUN=first "${migrate[@]}" up --build --detach
+fi
 
 # --project-directory and -f as in the generated MIGRATION.md, so the runbook command is what gets tested.
 "${compose[@]}" up --build --detach --wait --wait-timeout 300
@@ -75,6 +96,30 @@ for attempt in $(seq 1 30); do
       echo "ok - missing optional variable absent, supplied value and database alias present"
       "${compose[@]}" exec -T app wget -qO- http://127.0.0.1:3000/ | grep -q "epsylon e2e build=${NEXT_PUBLIC_E2E_BUILD}"
       echo "ok - home page renders the NEXT_PUBLIC_* value passed at build time"
+    fi
+    if [ "$1" = prisma-npm ]; then
+      app="$("${compose[@]}" ps -q app)"
+      image="$(docker inspect --format '{{.Image}}' "$app")"
+      # The final stage alone would hide a leak in an intermediate ARG or ENV.
+      docker build --target builder --secret id=E2E_BUILD_TOKEN,env=E2E_BUILD_TOKEN \
+        --build-arg EPSYLON_BUILD_ID -t "$project-builder" -f "$work/.epsylon/Dockerfile" "$work"
+      for stage in "$image" "$project-builder"; do
+        history="$(docker history --no-trunc "$stage" && docker image inspect "$stage")"
+        [[ "$history" != *"$E2E_BUILD_TOKEN"* ]]
+      done
+      mkdir "$work/prisma/migrations/002"
+      echo 'ALTER TABLE example ADD COLUMN updated BOOLEAN;' > "$work/prisma/migrations/002/migration.sql"
+      EPSYLON_MIGRATION_RUN=second "${migrate[@]}" up --build --detach
+      "${compose[@]}" exec -T postgres psql -U epsylon -c 'SELECT updated FROM example'
+      mkdir "$work/prisma/migrations/003"
+      echo 'SELECT 1 / 0;' > "$work/prisma/migrations/003/migration.sql"
+      if EPSYLON_MIGRATION_RUN=broken "${migrate[@]}" up --build --detach; then
+        echo "Expected migration failure" >&2
+        exit 1
+      fi
+      test "$app" = "$("${compose[@]}" ps -q app)"
+      "${compose[@]}" exec -T app wget -qO- http://127.0.0.1:3000/api/health | grep -q ok
+      echo "ok - build secret absent from history, migration applied twice, failed update kept the app live"
     fi
     exit 0
   fi
