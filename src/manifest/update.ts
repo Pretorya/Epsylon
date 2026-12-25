@@ -70,6 +70,7 @@ const MIRRORS: readonly { path: string[]; key: (item: unknown) => string; vercel
     { path: ["vercel", "routing", "rewrites"], key: field("source"), vercelJson: true },
     { path: ["vercel", "vendorServices"], key: field("package"), vercelJson: false },
     { path: ["vercel", "edge", "edgeRoutes"], key: String, vercelJson: false },
+    { path: ["vercel", "edge", "middlewareFiles"], key: String, vercelJson: false },
     { path: ["vercel", "cache", "isrSignals"], key: String, vercelJson: false },
     { path: ["database", "postgres", "hints", "envVarNames"], key: String, vercelJson: false },
     { path: ["environment", "vercelVariables"], key: String, vercelJson: false },
@@ -165,7 +166,7 @@ export function updateManifest(
     }
     const before = getIn(existing, path) as unknown[] | undefined;
     const after = (getIn(detected, path) as unknown[] | undefined) ?? [];
-    // `rewrites` is optional (0.3): leave it out rather than write an empty list.
+    // Leave absent optional lists out when the scan has no entries.
     if (before === undefined && after.length === 0) {
       continue;
     }

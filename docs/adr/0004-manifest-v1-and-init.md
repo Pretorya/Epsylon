@@ -99,7 +99,8 @@ vercel:
       schedule: string
   edge:
     edgeRoutes: string[]      # repo-relative file paths using edge runtime
-    middleware: boolean
+    middleware: boolean       # middleware or proxy
+    middlewareFiles?: string[] # paths detected since 0.6 (#189)
   images:
     usesNextImage: boolean
   cache:
@@ -216,7 +217,7 @@ All of the following are represented structurally in v1, not only in the runbook
 | --- | --- |
 | Env vars | `environment.variables` |
 | Crons | `vercel.crons` |
-| Edge / middleware | `vercel.edge` |
+| Edge / middleware | `vercel.edge` including [Next.js 16 proxy](https://nextjs.org/docs/app/guides/upgrading/version-16#middleware-to-proxy) files |
 | `next/image` | `vercel.images.usesNextImage` |
 | ISR / `unstable_cache` | `vercel.cache` |
 | `@vercel/*` packages | `vercel.vendorServices` |

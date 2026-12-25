@@ -144,24 +144,34 @@ export function thirdPartyDataEu(rule: RuleDefinition, input: EvaluationInput): 
   }
   const dependencies = dependencyNames(value);
   const catalogue = input.catalogue ?? loadThirdPartyCatalogue();
-  const found = catalogue.filter((entry) => dependencies.has(entry.name));
+  const found = catalogue
+    .flatMap(({ service, name, aliases, category, guidance }) => {
+      const matches = [name, ...(aliases ?? [])].filter((pkg) => dependencies.has(pkg)).sort();
+      if (matches.length === 0) return [];
+      return [`  - ${service} via ${matches.join(", ")} (${category}). ${guidance}`];
+    })
+    .sort();
   const storage = objectStorageNote(input.manifest);
-  if (storage.outsideEu) {
-    return ruleResult(rule, "fail", `${storage.text}`);
-  }
+  const storageReview =
+    "Verify the bucket location and set compliance.objectStorage.region to the actual region.";
   const suffix = storage.text === "" ? "" : ` ${storage.text}`;
   if (found.length === 0) {
+    if (storage.outsideEu) return ruleResult(rule, "fail", storage.text, storageReview);
     return ruleResult(
       rule,
       "pass",
-      `No catalogued third-party data services in package.json.${suffix}`,
+      `No matches in package.json. Only known packages in dependencies and devDependencies were checked. Other services may be present.${suffix}`,
     );
   }
-  const listed = found
-    .map((entry) => `${entry.name} (${entry.category})`)
-    .sort()
-    .join(", ");
-  return ruleResult(rule, "fail", `Third-party data services: ${listed}.${suffix}`);
+  return ruleResult(
+    rule,
+    "fail",
+    [
+      `Known third-party packages found in package.json. Actual usage and service regions were not checked.${suffix}`,
+      ...found,
+    ].join("\n"),
+    storage.outsideEu ? `${rule.remediation} ${storageReview}` : rule.remediation,
+  );
 }
 
 /**

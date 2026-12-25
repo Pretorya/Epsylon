@@ -1,4 +1,13 @@
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -30,6 +39,40 @@ afterEach(() => {
 });
 
 describe("epsylon plan", () => {
+  it("refreshes the file name and runtime guidance across Next.js conventions (#189)", async () => {
+    const cwd = copyFixture("next-postgres-vercel-minimal");
+    const manifestPath = join(cwd, "epsylon.yaml");
+    const guidePath = join(cwd, ".epsylon/MIGRATION.md");
+    const edge = () => readManifestFile(manifestPath).vercel.edge;
+    expect((await run("init", "--cwd", cwd)).exitCode).toBe(0);
+    expect(edge()).toEqual({ edgeRoutes: [], middleware: false });
+    mkdirSync(join(cwd, "src"), { recursive: true });
+    const proxy = join(cwd, "src/proxy.ts");
+    const middleware = join(cwd, "middleware.js");
+    const source = "export default function handle() {}\n";
+    writeFileSync(proxy, source);
+    const refresh = async () => {
+      expect((await run("init", "--update", "--cwd", cwd)).exitCode).toBe(0);
+      expect((await run("plan", "--cwd", cwd)).exitCode).toBe(0);
+      return readFileSync(guidePath, "utf8");
+    };
+    const guide = await refresh();
+    expect(edge()).toMatchObject({ middleware: true, middlewareFiles: ["src/proxy.ts"] });
+    expect(guide).toContain("`src/proxy.ts` already runs on Node.js");
+    expect(guide).not.toMatch(/Edge-only APIs|Vercel Edge runtime|Middleware: not detected/);
+    expect(readFileSync(proxy, "utf8")).toBe(source);
+    renameSync(proxy, middleware);
+    const updated = await refresh();
+    expect(edge()).toMatchObject({ middleware: true, middlewareFiles: ["middleware.js"] });
+    expect(updated).toContain("`middleware.js`");
+    expect(updated).toContain("Edge-only APIs");
+    expect(updated).not.toContain("proxy.ts");
+    unlinkSync(middleware);
+    expect(await refresh()).toContain("Middleware: not detected");
+    expect(edge().middleware).toBe(false);
+    expect(edge().middlewareFiles ?? []).toEqual([]);
+  });
+
   it.each([
     ["npm@11.0.0", "package-lock.json", "npm ci"],
     ["pnpm@10.33.0", "pnpm-lock.yaml", "pnpm install --frozen-lockfile"],

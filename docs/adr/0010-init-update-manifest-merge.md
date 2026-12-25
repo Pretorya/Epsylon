@@ -113,7 +113,7 @@ user edits elsewhere, so the repository wins:
 | `vercel.crons` | `vercel.json` | `path` |
 | `vercel.routing.redirects`, `headers`, `rewrites` | `vercel.json` | `source` |
 | `vercel.vendorServices` | `package.json` | `package` |
-| `vercel.edge.edgeRoutes`, `vercel.cache.isrSignals` | source files | the file path |
+| `vercel.edge.edgeRoutes`, `vercel.edge.middlewareFiles`, `vercel.cache.isrSignals` | source files | the file path |
 | `database.postgres.hints.envVarNames` | source files, `.env*` examples | the name |
 | `environment.vercelVariables` | Vercel platform names read in source | the name |
 

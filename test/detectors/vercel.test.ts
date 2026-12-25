@@ -29,6 +29,7 @@ describe("detectVercel", () => {
     expect(detected.vercel.edge).toEqual({
       edgeRoutes: ["app/og/route.ts"],
       middleware: true,
+      middlewareFiles: ["middleware.ts"],
     });
     expect(detected.vercel.images).toEqual({ usesNextImage: true });
     expect(detected.vercel.cache).toEqual({
@@ -73,8 +74,31 @@ describe("detectVercel", () => {
     expect(detected.vercel.edge).toEqual({
       edgeRoutes: ["app/route.ts"],
       middleware: true,
+      middlewareFiles: ["src/middleware.ts"],
     });
   });
+
+  it.each(["ts", "tsx", "js", "mjs"])(
+    "detects both conventions at the root and in src for .%s",
+    (extension) => {
+      const cwd = mkdtempSync(join(tmpdir(), "epsylon-conventions-"));
+      mkdirSync(join(cwd, "src"));
+      mkdirSync(join(cwd, "app"));
+      writeFileSync(join(cwd, "app", "proxy.ts"), "");
+      writeFileSync(join(cwd, "proxy.cjs"), "");
+      expect(detectVercel(cwd).vercel.edge.middleware).toBe(false);
+      const files = ["middleware", "proxy", "src/middleware", "src/proxy"].map(
+        (path) => `${path}.${extension}`,
+      );
+      for (const file of files) writeFileSync(join(cwd, file), "");
+      const result = vercelSchema.parse(detectVercel(cwd));
+      expect(result.vercel.edge).toEqual({
+        middleware: true,
+        middlewareFiles: files,
+        edgeRoutes: [],
+      });
+    },
+  );
 
   it("keeps projectDetected when vercel.json is not valid JSON", () => {
     const cwd = mkdtempSync(join(tmpdir(), "epsylon-vercel-"));

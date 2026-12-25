@@ -99,30 +99,33 @@ describe("epsylon check", () => {
     expect(existsSync(join(cwd, "COMPLIANCE.md"))).toBe(false);
   });
 
-  it("returns partial when the only failure is a warning", async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "epsylon-check-"));
-    mkdirSync(join(cwd, ".epsylon"));
-    writeFileSync(
-      join(cwd, ".epsylon/docker-compose.yml"),
-      'services:\n  app:\n    ports:\n      - "443:443"\n',
-      "utf8",
-    );
-    writeFileSync(join(cwd, "epsylon.yaml"), manifestYaml("region: FR"), "utf8");
-    writeFileSync(
-      join(cwd, "package.json"),
-      JSON.stringify({ dependencies: { "@vercel/analytics": "1.4.1" } }),
-      "utf8",
-    );
+  it.each(["@vercel/analytics", "@sentry/node"])(
+    "returns partial when %s causes the only warning failure",
+    async (sdk) => {
+      const cwd = mkdtempSync(join(tmpdir(), "epsylon-check-"));
+      mkdirSync(join(cwd, ".epsylon"));
+      writeFileSync(
+        join(cwd, ".epsylon/docker-compose.yml"),
+        'services:\n  app:\n    ports:\n      - "443:443"\n',
+        "utf8",
+      );
+      writeFileSync(join(cwd, "epsylon.yaml"), manifestYaml("region: FR"), "utf8");
+      writeFileSync(
+        join(cwd, "package.json"),
+        JSON.stringify({ dependencies: { [sdk]: "1.4.1" } }),
+        "utf8",
+      );
 
-    const checked = await run("check", "--cwd", cwd, "--json");
-    expect(checked.exitCode).toBe(1);
-    const envelope = JSON.parse(checked.stdout) as { status: string };
-    expect(envelope.status).toBe("partial");
+      const checked = await run("check", "--cwd", cwd, "--json");
+      expect(checked.exitCode).toBe(1);
+      const envelope = JSON.parse(checked.stdout) as { status: string };
+      expect(envelope.status).toBe("partial");
 
-    const strict = await run("check", "--cwd", cwd, "--strict", "--json");
-    expect(strict.exitCode).toBe(1);
-    expect((JSON.parse(strict.stdout) as { status: string }).status).toBe("partial");
-  });
+      const strict = await run("check", "--cwd", cwd, "--strict", "--json");
+      expect(strict.exitCode).toBe(1);
+      expect((JSON.parse(strict.stdout) as { status: string }).status).toBe("partial");
+    },
+  );
 });
 
 describe("aggregateCheck", () => {

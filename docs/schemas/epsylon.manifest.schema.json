@@ -357,7 +357,16 @@
               }
             },
             "middleware": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "A Next.js middleware or proxy file was detected."
+            },
+            "middlewareFiles": {
+              "description": "Repository-relative paths for middleware and Next.js 16 proxy files. Optional for older manifests.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:src\\/)?(?:middleware|proxy)\\.(?:ts|tsx|js|mjs)$"
+              }
             }
           },
           "required": [
