@@ -8,6 +8,7 @@ import {
   readManifestFile,
   writeApplicationUuid,
   writeDatabaseUuid,
+  writeMigrationId,
 } from "../manifest/document.js";
 import { ManifestValidationError } from "../manifest/errors.js";
 import { type ManifestHost, manifestHost } from "../manifest/host.js";
@@ -16,6 +17,7 @@ import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { type Clock, realClock } from "../targets/clock.js";
 import { createTarget } from "../targets/create.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
+import { checkMigrationPlan } from "../targets/migrations.js";
 import type { TargetDeployResult } from "../targets/target.js";
 import { DEFAULT_WAIT_TIMEOUT_SECONDS, type WaitResult, waitForDeployment } from "./deploy-wait.js";
 import { MANIFEST_MISSING } from "./plan.js";
@@ -101,6 +103,9 @@ export async function runDeploy(
   try {
     const manifest = readManifestFile(manifestPath);
     host = manifestHost(manifest);
+    checkMigrationPlan(cwd, manifest);
+    const clock = deps.clock ?? realClock;
+    const deadline = clock.now() + timeoutSeconds * 1000;
     let envFile: EnvFileValues | undefined;
     if (options.envFile !== undefined) {
       envFile = readEnvFile(resolve(options.envFile), options.envFile, manifest);
@@ -110,14 +115,17 @@ export async function runDeploy(
     const input = {
       cwd,
       manifest,
-      env: envFile === undefined ? env : mergeEnv(env, envFile.values),
+      env: mergeEnv(env, envFile?.values ?? {}),
       takeOverDomain: options.takeOverDomain === true,
       createDatabase: options.createDatabase === true,
+      migration: { clock, deadline, saveId: (id: string) => writeMigrationId(manifestPath, id) },
       ...(options.wait === true ? { deploymentIdTimeoutSeconds: timeoutSeconds } : {}),
     };
     for (const warning of target.warnings(input)) {
       io.writeErr(`Warning: ${warning}\n`);
     }
+    if (manifest.database.migrations && !json)
+      io.writeOut("Waiting for database migrations before deploying the web application...\n");
     const result = await target.deploy(input);
     try {
       if (result.database?.action === "created") {
@@ -147,7 +155,9 @@ export async function runDeploy(
         hostLabel: host.label,
         deploymentUuid: result.deploymentUuid,
         url: result.url,
-        timeoutSeconds,
+        timeoutSeconds: manifest.database.migrations
+          ? Math.max(0, (deadline - clock.now()) / 1000)
+          : timeoutSeconds,
         readStatus: (uuid) => target.deploymentStatus(input, uuid),
         fetch: deps.fetch ?? globalThis.fetch,
         clock: deps.clock ?? realClock,

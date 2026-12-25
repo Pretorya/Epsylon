@@ -1,0 +1,9 @@
+{
+  "name": "@example/shared",
+  "private": true,
+  "type": "module",
+  "exports": "./dist/index.js",
+  "scripts": {
+    "build": "node build.js"
+  }
+}

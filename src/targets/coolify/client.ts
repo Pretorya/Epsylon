@@ -1,4 +1,6 @@
+import { imageMajor } from "../../manifest/postgres.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
+import { directUrlFallbacks } from "../inputs.js";
 import { coolifyApiRoot } from "./inputs.js";
 
 export interface CoolifyResource {
@@ -15,6 +17,7 @@ export interface CoolifyEnvBinding {
   key: string;
   value: string;
   is_shown_once: boolean;
+  is_buildtime?: boolean;
 }
 
 /**
@@ -32,6 +35,8 @@ export interface CoolifyApplicationBody {
   git_repository: string;
   git_branch: string;
   build_pack: "dockercompose";
+  use_build_secrets?: boolean;
+  is_auto_deploy_enabled?: boolean;
   base_directory: "/";
   docker_compose_location: string;
   /** Deploy-key route only, on create (ADR-0007). `PATCH` does not accept it. */
@@ -100,6 +105,7 @@ export interface CoolifyBackupExecution {
 }
 
 export interface CoolifyDatabase {
+  major: number | null;
   uuid: string;
   name: string;
   /** Coolify's `status`, such as `running:healthy`, or `null` when absent. */
@@ -114,6 +120,8 @@ export interface CoolifyDeployment {
 
 export interface CoolifyApplication {
   uuid: string;
+  /** Only when the API exposes the loaded Compose file. Never retain the raw YAML. */
+  databaseAliases?: string[];
   domains: readonly string[];
   /**
    * The application clones through a deploy key. `GET /applications/{uuid}` hides
@@ -285,8 +293,17 @@ export class CoolifyClient {
       uuid: body.uuid,
       name: typeof body.name === "string" ? body.name : body.uuid,
       status: typeof body.status === "string" && body.status !== "" ? body.status : null,
+      major: imageMajor(body.image),
       isPublic: body.is_public === true,
     };
+  }
+
+  /** Only needed to connect a new migration application to an existing database. */
+  async internalDatabaseUrl(uuid: string): Promise<string | null> {
+    const body = await this.send("GET", databasePath(uuid));
+    return isRecord(body) && body.uuid === uuid && typeof body.internal_db_url === "string"
+      ? body.internal_db_url
+      : null;
   }
 
   /** `GET /api/v1/s3-storages`: the team's backup storages. */
@@ -667,8 +684,17 @@ function parseApplication(body: unknown): CoolifyApplication {
   if (!isRecord(body)) {
     throw new DeployFailedError("Coolify did not return an application uuid.");
   }
+  let aliases: string[] = [];
+  if (typeof body.docker_compose_raw === "string" && body.docker_compose_raw) {
+    try {
+      aliases = directUrlFallbacks(body.docker_compose_raw, "app");
+    } catch {
+      // The response may lack a readable Compose document. Check explicit host keys only.
+    }
+  }
   return {
     uuid,
+    ...(aliases.length ? { databaseAliases: aliases } : {}),
     domains: applicationDomains(body),
     clonesWithDeployKey: clonesWithDeployKey(body),
     serverIp: serverIp(body),

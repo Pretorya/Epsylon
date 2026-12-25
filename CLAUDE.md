@@ -37,7 +37,7 @@ user repo -> detectors -> epsylon.yaml -> generators -> .epsylon/*
 | `src/rules/`, `rules/` | Evaluators in TypeScript; rule definitions in YAML, shipped in the package |
 | `src/targets/`         | `target.ts`: interface; `create.ts` picks a host; `coolify/`, `dokploy/`   |
 | `src/output/`          | Human output and the JSON envelope                                         |
-| `test/fixtures/`       | Sample user repos: not installable, ignored by Biome and `tsc`             |
+| `test/fixtures/`       | Sample user repos ignored by Biome and `tsc`. Compose builds `next-prisma` |
 
 ## Decisions
 
@@ -54,6 +54,7 @@ user repo -> detectors -> epsylon.yaml -> generators -> .epsylon/*
 | Vercel crons                                  | 0009             |
 | Postgres and backups                          | 0011             |
 | Dokploy as a host                             | 0012             |
+| Database migrations and build secrets         | 0013             |
 
 Observed Coolify API behaviour is in `docs/spikes/`; check there before assuming an endpoint works.
 A new architecture decision needs a new ADR.
@@ -79,7 +80,7 @@ A new architecture decision needs a new ADR.
 Full workflow in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - One `<type>/<topic>` branch per piece of work, created from an up-to-date `dev`, documentation
-  included. Pull requests target `dev`, then `dev` -> `staging` -> `main`.
-- Never commit or push directly to `main` or `staging`.
+  included. Pull requests target `dev`, then `dev` -> `main`.
+- Never commit or push directly to `main`.
 - Conventional Commits, such as `feat(status): ...` or `fix(deploy): ...`. Put `Closes #123` in the
   pull request or a commit; the issue closes on the merge into `dev`.

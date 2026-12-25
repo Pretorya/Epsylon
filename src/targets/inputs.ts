@@ -2,12 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 import {
-  BUILD_CONTEXT,
+  buildContext,
   COMPOSE_RELATIVE_PATH,
   DOCKERFILE_RELATIVE_PATH,
+  directUrlFallback,
   kvUrlNames,
+  repositoryPath,
 } from "../generators/docker.js";
-import { HOST_CREDENTIAL_VARIABLES, type HostId } from "../manifest/host.js";
+import { applicationVariables, DIRECT_URL_NAMES } from "../manifest/environment.js";
+import { manifestHost } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { DeployPrerequisiteError } from "./errors.js";
 import { connectionVariableNames, rejectSuppliedConnectionValues } from "./postgres.js";
@@ -190,7 +193,7 @@ export function requirePublicUrl(env: NodeJS.ProcessEnv, names: HostNames): stri
   return publicHttpsUrl(raw, names.domainEnv);
 }
 
-export function readDeployFiles(cwd: string, host: HostId, label: string): DeployFiles {
+export function readDeployFiles(cwd: string, manifest: ManifestV1): DeployFiles {
   const root = resolve(cwd);
   const composePath = join(root, COMPOSE_RELATIVE_PATH);
   const dockerPath = join(root, DOCKERFILE_RELATIVE_PATH);
@@ -209,7 +212,7 @@ export function readDeployFiles(cwd: string, host: HostId, label: string): Deplo
     throw new DeployPrerequisiteError(`${displayPath(composePath)} is empty.`);
   }
   const serviceName = appServiceName(composeYaml);
-  requireBuildContext(composeYaml, serviceName, BUILD_CONTEXT[host], label);
+  requireBuildContext(composeYaml, serviceName, manifest);
   return { composeYaml, serviceName };
 }
 
@@ -244,18 +247,18 @@ export function collectEnvValues(
     );
   }
 
-  for (const variable of manifest.environment.variables) {
-    if (HOST_CREDENTIAL_VARIABLES.includes(variable.name) || managed.has(variable.name)) {
+  for (const variable of applicationVariables(manifest)) {
+    if (managed.has(variable.name)) {
       continue;
     }
     const value = env[variable.name];
     if (value === undefined || value === "") {
-      if (variable.required) {
+      if (variable.required || variable.build) {
         missing.push(variable.name);
       }
       continue;
     }
-    items.push({ name: variable.name, value, secret: variable.secret });
+    items.push({ name: variable.name, value, secret: variable.secret || variable.build === true });
   }
 
   if (missing.length > 0) {
@@ -303,12 +306,9 @@ function hostOf(domain: string): string | undefined {
 }
 
 /** Each host resolves `build.context` from another directory: a file for the other one cannot build. */
-function requireBuildContext(
-  composeYaml: string,
-  serviceName: string,
-  expected: string,
-  hostLabel: string,
-): void {
+function requireBuildContext(composeYaml: string, serviceName: string, manifest: ManifestV1): void {
+  const expected = buildContext(manifest);
+  const hostLabel = manifestHost(manifest).label;
   const service = composeService(composeYaml, serviceName);
   const build = service.build;
   const context = typeof build === "string" ? build : isRecord(build) ? build.context : undefined;
@@ -317,6 +317,21 @@ function requireBuildContext(
       `Build context for ${serviceName} must be "${expected}" so ${hostLabel} builds inside the cloned repository. Run epsylon plan again.`,
     );
   }
+  if (manifest.project.root !== ".") {
+    const path = repositoryPath(manifest, DOCKERFILE_RELATIVE_PATH);
+    if (!isRecord(build) || build.dockerfile !== path) {
+      throw new DeployPrerequisiteError(
+        `The workspace Dockerfile must be "${path}". Run epsylon plan again.`,
+      );
+    }
+  }
+}
+
+/** Names backed by the generated fallback, never the values in the Compose file. */
+export function directUrlFallbacks(composeYaml: string, serviceName: string): string[] {
+  const environment = composeService(composeYaml, serviceName).environment;
+  if (!isRecord(environment)) return [];
+  return [...DIRECT_URL_NAMES].filter((name) => environment[name] === directUrlFallback(name));
 }
 
 function composeService(composeYaml: string, serviceName: string): Record<string, unknown> {

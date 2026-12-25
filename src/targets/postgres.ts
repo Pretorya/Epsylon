@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { POSTGRES_DB, POSTGRES_USER } from "../generators/docker.js";
+import { DIRECT_URL_NAMES, isPostgresUrl } from "../manifest/environment.js";
+import { postgresMajor } from "../manifest/postgres.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "./errors.js";
+import type { DriftItem } from "./target.js";
 
 /**
  * The standalone Postgres that `deploy` keeps beside the application (ADR-0011): what does not
@@ -39,22 +42,53 @@ export function databaseName(manifest: ManifestV1): string {
   return `${manifest.project.name}-postgres`;
 }
 
+/** Missing image information from older APIs only blocks an explicit version request. */
+export function postgresVersionDrift(
+  manifest: ManifestV1,
+  id: string,
+  actual: number | null,
+): DriftItem[] {
+  const expected = postgresMajor(manifest);
+  if (actual === expected || (actual === null && manifest.database.postgres.major === undefined))
+    return [];
+  const found = actual === null ? "has no identifiable Postgres major" : `uses Postgres ${actual}`;
+  return [
+    {
+      kind: "database-version",
+      item: id,
+      detail: `Database ${id} ${found}. Expected Postgres ${expected} from database.postgres.major. Check the host image and match the manifest to the existing database. Epsylon never upgrades it.`,
+    },
+  ];
+}
+
+export function requirePostgresVersion(
+  manifest: ManifestV1,
+  id: string,
+  actual: number | null,
+): void {
+  const [difference] = postgresVersionDrift(manifest, id, actual);
+  if (difference) throw new DeployPrerequisiteError(difference.detail);
+}
+
 /** 32 random bytes, hex: no character that needs escaping in a URL. */
 export function generateDatabasePassword(): string {
   return randomBytes(32).toString("hex");
 }
 
 /**
- * Variables `deploy` sets on the application: `DATABASE_URL`, every hinted name that holds a URL
- * (`POSTGRES_URL`, `POSTGRES_PRISMA_URL`, `POSTGRES_URL_NON_POOLING`…), and the hinted libpq or
+ * Variables `deploy` sets on the application: `DATABASE_URL`, known primary aliases, and hinted libpq or
  * Vercel names that hold one part. Sorted, without duplicates.
  */
 export function connectionVariableNames(manifest: ManifestV1): string[] {
   const names = new Set<string>([DATABASE_URL]);
   for (const name of manifest.database.postgres.hints.envVarNames) {
-    if (name.includes("URL") || Object.hasOwn(CONNECTION_PARTS, name)) {
+    if (isPostgresUrl(name) || Object.hasOwn(CONNECTION_PARTS, name)) {
       names.add(name);
     }
+  }
+  // Older manifests listed the new aliases as ordinary variables without a database hint.
+  for (const { name } of manifest.environment.variables) {
+    if (DIRECT_URL_NAMES.has(name)) names.add(name);
   }
   return [...names].sort();
 }

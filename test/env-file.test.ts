@@ -122,6 +122,19 @@ describe("readEnvFile", () => {
     expect(withPostgres.ignored).toEqual(["POSTGRES_PASSWORD"]);
   });
 
+  it("drops legacy direct aliases from a source file but preserves a replica URL (#195)", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "epsylon-envfile-")), ".env");
+    const app = manifest(true);
+    app.database.postgres.hints.envVarNames.push("POSTGRES_REPLICA_URL");
+    for (const name of ["DIRECT_URL", "POSTGRES_REPLICA_URL"]) {
+      app.environment.variables.push({ name, required: true, secret: true });
+    }
+    writeFileSync(path, "DIRECT_URL=old\nPOSTGRES_REPLICA_URL=replica\n");
+    const result = readEnvFile(path, ".env", app);
+    expect(result.setByDeploy).toEqual(["DIRECT_URL"]);
+    expect(result.values).toEqual({ POSTGRES_REPLICA_URL: "replica" });
+  });
+
   it("says when git tracks the file", () => {
     const dir = mkdtempSync(join(tmpdir(), "epsylon-envfile-git-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });

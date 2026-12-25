@@ -1,16 +1,20 @@
-import { type HostId, manifestHost } from "../manifest/host.js";
-import type { ManifestV1 } from "../manifest/schema.js";
+import { applicationVariables, DIRECT_URL_NAMES, isPostgresUrl } from "../manifest/environment.js";
+import { manifestHost } from "../manifest/host.js";
+import { DEFAULT_POSTGRES_MAJOR, postgresImage, postgresMajor } from "../manifest/postgres.js";
+import { DEFAULT_NODE_MAJOR, type ManifestV1 } from "../manifest/schema.js";
 
 /** Generated artefacts live here so the repo root stays the manifest only. */
+export const MIGRATION_COMPOSE_PATH = ".epsylon/docker-compose.migrate.yml";
 export const DOCKERFILE_RELATIVE_PATH = ".epsylon/Dockerfile";
 export const COMPOSE_RELATIVE_PATH = ".epsylon/docker-compose.yml";
 /** Postgres for a local run, layered over the main file. Coolify never reads it (ADR-0011). */
 export const LOCAL_COMPOSE_RELATIVE_PATH = ".epsylon/docker-compose.local.yml";
 
-const NODE_IMAGE = "node:22-alpine";
-const BUN_IMAGE = "oven/bun:1.2-alpine";
-/** Postgres image, user and database: the local Compose file and the Coolify database (ADR-0011). */
-export const POSTGRES_IMAGE = "postgres:16-alpine";
+/** From this major on, the Node.js image has neither Corepack nor Yarn. */
+const NODE_WITHOUT_COREPACK = 25;
+/** Bun when `stack.packageManagerVersion` is absent: a later Bun 1 reads the older lockfiles. */
+const BUN_VERSION = "1";
+/** Local Compose and standalone databases use the same credentials (ADR-0011). */
 export const POSTGRES_USER = "epsylon";
 export const POSTGRES_DB = "epsylon";
 const APP_PORT = "3000";
@@ -59,7 +63,7 @@ const BUILD_TIME_PREFIX = "NEXT_PUBLIC_";
  * argument: build arguments stay in the image history.
  */
 export function buildTimeVariables(manifest: ManifestV1): string[] {
-  return manifest.environment.variables
+  return applicationVariables(manifest)
     .filter((variable) => variable.name.startsWith(BUILD_TIME_PREFIX) && !variable.secret)
     .map((variable) => variable.name);
 }
@@ -69,7 +73,19 @@ export function buildTimeVariables(manifest: ManifestV1): string[] {
  * repository root. Dokploy gives Compose none, so it is the file's own directory, `.epsylon/`
  * (ADR-0012).
  */
-export const BUILD_CONTEXT: Readonly<Record<HostId, string>> = { coolify: ".", dokploy: ".." };
+export function buildContext(manifest: ManifestV1): string {
+  if (manifestHost(manifest).id === "coolify") return ".";
+  return repositoryPath(manifest, ".epsylon")
+    .split("/")
+    .map(() => "..")
+    .join("/");
+}
+
+/** Path in the Git clone, as opposed to a path relative to epsylon.yaml. */
+export function repositoryPath(manifest: ManifestV1, file: string): string {
+  const root = manifest.project.root;
+  return root === "." ? file : `${root}/${file}`;
+}
 
 export interface GeneratedFile {
   relativePath: string;
@@ -80,7 +96,10 @@ interface PackageManagerRecipe {
   copy: string;
   install: string;
   build: string;
-  /** Extra lines inserted at the start of a stage that runs the package manager. */
+  /**
+   * Extra lines inserted at the start of both stages that run the package manager. They are the
+   * same, so that both use one version, and BuildKit runs them once.
+   */
   toolLines: string[];
 }
 
@@ -95,23 +114,72 @@ export function generateDockerFiles(manifest: ManifestV1): readonly GeneratedFil
     { relativePath: DOCKERFILE_RELATIVE_PATH, contents: generateDockerfile(manifest) },
     { relativePath: COMPOSE_RELATIVE_PATH, contents: generateCompose(manifest) },
   ];
+  if (manifest.database.migrations)
+    files.push({
+      relativePath: MIGRATION_COMPOSE_PATH,
+      contents: generateMigrationCompose(manifest),
+    });
   if (manifest.database.postgres.detected) {
     files.push({
       relativePath: LOCAL_COMPOSE_RELATIVE_PATH,
-      contents: generateLocalCompose(manifestHost(manifest).label),
+      contents: generateLocalCompose(manifestHost(manifest).label, postgresMajor(manifest)),
     });
   }
   return files;
 }
 
 export function generateDockerfile(manifest: ManifestV1): string {
-  const recipe = packageManagerRecipe(manifest.stack.packageManager);
+  const { stack } = manifest;
+  const recipe = packageManagerRecipe(stack);
+  const workspace = manifest.project.root !== ".";
+  if (workspace && stack.packageManager !== "pnpm")
+    throw new Error(
+      "A nested project.root requires a pnpm workspace. Check stack.packageManager and run epsylon init --update.",
+    );
+  const prefix = workspace ? `${manifest.project.root}/` : "";
   const version =
-    manifest.stack.nextVersion === null
+    stack.nextVersion === null
       ? "# stack.nextVersion is null; set it in epsylon.yaml before building."
-      : `# next@${manifest.stack.nextVersion}`;
+      : `# next@${stack.nextVersion}`;
+  // One COPY per entry: a file and a directory then land at the same path.
+  const installFiles = (stack.installFiles ?? []).map((file) => `COPY ${file} ./${file}`);
   const tool = recipe.toolLines.length === 0 ? "" : `${recipe.toolLines.join("\n")}\n`;
   const buildArgs = buildTimeVariables(manifest);
+  const privateNames = buildSecretNames(manifest);
+  const mounts = privateNames
+    .map((name) => `--mount=type=secret,id=${name},env=${name},required=true `)
+    .join("");
+  const migrations = manifest.database.migrations;
+  const copy =
+    migrations || mounts
+      ? "COPY --exclude=.env* --exclude=.epsylon/.env* --exclude=.git --exclude=node_modules . ."
+      : "COPY . .";
+  // Preserve workspace links and package-local node_modules between stages. Include the
+  // shared sources for postinstall scripts, but never copy local build products or env files.
+  const workspaceCopy =
+    "COPY --exclude=**/node_modules --exclude=**/.next --exclude=**/.turbo --exclude=**/.env* --exclude=.git . .";
+  const dependencies = workspace
+    ? workspaceCopy
+    : [`COPY ${recipe.copy} ./`, ...installFiles].join("\n");
+  const builder = workspace
+    ? "FROM deps AS builder"
+    : `FROM base AS builder\n${tool}COPY --from=deps /app/node_modules ./node_modules\n${copy}`;
+  const build = workspace
+    ? `pnpm --filter '{./${manifest.project.root}}...' run build`
+    : recipe.build;
+  const command =
+    migrations === "prisma"
+      ? ["./node_modules/.bin/prisma", "migrate", "deploy"]
+      : migrations === "drizzle"
+        ? ["./node_modules/.bin/drizzle-kit", "migrate"]
+        : migrations;
+  const migrator = command
+    ? `
+FROM deps AS migrator
+${workspace ? `WORKDIR /app/${manifest.project.root}` : copy}
+CMD ${JSON.stringify(command)}
+`
+    : "";
   const args =
     buildArgs.length === 0
       ? ""
@@ -122,21 +190,19 @@ export function generateDockerfile(manifest: ManifestV1): string {
   return `# Generated by epsylon. Do not put secrets in this file.
 # Requires output: "standalone" in next.config.
 ${version}
-# packageManager: ${manifest.stack.packageManager}
-FROM ${NODE_IMAGE} AS base
+# packageManager: ${packageManagerLabel(stack)}
+FROM node:${stack.nodeVersion ?? DEFAULT_NODE_MAJOR}-alpine AS base
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
 FROM base AS deps
-${tool}COPY ${recipe.copy} ./
+${tool}${dependencies}
 RUN ${recipe.install}
-
-FROM base AS builder
-${tool}COPY --from=deps /app/node_modules ./node_modules
-COPY . .
-RUN mkdir -p public
+${migrator}
+${builder}
+RUN mkdir -p ${prefix}public
 ENV NEXT_TELEMETRY_DISABLED=1
-${args}RUN ${recipe.build}
+${args}${mounts ? "ARG EPSYLON_BUILD_ID\n" : ""}RUN ${mounts}${build}
 
 FROM base AS runner
 ENV NODE_ENV=production
@@ -145,33 +211,98 @@ ENV PORT=${APP_PORT}
 ENV HOSTNAME=0.0.0.0
 RUN addgroup --system --gid 1001 nodejs \\
   && adduser --system --uid 1001 nextjs
-COPY --from=builder /app/public ./public
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder /app/${prefix}public ./${prefix}public
+COPY --from=builder --chown=nextjs:nodejs /app/${prefix}.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/${prefix}.next/static ./${prefix}.next/static
 USER nextjs
 EXPOSE ${APP_PORT}
-CMD ["node", "server.js"]
+CMD ["node", "${prefix}server.js"]
 `;
+}
+
+export function buildSecretNames(manifest: ManifestV1): string[] {
+  return applicationVariables(manifest)
+    .filter((v) => v.build)
+    .map((v) => v.name);
+}
+
+/** Detached compose up only succeeds once the one-shot service exits successfully. */
+export function generateMigrationCompose(manifest: ManifestV1): string {
+  const host = manifestHost(manifest).id;
+  const names = new Set([
+    "DATABASE_URL",
+    ...manifest.database.postgres.hints.envVarNames,
+    ...applicationVariables(manifest).map((v) => v.name),
+  ]);
+  const urls = renderMapping(
+    "environment",
+    [...names].filter(isPostgresUrl),
+    6,
+    () => `\${DATABASE_URL}`,
+  );
+  return `# Generated by epsylon. Run in a separate Compose project.
+services:
+  migrate:
+    build:
+      context: ${buildContext(manifest)}
+      dockerfile: ${repositoryPath(manifest, DOCKERFILE_RELATIVE_PATH)}
+      target: migrator
+${urls}
+      EPSYLON_MIGRATION_RUN: \${EPSYLON_MIGRATION_RUN:-local}
+    restart: "no"
+  completed:
+    build:
+      context: ${buildContext(manifest)}
+      dockerfile: ${repositoryPath(manifest, DOCKERFILE_RELATIVE_PATH)}
+      target: base
+    command: ["true"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+${host === "dokploy" ? "networks:\n  default:\n    external: true\n    name: dokploy-network\n" : ""}`;
+}
+
+/** Locked database URLs can still be resolved by Compose on the host. */
+export function directUrlFallback(name: string): string {
+  return `\${${name}:-\${DATABASE_URL}}`;
 }
 
 export function generateCompose(manifest: ManifestV1): string {
   const host = manifestHost(manifest);
   const kv = usesKv(manifest);
   const kvNames = new Set(kvUrlNames(manifest));
-  const names = [
-    ...new Set([...manifest.environment.variables.map((variable) => variable.name), ...kvNames]),
-  ].sort();
-  const environment = renderEnvironment(names, 6, (name) =>
-    kvNames.has(name) ? KV_URL_VALUE : `\${${name}}`,
-  );
+  const variables = applicationVariables(manifest);
+  const required = new Set(variables.filter(({ required }) => required).map(({ name }) => name));
+  const postgres = manifest.database.postgres;
+  const aliases = postgres.detected
+    ? postgres.hints.envVarNames.filter((name) => DIRECT_URL_NAMES.has(name))
+    : [];
+  const names = [...new Set([...variables.map(({ name }) => name), ...kvNames, ...aliases])].sort();
+  // A bare key inherits a supplied Compose value and is removed when unresolved.
+  // Interpolation would turn an absent optional setting into the empty string.
+  const reference = (name: string) => (required.has(name) ? `\${${name}}` : undefined);
+  const environment = renderMapping("environment", names, 6, (name) => {
+    if (kvNames.has(name)) return KV_URL_VALUE;
+    if (postgres.detected && DIRECT_URL_NAMES.has(name)) {
+      return directUrlFallback(name);
+    }
+    return reference(name);
+  });
   const buildArgs = buildTimeVariables(manifest);
 
+  const secrets = buildSecretNames(manifest);
+  const secretBlock = secrets.length
+    ? `secrets:\n${secrets.map((name) => `  ${name}:\n    environment: ${name}\n`).join("")}`
+    : "";
+  if (secrets.length) buildArgs.push("EPSYLON_BUILD_ID");
   const app = [
     "  app:",
     "    build:",
-    `      context: ${BUILD_CONTEXT[host.id]}`,
-    "      dockerfile: .epsylon/Dockerfile",
-    buildArgs.length === 0 ? "" : renderMapping("args", buildArgs, 8),
+    `      context: ${buildContext(manifest)}`,
+    `      dockerfile: ${repositoryPath(manifest, DOCKERFILE_RELATIVE_PATH)}`,
+    renderMapping("args", buildArgs, 8, reference),
+    secrets.length ? `      secrets: ${JSON.stringify(secrets)}` : "",
     // The host's proxy reaches the container on the internal network; host-published
     // ports make tls-public-entrypoints fail until Traefik labels exist in git.
     "    expose:",
@@ -190,14 +321,14 @@ export function generateCompose(manifest: ManifestV1): string {
     : "";
   if (!kv) {
     return `# Generated by epsylon. Do not put secrets in this file.
-${postgresNote}services:
+${postgresNote}${secretBlock}services:
 ${app}
 `;
   }
   // No published port: only the app's Compose network reaches it, and it asks for a password
   // because connect_to_docker_network also puts it on the destination network (ADR-0011).
   return `# Generated by epsylon. Do not put secrets in this file.
-${postgresNote}services:
+${postgresNote}${secretBlock}services:
 ${app}
   ${KV_SERVICE}:
     image: ${KV_IMAGE}
@@ -218,7 +349,9 @@ volumes:
 }
 
 /** Postgres and the app's dependency on it, for `docker compose -f main -f local`. */
-export function generateLocalCompose(hostLabel: string): string {
+export function generateLocalCompose(hostLabel: string, major = DEFAULT_POSTGRES_MAJOR): string {
+  // The official 18+ image places PGDATA in a versioned subdirectory of this volume.
+  const mount = major >= 18 ? "/var/lib/postgresql" : "/var/lib/postgresql/data";
   return `# Generated by epsylon. Local run only: ${hostLabel} reads docker-compose.yml, where Postgres
 # is a standalone ${hostLabel} database (ADR-0011). Do not put secrets in this file.
 services:
@@ -227,13 +360,13 @@ services:
       postgres:
         condition: service_healthy
   postgres:
-    image: ${POSTGRES_IMAGE}
+    image: ${postgresImage(major)}
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres-data:${mount}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -245,68 +378,105 @@ volumes:
 `;
 }
 
-function renderEnvironment(
-  names: readonly string[],
-  indent: number,
-  value?: (name: string) => string,
-): string {
-  return renderMapping("environment", names, indent, value);
-}
-
-/** `key:` followed by `NAME: ${NAME}` lines. Values are Compose interpolations, never literals. */
+/** Compose mapping. A missing value leaves the key without an interpolation. */
 function renderMapping(
   key: string,
   names: readonly string[],
   indent: number,
-  value: (name: string) => string = (name) => `\${${name}}`,
+  value: (name: string) => string | undefined,
 ): string {
   if (names.length === 0) {
     return "";
   }
   const pad = " ".repeat(indent);
-  const lines = names.map((name) => `${pad}${name}: ${value(name)}`);
+  const lines = names.map((name) => {
+    const expression = value(name);
+    return `${pad}${name}:${expression === undefined ? "" : ` ${expression}`}`;
+  });
   return `${" ".repeat(indent - 2)}${key}:\n${lines.join("\n")}`;
 }
 
-function packageManagerRecipe(
-  packageManager: ManifestV1["stack"]["packageManager"],
-): PackageManagerRecipe {
-  switch (packageManager) {
-    case "pnpm":
+/** `pnpm 10`, or the name alone when the manifest has no version. */
+export function packageManagerLabel(stack: ManifestV1["stack"]): string {
+  const { packageManager, packageManagerVersion } = stack;
+  return packageManagerVersion === undefined
+    ? packageManager
+    : `${packageManager} ${packageManagerVersion}`;
+}
+
+function packageManagerRecipe(stack: ManifestV1["stack"]): PackageManagerRecipe {
+  const { packageManagerVersion: version } = stack;
+  const hasCorepack =
+    Number.parseInt(stack.nodeVersion ?? `${DEFAULT_NODE_MAJOR}`, 10) < NODE_WITHOUT_COREPACK;
+  switch (stack.packageManager) {
+    case "pnpm": {
+      const copy = "package.json pnpm-lock.yaml";
+      if (version === undefined && hasCorepack) {
+        return {
+          copy,
+          install: "corepack enable && pnpm install --frozen-lockfile",
+          // corepack runs in deps only; enable again before build in the builder stage.
+          build: "corepack enable && pnpm run build",
+          toolLines: [],
+        };
+      }
+      // Not through package.json#packageManager: pnpm 12 then finds its lockfile out of date.
       return {
-        copy: "package.json pnpm-lock.yaml",
-        install: "corepack enable && pnpm install --frozen-lockfile",
-        // corepack runs in deps only; enable again before build in the builder stage.
-        build: "corepack enable && pnpm run build",
-        toolLines: [],
+        copy,
+        install: "pnpm install --frozen-lockfile",
+        build: "pnpm run build",
+        toolLines: [`RUN npm install -g ${version === undefined ? "pnpm" : `pnpm@${version}`}`],
+      };
+    }
+    case "yarn": {
+      const copy = "package.json yarn.lock";
+      const corepack = hasCorepack
+        ? "corepack enable"
+        : "npm install -g corepack && corepack enable";
+      if (version === undefined && hasCorepack) {
+        return {
+          copy,
+          install: `${corepack} && yarn install --frozen-lockfile`,
+          build: "yarn build",
+          toolLines: [],
+        };
+      }
+      const prepare =
+        version === undefined ? "" : ` && corepack prepare yarn@${version} --activate`;
+      return {
+        copy,
+        install: "yarn install --frozen-lockfile",
+        build: "yarn build",
+        toolLines: [`RUN ${corepack}${prepare}`],
+      };
+    }
+    case "bun":
+      return {
+        copy: "package.json bun.lock*",
+        install: "bun install --frozen-lockfile",
+        build: "bun run build",
+        toolLines: [
+          `COPY --from=oven/bun:${version ?? BUN_VERSION}-alpine /usr/local/bin/bun /usr/local/bin/bun`,
+        ],
       };
     case "npm":
       return {
         copy: "package.json package-lock.json",
         install: "npm ci",
         build: "npm run build",
-        toolLines: [],
-      };
-    case "yarn":
-      return {
-        copy: "package.json yarn.lock",
-        install: "corepack enable && yarn install --frozen-lockfile",
-        build: "yarn build",
-        toolLines: [],
-      };
-    case "bun":
-      return {
-        copy: "package.json bun.lock*",
-        install: "bun install --frozen-lockfile",
-        build: "bun run build",
-        toolLines: [`COPY --from=${BUN_IMAGE} /usr/local/bin/bun /usr/local/bin/bun`],
+        toolLines: npmLines(version),
       };
     case "unknown":
       return {
         copy: "package.json",
         install: "npm install",
         build: "npm run build",
-        toolLines: [],
+        toolLines: npmLines(version),
       };
   }
+}
+
+/** npm comes with Node.js; another version is installed only when the manifest asks for one. */
+function npmLines(version: string | undefined): string[] {
+  return version === undefined ? [] : [`RUN npm install -g npm@${version}`];
 }

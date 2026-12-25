@@ -1,5 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { KV_PASSWORD, usesKv } from "../../generators/docker.js";
+import {
+  buildSecretNames,
+  COMPOSE_RELATIVE_PATH,
+  KV_PASSWORD,
+  MIGRATION_COMPOSE_PATH,
+  repositoryPath,
+  usesKv,
+} from "../../generators/docker.js";
 import { dokployBlock } from "../../manifest/host.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { type Clock, realClock } from "../clock.js";
@@ -13,6 +20,7 @@ import {
   requirePublicUrl,
   resolveApiUrl,
 } from "../inputs.js";
+import { MigrationSetupError, runMigrations } from "../migrations.js";
 import { connectionValues, generateDatabasePassword, withSecretHidden } from "../postgres.js";
 import type {
   BackupStatus,
@@ -42,7 +50,6 @@ import { computeDrift } from "./drift.js";
 import { EnvTextError, mergeEnvText, readEnvText } from "./env-text.js";
 import {
   appNameFor,
-  DOKPLOY_COMPOSE_PATH,
   DOKPLOY_DOMAIN,
   DOKPLOY_ENVIRONMENT_ID,
   DOKPLOY_NAMES,
@@ -232,7 +239,7 @@ export class DokployTarget implements Target {
     }
     let serviceName = "app";
     try {
-      serviceName = readDeployFiles(input.cwd, "dokploy", DOKPLOY_NAMES.label).serviceName;
+      serviceName = readDeployFiles(input.cwd, input.manifest).serviceName;
     } catch {
       // No generated Compose file here: the service name plan writes.
     }
@@ -251,7 +258,7 @@ export class DokployTarget implements Target {
     const { manifest, env } = input;
     requireApiKey(env);
     apiUrlOf(input);
-    const { serviceName } = readDeployFiles(input.cwd, "dokploy", DOKPLOY_NAMES.label);
+    const { serviceName } = readDeployFiles(input.cwd, input.manifest);
     const publicUrl = requirePublicUrl(env, DOKPLOY_NAMES);
     const { hostname, port } = new URL(publicUrl);
     if (port !== "") {
@@ -361,8 +368,41 @@ export class DokployTarget implements Target {
     change: DatabaseChange | null,
   ): Promise<TargetDeployResult> {
     const values = new Map(plan.values);
+    if (buildSecretNames(input.manifest).length)
+      values.set("EPSYLON_BUILD_ID", randomBytes(16).toString("hex"));
     if (database !== null) {
       addConnection(input.manifest, plan.existing, values, database, change?.action === "created");
+      if (input.manifest.database.migrations) {
+        await runMigrations(input, this, async () => {
+          let id = dokployBlock(input.manifest).migrationId;
+          if (!id) {
+            const name = `${input.manifest.project.name}-migrations`;
+            id = (
+              await plan.client.createCompose({
+                name,
+                appName: appNameFor(name),
+                environmentId: plan.environmentId,
+              })
+            ).id;
+            input.migration?.saveId(id);
+          } else {
+            const worker = await plan.client.findCompose(id);
+            if (!worker || worker.serverId !== null)
+              throw new MigrationSetupError(
+                "The saved migrations application is missing or remote. Check target.dokploy.migrationId.",
+              );
+          }
+          const connection = connectionValues(input.manifest, database.appName, database.password);
+          const env = mergeEnvText(
+            "",
+            new Map([
+              ["DATABASE_URL", connection.get("DATABASE_URL") ?? ""],
+              ["EPSYLON_MIGRATION_RUN", randomBytes(16).toString("hex")],
+            ]),
+          );
+          return this.configureAndDeploy(input, plan, id, env, true);
+        });
+      }
     }
     const created =
       plan.existing === null ? await createApplication(input.manifest, plan) : plan.existing;
@@ -391,20 +431,25 @@ export class DokployTarget implements Target {
     plan: DeployPlan,
     id: string,
     env: string | null,
+    migration = false,
   ): Promise<string | null> {
     const { client, git } = plan;
     await client.updateCompose(id, {
-      name: input.manifest.project.name,
+      name: input.manifest.project.name + (migration ? "-migrations" : ""),
       customGitUrl: git.url,
       customGitBranch: git.branch,
       customGitSSHKeyId: git.sshKeyId,
-      composePath: DOKPLOY_COMPOSE_PATH,
+      composePath: repositoryPath(
+        input.manifest,
+        migration ? MIGRATION_COMPOSE_PATH : COMPOSE_RELATIVE_PATH,
+      ),
+      ...(input.manifest.database.migrations ? { autoDeploy: false } : {}),
     });
     if (env !== null) {
       await client.saveEnvironment(id, env);
     }
     // Dokploy applies domains when it deploys, so this comes first.
-    if (plan.attachDomain) {
+    if (!migration && plan.attachDomain) {
       await client.createDomain({
         composeId: id,
         serviceName: plan.serviceName,
@@ -415,7 +460,14 @@ export class DokployTarget implements Target {
     const known = new Set((await client.listDeployments(id)).map((deployment) => deployment.id));
     const title = `epsylon deploy ${randomBytes(4).toString("hex")}`;
     await client.deployCompose(id, title);
-    const timeout = input.deploymentIdTimeoutSeconds ?? DEPLOYMENT_ID_TIMEOUT_SECONDS;
+    const requested = input.deploymentIdTimeoutSeconds ?? DEPLOYMENT_ID_TIMEOUT_SECONDS;
+    const timeout =
+      input.manifest.database.migrations && input.migration
+        ? Math.min(
+            requested,
+            Math.max(0, (input.migration.deadline - input.migration.clock.now()) / 1000),
+          )
+        : requested;
     const deploymentId = await this.findStarted(client, id, known, title, timeout);
     if (deploymentId !== null) {
       this.started.set(deploymentId, id);

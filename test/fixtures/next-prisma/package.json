@@ -1,0 +1,20 @@
+{
+  "name": "next-prisma",
+  "private": true,
+  "engines": {
+    "npm": "10.9.2"
+  },
+  "scripts": {
+    "postinstall": "prisma generate",
+    "build": "next build"
+  },
+  "dependencies": {
+    "@prisma/client": "6.12.0",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "prisma": "6.12.0"
+  }
+}

@@ -60,9 +60,60 @@ du dépôt. Une construction locale utilise le même dossier :
 docker compose --project-directory . -f .epsylon/docker-compose.yml build
 ```
 
+### Versions de l'image
+
+L'image installe avec la version du gestionnaire de paquets du projet. `init` la
+lit dans `packageManager` de `package.json`, puis dans `engines`, puis dans le
+lockfile de pnpm. Elle utilise Node.js 22, ou une version plus récente quand
+`engines.node` en demande une. Pour choisir vous-même, indiquez les versions dans
+`epsylon.yaml`, entre guillemets, et relancez `epsylon plan` :
+
+```yaml
+stack:
+  packageManager: pnpm
+  packageManagerVersion: "10" # ou une version exacte, comme "10.33.0"
+  nodeVersion: "24"
+  installFiles: # copiés avant l'installation
+    - patches
+    - pnpm-workspace.yaml
+```
+
+Ajoutez à `installFiles` tout autre fichier que l'installation lit, comme un script
+appelé par `postinstall`. `init --update` garde vos choix tant que le dépôt les
+permet.
+
+Si `postinstall` lance `prisma generate`, exécutez `epsylon init --update`
+puis `epsylon plan` sur un projet existant. Epsylon copie `prisma/schema.prisma`
+ou `schema.prisma` et la configuration Prisma à la racine avant d'installer les
+dépendances. Ajoutez les chemins de schéma personnalisés et les modules importés
+par la configuration à `stack.installFiles`. Retirez les migrations des scripts
+d’installation et de build avant de lancer `plan`.
+
+### Arguments de build
+
 Les variables `NEXT_PUBLIC_*` non secrètes du manifeste sont passées comme
 arguments de build, car Next.js les intègre au moment de `next build`. En
 changer une demande un nouveau déploiement, pas seulement un redémarrage.
+
+### Variables serveur pendant le build
+
+Si `next build` a besoin d’une variable serveur, modifiez son entrée sous
+`environment.variables` dans `epsylon.yaml`.
+
+```yaml
+- name: CMS_TOKEN
+  required: true
+  secret: true
+  build: true
+```
+
+Fournissez la valeur à chaque déploiement avec `deploy --env-file .env.production`
+ou dans le shell. Epsylon active les secrets de build de Coolify et monte la
+valeur pendant le script de build avec BuildKit. L’application continue à la
+recevoir à l’exécution. Utilisez une version récente de Docker qui accepte
+les secrets en variables d’environnement et `COPY --exclude`. Gardez les
+secrets hors des journaux, des pages statiques et du code envoyé au navigateur.
+Le build peut ne pas avoir accès au réseau privé de Postgres.
 
 ## Environnement
 
@@ -93,6 +144,21 @@ obligatoire manquante arrête la commande avant toute création. Avec Postgres,
 les variables de connexion sont posées par `deploy` (voir « Postgres » plus
 bas) : une valeur pour l'une d'elles dans le shell arrête la commande.
 
+### Variables de l’application
+
+Après la mise à jour, lancez `epsylon init --update` puis `epsylon plan`.
+Enregistrez le fichier Compose généré dans Git avant de déployer. Vérifiez
+les indicateurs `required` existants, que la mise à jour conserve. Passez
+les variables facultatives à `required: false`. Une variable facultative
+sans valeur reste absente du conteneur. Une valeur déjà configurée chez
+l’hébergeur reste en place.
+
+`init` écarte les noms de plateforme et les lectures propres aux tests, aux
+scripts et aux outils. Le guide de migration liste les lectures de `VERCEL_*`
+à remplacer. Sur les deux hébergeurs, utilisez `--env-file` pour fournir
+`TZ`, `LANG` ou des variables de proxy comme `HTTPS_PROXY`. Epsylon ignore
+les valeurs du shell de la machine qui lance le déploiement pour ces noms.
+
 ### Valeurs depuis un fichier (`--env-file`)
 
 `--env-file <chemin>` lit les valeurs dans un fichier dotenv plutôt que dans le
@@ -109,7 +175,8 @@ epsylon deploy --env-file .env.production --wait
 - Avec Postgres, les variables de connexion du fichier (`DATABASE_URL` et les
   autres listées sous « Postgres ») sont aussi écartées, et listées : le
   fichier contient l'URL de l'ancienne base, et `deploy` pose la sienne.
-- Une valeur non vide déjà définie dans le shell l'emporte sur le fichier.
+- Pour les autres variables de l’application, une valeur non vide du shell
+  l’emporte sur le fichier.
 - Le fichier accepte `CLÉ=valeur`, `export` en tête, les commentaires `#`, les
   guillemets simples (texte littéral) et doubles (échappements `\n`, plusieurs
   lignes). Une ligne mal formée arrête la commande avant tout appel, avec son
@@ -249,24 +316,86 @@ wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0
 Avec `--json`, `data.crons` contient `tasks` (`path`, `schedule`, `taskUuid`,
 `action` : `created`, `updated`, `unchanged` ou `deleted`) et `warnings`.
 
+## Migrations du schéma
+
+Avec Postgres géré, lancez `epsylon init --update` sur un projet existant.
+Vérifiez `database.migrations` avant de pousser le code. Choisissez `prisma`
+pour `prisma migrate deploy`, `drizzle` pour `drizzle-kit migrate` ou une
+liste d’arguments comme `["node", "scripts/migrate.mjs"]` pour votre commande.
+Versionnez l’historique des migrations, la configuration et le fichier de
+verrouillage incluant l’outil. Ne mettez aucun secret dans les arguments.
+Un champ absent ou à `null` désactive les migrations. La détection conserve
+un choix explicite de `null`.
+
+Remplacez `prisma migrate deploy && next build` par `next build`. Conservez
+`prisma generate`. Les changements de schéma reconnus dans les scripts
+d’installation ou de build bloquent `plan` et `deploy`. Vérifiez aussi
+les scripts personnalisés.
+
+Désactivez les déclencheurs Git existants avant de pousser le code. Lancez
+`epsylon plan`, versionnez et poussez les fichiers générés, dont
+`.epsylon/docker-compose.migrate.yml`, puis lancez `epsylon deploy --wait`.
+Au premier déploiement et à chaque mise à jour, les migrations tournent dans
+une application distincte sans domaine. Conservez `target.coolify.migrationUuid`.
+Si Coolify masque l’URL interne d’une base existante, renseignez `DATABASE_URL`
+dans cette application à la demande du CLI, puis réessayez. Gardez cette URL
+hors du manifeste.
+
+Epsylon désactive le déploiement Git automatique en configurant les deux
+applications. Lancez un seul déploiement à la fois et gardez la branche
+stable jusqu’à la fin. Même sans `--wait`, un échec bloque le déploiement
+web. Consultez les journaux de migration dans Coolify avant de réessayer.
+Prévoyez des changements rétrocompatibles, car l’ancienne version continue
+à répondre et Epsylon n’annule pas les modifications SQL.
+
+**Import de données** — Le dump complet de « Copy the data » contient déjà
+le schéma. Avec `database.migrations: null`, lancez `plan`, versionnez et
+poussez les fichiers, puis déployez pour créer une base vide. Gardez le trafic
+sur l’ancien site. Restaurez le dump avec l’historique des migrations et
+vérifiez-le. Réactivez les migrations et répétez ces étapes pour appliquer
+les changements en attente. Voir [ADR-0013](adr/0013-database-migrations-and-build-secrets.md).
+
 ## Postgres
+
+Vérifiez la source avec `SHOW server_version` avant le premier déploiement.
+Choisissez pour `database.postgres.major` un entier de 15 à 19 au moins égal
+à la version majeure de la source, puis lancez `epsylon plan`. Par exemple,
+indiquez `major: 18` sous `database.postgres` pour une source Postgres 18.
+La valeur par défaut est 16. Seules les images Alpine officielles sont prises
+en charge. Les images personnalisées avec pgvector ou PostGIS sont exclues.
+
+À partir de la version 18, vérifiez que Coolify monte `/var/lib/postgresql`.
+Utilisez un nouveau volume Compose local si vous changez de version majeure.
+Epsylon ne met jamais à niveau une base existante. Un écart bloque le
+déploiement et apparaît sous `database-version` dans `status --drift`.
+Vérifiez l’image de la base avant de corriger le manifeste.
+
+`init` examine les fournisseurs Prisma, les dialectes Drizzle et les pilotes
+de base de données. MySQL et SQLite déclenchent un avertissement et désactivent
+Postgres géré. Une variable `DATABASE_URL` seule fait toujours supposer
+Postgres. Si nécessaire, passez `database.postgres.detected` à `false`
+et `database.migrations` à `null`.
 
 Quand `init` a détecté Postgres, `deploy` tient une base Postgres Coolify
 autonome à côté de l'application ([ADR-0011](adr/0011-postgres-standalone-database-and-backups.md)),
 pour que Coolify puisse la sauvegarder et la restaurer.
 
 - Le premier `deploy` la crée avant l'application : `<project.name>-postgres`,
-  `postgres:16-alpine`, utilisateur et base `epsylon`, **non publique**, dans
+  `postgres:16-alpine` par défaut, utilisateur et base `epsylon`, **non publique**, dans
   le même projet, environnement et serveur. Il enregistre son identifiant dans
   `target.coolify.databaseUuid`, en ajoutant la ligne après `applicationUuid`
   si le manifeste ne l'a pas. Une base créée avant l'échec d'une étape
   suivante est enregistrée aussi.
-- `deploy` génère le mot de passe et construit l'URL de connexion ; il ne les
-  affiche ni ne les stocke jamais. Il les pose une fois sur l'application,
-  verrouillées (`is_shown_once`) : `DATABASE_URL`, chaque nom détecté qui
-  contient une URL (`POSTGRES_URL`, `POSTGRES_PRISMA_URL`…), et les noms
-  `PG*` et `POSTGRES_HOST`/`USER`/`PASSWORD`/`DATABASE` détectés. Ne les
-  définissez pas vous-même.
+- `deploy` génère le mot de passe et verrouille les paramètres de connexion
+  sur l’application. Il fournit `DATABASE_URL`, les paramètres de connexion
+  connus `POSTGRES_*` et `PG*` et les alias détectés `DATABASE_URL_UNPOOLED`,
+  `DIRECT_URL` et `DIRECT_DATABASE_URL`. Les URL de répliques restent distinctes.
+- Lors d’une mise à jour, les alias manquants reprennent la connexion existante.
+  Quand Coolify masque sa valeur, Compose utilise `DATABASE_URL` au démarrage.
+  Si l’API masque aussi le fichier Compose déployé, `status --drift` ne peut
+  vérifier que les noms explicites et peut encore signaler un alias absent.
+  Avec Prisma Accelerate, suivez les étapes de `MIGRATION.md` pour rétablir
+  une connexion directe avant de déployer.
 - L'application rejoint le réseau Docker de la destination
   (`connect_to_docker_network`) et joint la base par son identifiant.
 - Les déploiements suivants vérifient la base et n'y touchent pas. Ils

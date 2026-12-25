@@ -1,13 +1,163 @@
-# Third-party SaaS packages that rule third-party-data-eu reports (ADR-0006).
-# Add an entry to have `epsylon check` flag that package.
+# One entry per service. See rules/README.md for matching and review instructions.
 
 packages:
-  - name: "@vercel/blob"
+  - service: Vercel Blob
+    name: "@vercel/blob"
     category: object storage
     defaultSeverity: warning
-  - name: "@vercel/analytics"
+    guidance: EU storage regions are available. Check the store region and how cached files are delivered.
+    source: https://vercel.com/docs/vercel-blob
+    checkedAt: "2026-12-25"
+
+  - service: Vercel Web Analytics
+    name: "@vercel/analytics"
     category: analytics
     defaultSeverity: warning
-  - name: "@segment/analytics-node"
+    guidance: Review page URLs and custom event properties. Confirm where analytics records are processed and stored.
+    source: https://vercel.com/docs/analytics/privacy-policy
+    checkedAt: "2026-12-25"
+
+  - service: Segment
+    name: "@segment/analytics-node"
+    aliases: ["@segment/analytics-next", "@segment/analytics-react-native", analytics-node]
     category: analytics
     defaultSeverity: warning
+    guidance: EU processing is available. Verify the workspace region, source endpoint, write key and downstream destinations.
+    source: https://www.twilio.com/docs/segment/guides/regional-segment
+    checkedAt: "2026-12-25"
+
+  - service: Sentry
+    name: "@sentry/nextjs"
+    aliases:
+      - "@sentry/node"
+      - "@sentry/browser"
+      - "@sentry/react"
+      - "@sentry/react-native"
+      - "@sentry/vue"
+      - "@sentry/angular"
+      - "@sentry/sveltekit"
+      - "@sentry/nuxt"
+      - "@sentry/remix"
+      - "@sentry/cloudflare"
+      - "@sentry/vercel-edge"
+      - "@sentry/core"
+      - "@sentry/tracing"
+      - "@sentry/profiling-node"
+    category: error tracking
+    defaultSeverity: warning
+    guidance: EU storage is available in Germany. Verify the organization’s storage location and the project DSN used by each SDK.
+    source: https://sentry.io/changelog/data-storage-location-in-germany-is-generally-available/
+    checkedAt: "2026-12-25"
+
+  - service: PostHog
+    name: posthog-js
+    aliases: [posthog-node, posthog-react-native, "@posthog/react", "@posthog/next"]
+    category: analytics
+    defaultSeverity: warning
+    guidance: EU Cloud is available. Check the project and confirm that SDKs and reverse proxies send events to eu.i.posthog.com.
+    source: https://posthog.com/blog/posthog-cloud-eu
+    checkedAt: "2026-12-25"
+
+  - service: Clerk
+    name: "@clerk/nextjs"
+    aliases:
+      - "@clerk/backend"
+      - "@clerk/react"
+      - "@clerk/clerk-react"
+      - "@clerk/clerk-js"
+      - "@clerk/express"
+      - "@clerk/clerk-sdk-node"
+    category: authentication
+    defaultSeverity: warning
+    guidance: No EU residency option is documented. Review where user profiles and session data are stored and transferred.
+    source: https://clerk.com/articles/clerk-pricing-explained
+    checkedAt: "2026-12-25"
+
+  - service: Auth0
+    name: "@auth0/nextjs-auth0"
+    aliases: [auth0, auth0-js, "@auth0/auth0-react", "@auth0/auth0-spa-js"]
+    category: authentication
+    defaultSeverity: warning
+    guidance: EU tenants are available. Verify the tenant region and the issuer used by the app.
+    source: https://auth0.com/docs/get-started/auth0-overview/create-tenants
+    checkedAt: "2026-12-25"
+
+  - service: Resend
+    name: resend
+    category: email
+    defaultSeverity: warning
+    guidance: EU sending is available. Check the domain’s sending region separately from US message storage.
+    source: https://resend.com/security
+    checkedAt: "2026-12-25"
+
+  - service: Stripe
+    name: stripe
+    aliases:
+      - "@stripe/stripe-js"
+      - "@stripe/react-stripe-js"
+      - "@stripe/stripe-react-native"
+      - "@stripe/connect-js"
+    category: payments
+    defaultSeverity: warning
+    guidance: Check where the enabled payment methods and financial partners process customer data. International transfers are possible.
+    source: https://stripe.com/legal/privacy-center
+    checkedAt: "2026-12-25"
+
+  - service: OpenAI
+    name: openai
+    aliases: ["@ai-sdk/openai", "@openai/agents", "@openai/agents-openai"]
+    category: AI
+    defaultSeverity: warning
+    guidance: The Europe region covers the EEA and Switzerland. Verify project eligibility, eu.api.openai.com and the supported models and endpoints.
+    source: https://developers.openai.com/api/docs/guides/data-residency
+    checkedAt: "2026-12-25"
+
+  - service: Supabase
+    name: "@supabase/supabase-js"
+    aliases:
+      - "@supabase/ssr"
+      - "@supabase/auth-helpers-nextjs"
+      - "@supabase/auth-js"
+      - "@supabase/storage-js"
+      - "@supabase/realtime-js"
+    category: hosted database
+    defaultSeverity: warning
+    guidance: EU regions include Frankfurt and Paris. Check the project’s exact region and any read replicas.
+    source: https://supabase.com/docs/guides/platform/regions
+    checkedAt: "2026-12-25"
+
+  - service: Neon
+    name: "@neondatabase/serverless"
+    aliases: ["@neondatabase/auth", "@neondatabase/neon-js"]
+    category: hosted database
+    defaultSeverity: warning
+    guidance: EU regions include Frankfurt. Check the region of the project behind the connection string.
+    source: https://neon.com/docs/introduction/regions
+    checkedAt: "2026-12-25"
+
+  - service: Upstash Redis
+    name: "@upstash/redis"
+    aliases: ["@upstash/ratelimit"]
+    category: hosted cache
+    defaultSeverity: warning
+    guidance: EU regions are available. Check the primary region and every read region for replicated data.
+    source: https://upstash.com/docs/redis/features/globaldatabase
+    checkedAt: "2026-12-25"
+
+  - service: Upstash QStash
+    name: "@upstash/qstash"
+    aliases: ["@upstash/workflow"]
+    category: messaging
+    defaultSeverity: warning
+    guidance: An EU region is available. Verify that QSTASH_URL and credentials select it and review each delivery destination.
+    source: https://upstash.com/docs/qstash/howto/multi-region
+    checkedAt: "2026-12-25"
+
+  - service: Intercom
+    name: "@intercom/messenger-js-sdk"
+    aliases: [intercom-client, react-use-intercom]
+    category: support chat
+    defaultSeverity: warning
+    guidance: EU hosting is available. Verify the workspace region and confirm Messenger uses api-iam.eu.intercom.io for an EU workspace.
+    source: https://www.intercom.com/help/en/articles/167-install-intercom-for-visitors-and-leads-on-web
+    checkedAt: "2026-12-25"

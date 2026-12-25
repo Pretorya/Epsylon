@@ -2,6 +2,33 @@
 
 All notable changes to the published npm package are documented here.
 
+## [0.6.0] - 2026-12-25
+
+This release adds database migrations and private build inputs on both hosts.
+Read the [upgrade notes](docs/release/0.6.0.md) before refreshing an existing
+manifest. The [live runbook](docs/dogfood/0.6-runbook.md) and
+[public app results](docs/spikes/public-apps-0.6.md) record the checks and limits.
+
+### Added
+
+- Run reviewed Prisma, Drizzle or custom migrations in a separate application before deploying the web service. A failed migration blocks rollout. Opt in to BuildKit secrets per variable with `build: true` (#183, #185).
+- Choose `database.postgres.major` for a new database. The default stays 16. Epsylon reports version drift and never upgrades the database in place (#186).
+- Select a Next.js app in a pnpm workspace with `epsylon init --cwd apps/web` ([#191](https://github.com/Pretorya/Epsylon/issues/191)). Run `init` at the root to list apps. The generated images build shared packages and use the workspace lockfile. See [ADR-0014](docs/adr/0014-pnpm-workspaces.md) for the Next.js tracing setting.
+
+### Changed
+
+- `init` reads Node and package manager constraints, the lockfile format and install inputs. `plan` uses compatible tools and copies the Prisma schema before a client-generating postinstall (#193, #184).
+- Optional variables stay unset when absent. Detection distinguishes application reads from examples and tooling. Managed Postgres aliases use the generated connection, and Prisma Accelerate gets a migration warning (#194, #195).
+- **CI impact** ([#188](https://github.com/Pretorya/Epsylon/issues/188)). The wider `third-party-data-eu` catalogue can make a previously green pipeline fail. We keep the [ADR-0005](docs/adr/0005-compliance-check-contract.md) exit policy. A matched SDK produces a failed warning and `epsylon check` exits 1 even without `--strict`. When this is the only failure, the JSON status is `partial`. There is no acknowledgement or suppression option. Review the grouped findings and regional settings before upgrading CI. A package match alone cannot establish usage or data location.
+
+### Fixed
+
+- MySQL and SQLite signals no longer create managed Postgres through an ambiguous `DATABASE_URL` (#187).
+- `check` accepts a Compose fallback to a variable such as `${DATABASE_URL_UNPOOLED:-${DATABASE_URL}}` while still flagging a plaintext default (#192).
+- `init` and `init --update` warn about crons, redirects, headers and rewrites in `vercel.ts` ([#190](https://github.com/Pretorya/Epsylon/issues/190)). Epsylon never executes this configuration and preserves existing entries on update.
+
+- `init` and `init --update` recognise Next.js 16 `proxy` files at the root and in `src/` ([#189](https://github.com/Pretorya/Epsylon/issues/189)). The existing `vercel.edge.middleware` flag covers both conventions. The optional `middlewareFiles` list lets `MIGRATION.md` name the files and give runtime guidance for each. Older schema version 1 manifests remain valid.
+
 ## [0.5.0] - 2026-12-23
 
 Dokploy becomes a second host, beside Coolify: the same commands create the application, its Postgres, its backups and its crons on a self-hosted Dokploy. Nothing changes for a Coolify project. Follow the new guide, [docs/deploy-dokploy.md](docs/deploy-dokploy.md). Checked on a live Dokploy and a live Coolify ([#167](https://github.com/Pretorya/Epsylon/issues/167)).

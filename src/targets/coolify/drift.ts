@@ -9,6 +9,7 @@ import {
   variableDrift,
 } from "../drift.js";
 import { blankToUndefined, publicHttpsUrl } from "../inputs.js";
+import { postgresVersionDrift } from "../postgres.js";
 import type { DriftItem, DriftReport } from "../target.js";
 import { backupSpec } from "./backups.js";
 import type { CoolifyApplication, CoolifyClient } from "./client.js";
@@ -30,7 +31,12 @@ export async function computeDrift(
   const skipped: string[] = [];
 
   const variables = await client.listEnvs(application.uuid);
-  items.push(...variableDrift(manifest, new Set(variables.map(({ key }) => key))));
+  const present = new Set(variables.filter(({ value }) => value !== "").map(({ key }) => key));
+  // Only trust the deployed mapping, never the local plan that might not have shipped yet.
+  if (manifest.database.postgres.detected && serviceName === "app" && present.has("DATABASE_URL")) {
+    for (const name of application.databaseAliases ?? []) present.add(name);
+  }
+  items.push(...variableDrift(manifest, present));
 
   const domain = blankToUndefined(env[COOLIFY_DOMAIN]);
   if (domain === undefined) {
@@ -66,7 +72,7 @@ async function databaseDrift(client: CoolifyClient, manifest: ManifestV1): Promi
   if (uuid === null || database === null) {
     return [missingDatabase(manifest)];
   }
-  const items: DriftItem[] = [];
+  const items = postgresVersionDrift(manifest, uuid, database.major);
   if (database.isPublic) {
     items.push({
       kind: "database-public",

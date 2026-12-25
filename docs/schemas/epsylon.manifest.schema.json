@@ -16,7 +16,8 @@
         },
         "root": {
           "type": "string",
-          "minLength": 1
+          "pattern": "^(?:\\.|\\w[\\w.@-]*(?:\\/[\\w@-][\\w.@-]*)*)$",
+          "description": "Application directory relative to the build context. Single apps use ."
         }
       },
       "required": [
@@ -52,6 +53,24 @@
             "bun",
             "unknown"
           ]
+        },
+        "packageManagerVersion": {
+          "description": "Version of the package manager in the image: a major such as 10 for its latest release, or an exact version. Absent: the default of the image.",
+          "type": "string",
+          "pattern": "^\\d+(?:\\.\\d+){0,2}(?:-[0-9A-Za-z.-]+)?$"
+        },
+        "nodeVersion": {
+          "description": "Node.js version of the image, such as 24. Absent: 22.",
+          "type": "string",
+          "pattern": "^\\d+(?:\\.\\d+){0,2}(?:-[0-9A-Za-z.-]+)?$"
+        },
+        "installFiles": {
+          "description": "Files and directories the install needs besides package.json and the lockfile, such as pnpm-workspace.yaml.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!\\/)(?!(?:.*\\/)?\\.\\.(?:\\/|$))[\\w.@/-]+$"
+          }
         }
       },
       "required": [
@@ -64,11 +83,49 @@
     "database": {
       "type": "object",
       "properties": {
+        "migrations": {
+          "description": "Migration tool or executable and arguments, without credentials. Null disables migrations.",
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "prisma",
+                    "drizzle"
+                  ]
+                },
+                {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[^\\p{Cc}]+$"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prismaAccelerate": {
+          "description": "Prisma Accelerate was detected. Switch to a direct client before deploying.",
+          "type": "boolean"
+        },
         "postgres": {
           "type": "object",
           "properties": {
             "detected": {
               "type": "boolean"
+            },
+            "major": {
+              "description": "Major version of the official Postgres Alpine image for new databases. Defaults to 16. Existing databases are never upgraded.",
+              "type": "integer",
+              "minimum": 15,
+              "maximum": 19
             },
             "hints": {
               "type": "object",
@@ -102,6 +159,14 @@
     "environment": {
       "type": "object",
       "properties": {
+        "vercelVariables": {
+          "description": "Vercel platform names read in source, for the migration guide only.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^VERCEL_[A-Za-z0-9_]+$"
+          }
+        },
         "variables": {
           "type": "array",
           "items": {
@@ -112,6 +177,10 @@
                 "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
               },
               "required": {
+                "type": "boolean"
+              },
+              "build": {
+                "description": "Require this server variable and mount it as a secret for the build script.",
                 "type": "boolean"
               },
               "secret": {
@@ -289,7 +358,16 @@
               }
             },
             "middleware": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "A Next.js middleware or proxy file was detected."
+            },
+            "middlewareFiles": {
+              "description": "Repository-relative paths for middleware and Next.js 16 proxy files. Optional for older manifests.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:src\\/)?(?:middleware|proxy)\\.(?:ts|tsx|js|mjs)$"
+              }
             }
           },
           "required": [
@@ -455,6 +533,19 @@
                 }
               ]
             },
+            "migrationUuid": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 8,
+                  "maxLength": 64,
+                  "pattern": "^[a-z0-9-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "databaseUuid": {
               "description": "Coolify database uuid saved by deploy after it creates the Postgres database.",
               "anyOf": [
@@ -532,6 +623,19 @@
                 }
               ],
               "description": "Compose application saved by deploy after it creates it. Keep the quotes."
+            },
+            "migrationId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "postgresId": {
               "description": "Postgres database saved by deploy after it creates it. Keep the quotes.",

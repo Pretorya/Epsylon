@@ -57,9 +57,59 @@ repository root. A local build uses the same directory:
 docker compose --project-directory . -f .epsylon/docker-compose.yml build
 ```
 
+### Versions of the image
+
+The image installs with the package manager version of the project. `init` reads
+it from `packageManager` in `package.json`, then from `engines`, then from the
+pnpm lockfile. It uses Node.js 22, or a later version when `engines.node` asks for
+one. To choose yourself, set the versions in `epsylon.yaml`, in quotes, and run
+`epsylon plan` again:
+
+```yaml
+stack:
+  packageManager: pnpm
+  packageManagerVersion: "10" # or an exact version, such as "10.33.0"
+  nodeVersion: "24"
+  installFiles: # copied before the install
+    - patches
+    - pnpm-workspace.yaml
+```
+
+Add to `installFiles` any other file the install reads, such as a script called by
+`postinstall`. `init --update` keeps your choices while the repository allows
+them.
+
+For a `prisma generate` postinstall, run `epsylon init --update` and then
+`epsylon plan` on an existing project. Epsylon copies `prisma/schema.prisma`
+or `schema.prisma` and the root Prisma config before installing dependencies.
+Add any custom schema paths or modules imported by the config to
+`stack.installFiles`. Move database changes out of install and build scripts
+before running `plan`.
+
+### Build arguments
+
 Non-secret `NEXT_PUBLIC_*` variables in the manifest are passed as build
 arguments, because Next.js inlines them during `next build`. Changing one
 needs a new deployment, not only a restart.
+
+### Server variables during the build
+
+For a server variable required by `next build`, edit its entry under
+`environment.variables` in `epsylon.yaml`.
+
+```yaml
+- name: CMS_TOKEN
+  required: true
+  secret: true
+  build: true
+```
+
+Supply the value with `deploy --env-file .env.production` or in the shell.
+Every deploy requires it. Epsylon enables Coolify build secrets and mounts
+the value for the build script using BuildKit. The application still receives
+it at runtime. Use a recent Docker builder supporting secret environment
+mounts and `COPY --exclude`. Keep secrets out of logs, static pages and
+browser bundles. The builder may have no route to private Postgres.
 
 ## Environment
 
@@ -90,6 +140,19 @@ command before any create call. With Postgres, the connection variables are
 `deploy`'s to set (see "Postgres" below): a value for one of them in the shell
 stops the command.
 
+### Application variables
+
+Run `epsylon init --update` and `epsylon plan` after upgrading. Commit the
+generated Compose file before deploying. Review the existing `required`
+flags, which the update preserves. Set `required: false` for optional reads.
+An unset optional variable stays absent from the container. A value already
+configured on the host stays in place.
+
+`init` skips platform names and reads found only in tests, scripts or tooling.
+The runbook lists the `VERCEL_*` reads to replace. For both hosts, use
+`--env-file` to supply `TZ`, `LANG` or proxy variables such as `HTTPS_PROXY`.
+Epsylon ignores the deploying machine's shell values for those names.
+
 ### Values from a file (`--env-file`)
 
 `--env-file <path>` reads the values from a dotenv file instead of the shell,
@@ -106,7 +169,7 @@ epsylon deploy --env-file .env.production --wait
 - With Postgres, the connection variables in the file (`DATABASE_URL`, and
   the others listed under "Postgres") are dropped too, and listed: the file
   holds the old database's URL, and `deploy` sets its own.
-- A non-empty value already set in the shell wins over the file.
+- For other application settings a non-empty shell value wins over the file.
 - The file uses `KEY=value`, optional `export`, `#` comments, single quotes
   (literal) and double quotes (`\n` escapes, several lines). A malformed line
   stops the command before any call, with its line number. Values are never
@@ -237,24 +300,79 @@ wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0
 With `--json`, `data.crons` holds `tasks` (`path`, `schedule`, `taskUuid`,
 `action`: `created`, `updated`, `unchanged` or `deleted`) and `warnings`.
 
+## Schema migrations
+
+For managed Postgres, run `epsylon init --update` on an existing project.
+Review `database.migrations` before pushing. Use `prisma` for `prisma migrate
+deploy`, `drizzle` for `drizzle-kit migrate`, or an argument list such as
+`["node", "scripts/migrate.mjs"]` for a custom command. Commit migration
+history, configuration and a lockfile including the CLI. Keep credentials
+out of command arguments. Leave the field absent or set it to `null` to skip
+migrations. Explicit `null` survives detection.
+
+Replace `prisma migrate deploy && next build` with `next build`. Keep any
+`prisma generate` step. Recognised database changes in the install or build
+chain block `plan` and `deploy`. Check custom scripts yourself.
+
+Disable existing Git deployment hooks before pushing. Run `epsylon plan`,
+commit and push the generated files, including
+`.epsylon/docker-compose.migrate.yml`, then use `epsylon deploy --wait`.
+The first deploy and each update run a separate application without a domain.
+Keep its saved `target.coolify.migrationUuid`. If Coolify hides the existing
+database URL, set the internal `DATABASE_URL` on this application when
+prompted, then retry. Never put it in the manifest.
+
+Epsylon disables automatic Git deployment when configuring both applications.
+Run one deploy at a time and keep the branch unchanged until it finishes.
+Even without `--wait`, a failed migration stops the web rollout. Check the
+migration logs in Coolify before retrying. Use backward-compatible changes
+because the old app keeps serving and Epsylon cannot undo SQL.
+
+**Importing data** — The full dump in “Copy the data” includes the schema.
+First set `database.migrations: null`, plan, commit, push and deploy to
+provision an empty database. Keep traffic on the old site. Restore the dump
+including migration history, verify it, then re-enable migrations, plan,
+commit, push and deploy pending changes. See [ADR-0013](adr/0013-database-migrations-and-build-secrets.md).
+
 ## Postgres
+
+Check the source with `SHOW server_version` before the first deployment.
+Set `database.postgres.major` to an integer from 15 through 19, at least as
+recent as the source, then run `epsylon plan`. For example, use `major: 18`
+under `database.postgres` for a Postgres 18 source. The default is 16.
+Only official Alpine images are available. Custom images with pgvector or
+PostGIS are unsupported.
+
+For 18 and later, verify that Coolify mounts `/var/lib/postgresql`.
+Use a fresh local Compose volume when changing major. Epsylon never upgrades
+a database. A mismatch stops deployment and appears as `database-version`
+in `status --drift`. Check the image tag before correcting the manifest.
+
+`init` checks Prisma providers, Drizzle dialects and database drivers.
+MySQL and SQLite trigger a warning and disable managed Postgres.
+`DATABASE_URL` alone still suggests Postgres. If that is wrong, set
+`database.postgres.detected` to `false` and `database.migrations` to `null`.
 
 When `init` detected Postgres, `deploy` keeps a standalone Coolify Postgres
 beside the application ([ADR-0011](adr/0011-postgres-standalone-database-and-backups.md)),
 so Coolify can back it up and restore it.
 
 - The first `deploy` creates it before the application: `<project.name>-postgres`,
-  `postgres:16-alpine`, user and database `epsylon`, **not public**, in the
+  `postgres:16-alpine` by default, user and database `epsylon`, **not public**, in the
   same project, environment and server. It saves its uuid in
   `target.coolify.databaseUuid`, adding the line after `applicationUuid` when
   the manifest has none. A database created before a later step fails is
   saved too.
-- `deploy` generates the password and builds the connection URL; it never
-  prints or stores them. It sets them once on the application, locked
-  (`is_shown_once`): `DATABASE_URL`, every detected name that holds a URL
-  (`POSTGRES_URL`, `POSTGRES_PRISMA_URL`…), and the detected `PG*` and
-  `POSTGRES_HOST`/`USER`/`PASSWORD`/`DATABASE` names. Do not set them
-  yourself.
+- `deploy` generates the password and locks the connection settings on
+  the application. It supplies `DATABASE_URL`, the known `POSTGRES_*` and
+  `PG*` connection settings and any detected aliases `DATABASE_URL_UNPOOLED`,
+  `DIRECT_URL` and `DIRECT_DATABASE_URL`. Replica URLs stay separate.
+- On update, missing direct aliases use the existing connection. When
+  Coolify hides its value, Compose supplies it from `DATABASE_URL` at
+  runtime. If the API hides the deployed Compose file too, `status --drift`
+  can only check explicit names and may still report a missing alias.
+  If you use Prisma Accelerate, follow the direct client steps in
+  `MIGRATION.md` before deploying.
 - The application joins the destination's Docker network
   (`connect_to_docker_network`) and reaches the database on its uuid.
 - Later deploys check the database and leave it alone. They stop with

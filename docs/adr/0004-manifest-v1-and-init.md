@@ -62,17 +62,22 @@ protected by the default refuse behaviour. Unsupported stacks: [ADR-0006](./0006
 schemaVersion: 1
 project:
   name: string          # package.json name when present
-  root: .               # relative path analysed
+  root: .               # app path from the build context, e.g. apps/web (ADR-0014)
 stack:
   framework: nextjs     # fixed enum in v1
   nextVersion: string | null
   packageManager: npm | pnpm | yarn | bun | unknown
+  packageManagerVersion: string   # optional, added in 0.6 (#193)
+  nodeVersion: string             # optional, added in 0.6 (#193)
+  installFiles: string[]          # optional, added in 0.6 (#193)
 database:
+  prismaAccelerate: boolean      # optional, added in 0.6 (#195)
   postgres:
     detected: boolean
     hints:
       envVarNames: string[]   # e.g. DATABASE_URL, POSTGRES_URL
 environment:
+  vercelVariables: string[]      # optional, added in 0.6 (#194)
   variables:
     - name: string
       required: boolean       # default false
@@ -94,7 +99,8 @@ vercel:
       schedule: string
   edge:
     edgeRoutes: string[]      # repo-relative file paths using edge runtime
-    middleware: boolean
+    middleware: boolean       # middleware or proxy
+    middlewareFiles?: string[] # paths detected since 0.6 (#189)
   images:
     usesNextImage: boolean
   cache:
@@ -121,6 +127,47 @@ target:
 - Populated by detectors from `package.json`, lockfiles, `next.config.*`, and
   dependency scan.
 - `stack.framework` is always `nextjs` in v1; other frameworks are out of scope.
+- With several lockfiles, `package.json#packageManager` chooses between them;
+  without it, the order is pnpm, npm, Yarn, Bun. `init` warns and names the one
+  it uses.
+
+**Versions of the image** (added in 0.6, #193)
+
+The image has to install with the tools the project uses. In the
+[trial on ten public apps](../spikes/public-apps-0.5.md), six failed at the
+install because of the package manager version, its configuration file or a
+second lockfile. The three fields are optional and `schemaVersion` stays 1. Each
+one is written only when the repository calls for it.
+
+- `stack.packageManagerVersion` is a major such as `"10"`, which takes its latest
+  release at each build, or an exact version. It comes from `packageManager`,
+  then from `engines`, then, for pnpm, from `lockfileVersion`:
+
+  | `lockfileVersion` | 5.x | 6.x | 7.x | 9.0 |
+  | --- | --- | --- | --- | --- |
+  | pnpm | 7 | 8 | 9 | 10 |
+
+  9.0 is also the format of pnpm 9, 11 and 12. 10 is the choice of Vercel for
+  recent projects, and pnpm 11 and later stop on build scripts that the project
+  has not approved. npm uses the version bundled with Node.js unless the
+  project specifies a version in `packageManager` or restricts it in `engines.npm`.
+- `stack.nodeVersion` is written only when `engines.node` rules out Node.js 22,
+  the default, and asks for a later one.
+- `stack.installFiles` lists `.npmrc`, `patches` and, for pnpm,
+  `pnpm-workspace.yaml` when they exist. A file that git ignores is left out: the
+  host builds from a clone, which does not have it. The user can add a path, for
+  example a file that a `postinstall` script reads.
+- When `postinstall` invokes `prisma generate` (#184), the same list includes
+  the schema at `prisma/schema.prisma` or `schema.prisma` and any root
+  `prisma.config.*` JavaScript or TypeScript file. The install runs the project's
+  script in the dependency stage. The builder receives the generated client in
+  `node_modules`. Detection never evaluates scripts or Prisma configuration.
+- `plan` installs pnpm with `npm install -g pnpm@<version>` in both stages that
+  need it. It does not write `packageManager` in `package.json`, because pnpm 12
+  then finds its lockfile out of date, and it does not rely on Corepack, which
+  Node.js no longer ships from version 25 on.
+- Without `packageManagerVersion`, a pnpm or Yarn image is the one of 0.5, and a
+  Bun image uses the latest Bun 1, which reads the older lockfiles.
 
 **`environment.variables`**
 
@@ -130,6 +177,29 @@ target:
   executing code.
 - No `sources` array in v1 (simpler contract); detector notes may appear in
   `init` warnings.
+
+**Application settings and connection names (0.6, #194 and #195)**
+
+- An application read makes a name required. A name from an example alone
+  stays optional. Test suites, scripts and tool configuration do not make a
+  name required. A name found only there is omitted unless also declared.
+  Detection does not infer optionality from validation schemas.
+- Platform and runtime names such as `CI`, `PORT`, `NODE_ENV`, `HOSTNAME`,
+  `NEXT_RUNTIME` and `VERCEL_*` stay out of the application settings.
+  `environment.vercelVariables` records the Vercel names read in source
+  so that `MIGRATION.md` can list the reads to replace.
+- Proxy variables, `TZ` and `LANG` default to optional. Only an explicit
+  `--env-file` can supply them to `deploy`. Other required application
+  variables still stop deployment when absent.
+- Compose uses bare keys for optional variables and build arguments.
+  An unresolved optional variable is absent from the container. A value
+  already configured on the host stays in place on subsequent deploys.
+- The database detector recognises direct URL aliases from application
+  reads, examples, Prisma datasource fields and the root Prisma config
+  (ADR-0011). `database.prismaAccelerate` records the extension or its use.
+  `init` warns and the runbook explains how to restore a direct client.
+- Both new fields are optional. Older manifests remain valid. Run
+  `init --update` and regenerate the plan to use the new detection.
 
 **`compliance`**
 
@@ -147,7 +217,7 @@ All of the following are represented structurally in v1, not only in the runbook
 | --- | --- |
 | Env vars | `environment.variables` |
 | Crons | `vercel.crons` |
-| Edge / middleware | `vercel.edge` |
+| Edge / middleware | `vercel.edge` including [Next.js 16 proxy](https://nextjs.org/docs/app/guides/upgrading/version-16#middleware-to-proxy) files |
 | `next/image` | `vercel.images.usesNextImage` |
 | ISR / `unstable_cache` | `vercel.cache` |
 | `@vercel/*` packages | `vercel.vendorServices` |
@@ -178,6 +248,21 @@ For a fixture matching `test/fixtures/next-postgres-vercel-minimal/`:
 - Populates `vercel.*` arrays/objects when inputs exist (no silent omission of
   known crons or vendor packages).
 - Second `init` without `--force` exits non-zero and leaves the file unchanged.
+
+### Programmatic Vercel configuration (#190)
+
+[vercel.ts](https://vercel.com/docs/project-configuration/vercel-ts) can run
+arbitrary code to compute configuration. `init` detects the file and treats
+it as a Vercel signal. It never imports, executes or attempts to interpret
+the configuration. Ordinary text scanning for source hints still applies.
+Only `vercel.json` supplies cron and routing entries on a fresh scan.
+There is no code execution option.
+
+Both `init` and `init --update` warn on stderr or in `data.warnings` in
+JSON mode. Check crons, redirects, headers and rewrites manually in
+`epsylon.yaml`. While `vercel.ts` exists, updates preserve those four lists
+even if a stale `vercel.json` remains. An explicit `--force` replaces the
+manifest as usual.
 
 ## Consequences
 

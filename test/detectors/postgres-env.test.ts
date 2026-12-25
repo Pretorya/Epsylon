@@ -13,6 +13,85 @@ const databaseSchema = manifestV1Schema.pick({ database: true });
 const environmentSchema = manifestV1Schema.pick({ environment: true });
 
 describe("postgres and environment detectors", () => {
+  it("distinguishes application reads from examples, tooling and platform names (#194)", () => {
+    const cwd = tempDir();
+    for (const dir of ["test", "scripts", "__tests__", "app"]) mkdirSync(join(cwd, dir));
+    for (const path of [
+      "test/a.ts",
+      "scripts/db.mjs",
+      "__tests__/a.ts",
+      "app/a.spec.tsx",
+      "playwright.config.ts",
+    ]) {
+      writeFileSync(
+        join(cwd, path),
+        "process.env.TOOL_TOKEN; process.env.DATABASE_URL; process.env.SHARED;",
+      );
+    }
+    writeFileSync(join(cwd, ".env.example"), "ARCJET_KEY=\nCI=\nVERCEL_EXAMPLE=\nTOOL_TOKEN=\n");
+    const names = [
+      "NODE_ENV",
+      "PORT",
+      "HOSTNAME",
+      "NEXT_RUNTIME",
+      "VERCEL_URL",
+      "NETLIFY",
+      "RAILWAY_ENVIRONMENT",
+      "TZ",
+      "SHARED",
+    ];
+    writeFileSync(join(cwd, "app/page.tsx"), names.map((name) => `process.env.${name}`).join(";"));
+    expect(detectEnvironment(cwd).environment).toEqual({
+      vercelVariables: ["VERCEL_URL"],
+      variables: [
+        { name: "ARCJET_KEY", required: false, secret: false },
+        { name: "SHARED", required: true, secret: false },
+        { name: "TOOL_TOKEN", required: false, secret: true },
+        { name: "TZ", required: false, secret: false },
+      ],
+    });
+    expect(detectDatabase(cwd).database.postgres.detected).toBe(false);
+  });
+
+  it("recognises exact direct URLs in examples, application code and Prisma (#195)", () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env.example"), "DATABASE_URL_UNPOOLED=\nPOSTGRES_REPLICA_URL=\n");
+    writeFileSync(
+      join(cwd, "db.ts"),
+      "process.env.DIRECT_DATABASE_URL; process.env.DIRECT_URL_REPLICA;",
+    );
+    writeFileSync(join(cwd, "schema.prisma"), '  directUrl = env("DIRECT_URL")');
+    expect(detectDatabase(cwd).database.postgres).toEqual({
+      detected: true,
+      hints: { envVarNames: ["DATABASE_URL_UNPOOLED", "DIRECT_DATABASE_URL", "DIRECT_URL"] },
+    });
+    expect(detectEnvironment(cwd).environment.variables).toContainEqual({
+      name: "DIRECT_URL",
+      secret: true,
+      required: true,
+    });
+  });
+
+  it("reads direct settings from Prisma config without executing it or requiring tooling (#195)", () => {
+    const cwd = tempDir();
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({ dependencies: { "@prisma/extension-accelerate": "1" } }),
+    );
+    writeFileSync(
+      join(cwd, "prisma.config.ts"),
+      'throw new Error("never run"); env("DIRECT_URL"); process.env.DIRECT_DATABASE_URL; process.env.TOOL_TOKEN;',
+    );
+    expect(detectDatabase(cwd).database).toEqual({
+      prismaAccelerate: true,
+      postgres: { detected: true, hints: { envVarNames: ["DIRECT_DATABASE_URL", "DIRECT_URL"] } },
+    });
+    expect(detectEnvironment(cwd).environment.variables).toEqual([
+      { name: "DIRECT_DATABASE_URL", required: false, secret: true },
+      { name: "DIRECT_URL", required: false, secret: true },
+    ]);
+  });
+
   it("reads Postgres and env names from the minimal fixture", () => {
     const database = detectDatabase(join(fixtures, "next-postgres-vercel-minimal"));
     const environment = detectEnvironment(join(fixtures, "next-postgres-vercel-minimal"));

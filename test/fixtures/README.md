@@ -1,7 +1,7 @@
 # Golden fixtures
 
 Synthetic user repositories for detector and `init` contract tests (ADR-0004).
-They are not installable, not published, and not compiled with Epsylon.
+Only `next-prisma` is installable. These fixtures are excluded from the CLI build and package.
 `tsconfig.json` and Biome ignore this directory.
 
 `init` is not run here. None of these trees contain `epsylon.yaml`.
@@ -15,6 +15,7 @@ Package manager comes from the lockfile. `next` version comes from
 | `next-edge-middleware` | 15.2.0 | npm | Edge route, middleware, `next/image`, ISR, redirects, headers and rewrites |
 | `next-vercel-kv-blocking` | 15.0.0 | yarn | `@vercel/kv` (blocking) and `@vercel/analytics` (advisory), plus a cron |
 | `next-vercel-blob` | 15.1.0 | npm | `@vercel/blob` (blocking), to move to S3-compatible object storage |
+| `next-prisma` | 16.5.0 | npm and pnpm | Two lockfiles for manager selection. Compose tests each separately with a Prisma 6 postinstall and a live Postgres query |
 
 There is no non-Next.js fixture. Unsupported-stack cases belong with the stack detector.
 
@@ -28,6 +29,13 @@ Happy path for `init` (ADR-0004 success criteria).
 - No `middleware.ts`, no edge runtime, no `next/image`, no `revalidate`, no `unstable_cache`
 
 Intended signals: `stack.framework` `nextjs`, `nextVersion` `15.1.0`, `packageManager` `pnpm`, `database.postgres.detected` true.
+
+## next-prisma
+
+`postinstall` runs `prisma generate` with `prisma/schema.prisma` before the
+Next.js build. Keep both lockfiles for the multiple-lockfile warning.
+`pnpm test:compose` copies one at a time into a temporary project and calls
+`/api/health` on each standalone image. The query needs no tables or migrations.
 
 ## next-edge-middleware
 

@@ -69,6 +69,17 @@ function fullManifest(): ManifestV1 {
   };
 }
 
+it.each(["../web", "/root", "apps/../web", "apps/web\nRUN anything", "apps/$APP", "apps/web;echo"])(
+  "rejects unsafe workspace paths such as %j",
+  (root) => {
+    const source = serializeManifestYaml(fullManifest()).replace(
+      "root: .",
+      `root: ${JSON.stringify(root)}`,
+    );
+    expect(() => parseManifestYaml(source)).toThrow(ManifestValidationError);
+  },
+);
+
 function emptyManifest(): ManifestV1 {
   return {
     schemaVersion: 1,
@@ -238,6 +249,23 @@ describe("manifest v1", () => {
       message: "impact must be blocking or advisory",
       path: "/vercel/vendorServices/0/impact",
     });
+  });
+
+  it.each([
+    ["packageManagerVersion: 10", "/stack/packageManagerVersion", "must be a quoted version"],
+    ['packageManagerVersion: "10 && id"', "/stack/packageManagerVersion", "must be a quoted"],
+    ['nodeVersion: "latest"', "/stack/nodeVersion", "nodeVersion must be a quoted version"],
+    ["installFiles: [../secrets]", "/stack/installFiles/0", "must be paths inside the repository"],
+    ["installFiles: [a/../../b]", "/stack/installFiles/0", "must be paths inside the repository"],
+    ["installFiles: [/etc/passwd]", "/stack/installFiles/0", "must be paths inside the repository"],
+    ['installFiles: ["a b"]', "/stack/installFiles/0", "must be paths inside the repository"],
+  ])("rejects %s, which would end up in the Dockerfile (#193)", (line, path, message) => {
+    const invalid = parseFailure(
+      handwritten.replace("packageManager: pnpm\n", `packageManager: pnpm\n  ${line}\n`),
+    );
+    expect(invalid.errors).toEqual([
+      { code: MANIFEST_INVALID, message: expect.stringContaining(message), path },
+    ]);
   });
 
   it("rejects a secret value stored on a variable", () => {

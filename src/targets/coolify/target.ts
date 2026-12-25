@@ -1,16 +1,33 @@
-import { KV_PASSWORD, usesKv } from "../../generators/docker.js";
+import { randomUUID } from "node:crypto";
+import {
+  buildSecretNames,
+  buildTimeVariables,
+  COMPOSE_RELATIVE_PATH,
+  KV_PASSWORD,
+  MIGRATION_COMPOSE_PATH,
+  repositoryPath,
+  usesKv,
+} from "../../generators/docker.js";
+import { DIRECT_URL_NAMES } from "../../manifest/environment.js";
 import { coolifyBlock } from "../../manifest/host.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
 import {
   blankToUndefined,
+  directUrlFallbacks,
   domainAlreadyAttached,
   plainHttpWarning,
   readDeployFiles,
   requirePublicUrl,
   resolveApiUrl,
 } from "../inputs.js";
-import { generateDatabasePassword, withSecretHidden } from "../postgres.js";
+import { MigrationSetupError, runMigrations } from "../migrations.js";
+import {
+  connectionVariableNames,
+  generateDatabasePassword,
+  requirePostgresVersion,
+  withSecretHidden,
+} from "../postgres.js";
 import type {
   BackupChange,
   BackupStatus,
@@ -52,7 +69,6 @@ import {
 import { connectionEnv, postgresBody } from "./database.js";
 import { computeDrift } from "./drift.js";
 import {
-  COOLIFY_COMPOSE_LOCATION,
   COOLIFY_NAMES,
   collectServiceEnv,
   PRIVATE_KEY_ENV,
@@ -90,6 +106,7 @@ export interface CoolifyTargetOptions {
 interface DeployPlan {
   client: CoolifyClient;
   serviceName: string;
+  composeYaml: string;
   publicUrl: string;
   projectUuid: string;
   serverUuid: string;
@@ -120,8 +137,9 @@ interface DeployPlan {
 
 /** The database step's outcome: what to report and the variables to send with the others. */
 interface DatabaseStep {
+  primary?: string | null;
   change: DatabaseChange | null;
-  /** Connection variables, only right after the database was created. */
+  /** Initial connection variables or missing direct URL aliases on an existing application. */
   envs: readonly ServiceEnv[];
   /** The generated password, to keep out of error messages. */
   secret: string | null;
@@ -181,6 +199,23 @@ export class CoolifyTarget implements Target {
     storage: CoolifyS3Storage | null,
   ): Promise<TargetDeployResult> {
     const envs = [...plan.envs, ...database.envs];
+    const buildSecrets = buildSecretNames(input.manifest);
+    if (buildSecrets.length || input.manifest.database.migrations) {
+      const buildNames = new Set([...buildSecrets, ...buildTimeVariables(input.manifest)]);
+      for (const binding of envs) binding.is_buildtime = buildNames.has(binding.key);
+    }
+    if (buildSecrets.length) {
+      envs.push({
+        key: "EPSYLON_BUILD_ID",
+        value: randomUUID(),
+        is_shown_once: false,
+        is_buildtime: true,
+      });
+    }
+    const migrate = async () => {
+      if (input.manifest.database.migrations)
+        await runMigrations(input, this, () => startMigrations(input, plan, database));
+    };
     const conflicts: string[] = [];
     const takeOver = input.takeOverDomain === true;
     if (existing === null) {
@@ -192,6 +227,7 @@ export class CoolifyTarget implements Target {
       let backup: BackupChange | null;
       try {
         await pushEnv(plan.client, created.uuid, envs);
+        await migrate();
         deployment = await plan.client.startDeployment(created.uuid);
         crons = await syncCrons(plan, created.uuid, deployment.deploymentUuid);
         backup = await syncBackups(plan, database, storage, deployment.deploymentUuid);
@@ -212,6 +248,7 @@ export class CoolifyTarget implements Target {
     }
 
     checkCloneCredentials(existing.uuid, existing.clonesWithDeployKey, plan.privateKeyUuid);
+    await migrate();
     let attachDomain = !domainAlreadyAttached(existing.domains, plan.publicUrl);
     try {
       await withDomainPolicy(plan, takeOver, conflicts, (force) =>
@@ -314,7 +351,7 @@ export class CoolifyTarget implements Target {
     }
     let serviceName = "app";
     try {
-      serviceName = readDeployFiles(input.cwd, "coolify", COOLIFY_NAMES.label).serviceName;
+      serviceName = readDeployFiles(input.cwd, input.manifest).serviceName;
     } catch {
       // No generated Compose file here: the service name plan writes.
     }
@@ -340,7 +377,8 @@ export class CoolifyTarget implements Target {
         `Coolify database ${uuid} (target.coolify.databaseUuid) was not found.`,
       );
     }
-    return database;
+    const { name, status, isPublic } = database;
+    return { uuid: database.uuid, name, status, isPublic };
   }
 
   async serverHost(input: TargetDeployInput, applicationUuid: string): Promise<ServerHost> {
@@ -364,7 +402,7 @@ export class CoolifyTarget implements Target {
   private async prepare(input: TargetDeployInput): Promise<DeployPlan> {
     requireToken(input.env);
     resolveApiUrl(coolifyBlock(input.manifest).apiUrl, input.env.COOLIFY_URL, COOLIFY_NAMES);
-    const files = readDeployFiles(input.cwd, "coolify", COOLIFY_NAMES.label);
+    const files = readDeployFiles(input.cwd, input.manifest);
     const publicUrl = requirePublicUrl(input.env, COOLIFY_NAMES);
     const envs = collectServiceEnv(input.manifest, input.env);
     const git = requireGitSource(input.env);
@@ -376,6 +414,7 @@ export class CoolifyTarget implements Target {
     return {
       client,
       serviceName: files.serviceName,
+      composeYaml: files.composeYaml,
       publicUrl,
       repository: git.repository,
       createRepository: git.createRepository,
@@ -421,6 +460,63 @@ export class CoolifyTarget implements Target {
   }
 }
 
+async function startMigrations(
+  input: TargetDeployInput,
+  plan: DeployPlan,
+  database: DatabaseStep,
+): Promise<string> {
+  const { client } = plan;
+  let id = coolifyBlock(input.manifest).migrationUuid;
+  const body = applicationBody(input.manifest, plan, !id, false);
+  body.name += "-migrations";
+  body.docker_compose_location = `/${repositoryPath(input.manifest, MIGRATION_COMPOSE_PATH)}`;
+  if (!id) {
+    id = (await createApplication(plan, body)).uuid;
+    input.migration?.saveId(id);
+  } else {
+    const existing = await client.findApplication(id);
+    if (!existing)
+      throw new MigrationSetupError(
+        "Migration application missing. Clear target.coolify.migrationUuid to recreate it.",
+      );
+    checkCloneCredentials(id, existing.clonesWithDeployKey, plan.privateKeyUuid);
+    await client.updateApplication(id, body);
+  }
+  const envs: ServiceEnv[] = [
+    {
+      key: "EPSYLON_MIGRATION_RUN",
+      value: randomUUID(),
+      is_shown_once: false,
+      is_buildtime: false,
+    },
+  ];
+  const uuid = database.change?.uuid;
+  if (!uuid) throw new MigrationSetupError("Migrations require a managed database.");
+  const created = database.envs.find((env) => env.key === "DATABASE_URL");
+  if (created) envs.push({ ...created, is_buildtime: false });
+  else if (
+    !coolifyBlock(input.manifest).migrationUuid ||
+    !(await client.listEnvs(id)).some((env) => env.key === "DATABASE_URL" && env.value !== "")
+  ) {
+    const value = database.primary || (await client.internalDatabaseUrl(uuid));
+    const url = value && URL.canParse(value) ? new URL(value) : null;
+    if (
+      !value ||
+      !url ||
+      !["postgres:", "postgresql:"].includes(url.protocol) ||
+      url.hostname !== uuid ||
+      !url.password
+    ) {
+      throw new MigrationSetupError(
+        "Set the managed database's internal DATABASE_URL on the Coolify migrations application, then retry deploy.",
+      );
+    }
+    envs.push({ key: "DATABASE_URL", value, is_shown_once: true, is_buildtime: false });
+  }
+  await pushEnv(client, id, envs);
+  return (await client.startDeployment(id)).deploymentUuid;
+}
+
 function applicationBody(
   manifest: ManifestV1,
   plan: DeployPlan,
@@ -434,8 +530,10 @@ function applicationBody(
     git_branch: plan.branch,
     build_pack: "dockercompose",
     base_directory: "/",
-    docker_compose_location: COOLIFY_COMPOSE_LOCATION,
+    docker_compose_location: `/${repositoryPath(manifest, COMPOSE_RELATIVE_PATH)}`,
   };
+  if (manifest.database.migrations) body.is_auto_deploy_enabled = false;
+  if (buildSecretNames(manifest).length) body.use_build_secrets = true;
   if (plan.postgres) {
     body.connect_to_docker_network = true;
   }
@@ -643,18 +741,49 @@ async function ensureDatabase(
         `Coolify database ${database.uuid} is public. Turn off "Make it publicly available" in Coolify, then deploy again.`,
       );
     }
+    requirePostgresVersion(manifest, database.uuid, database.major);
     if (applicationUuid === null) {
       throw new DeployPrerequisiteError(
         `Coolify database ${database.uuid} exists but the application does not, and epsylon cannot read the database password to connect a new one. Set target.coolify.databaseUuid to null to create a new, empty database, or recreate the application in Coolify and set DATABASE_URL on it.`,
       );
     }
-    const keys = new Set((await plan.client.listEnvs(applicationUuid)).map((env) => env.key));
-    if (!keys.has("DATABASE_URL")) {
+    const entries = new Map(
+      (await plan.client.listEnvs(applicationUuid)).map(({ key, value }) => [key, value]),
+    );
+    const primary = entries.get("DATABASE_URL");
+    if (primary === undefined || primary === "") {
       throw new DeployPrerequisiteError(
         `DATABASE_URL is missing from Coolify application ${applicationUuid}. Set it again from the connection details of database ${database.uuid} in Coolify, or set target.coolify.databaseUuid to null to create a new, empty database.`,
       );
     }
-    return { change: { uuid: database.uuid, action: "unchanged" }, envs: [], secret: null };
+    // Locked values can be hidden even though the app receives them. In that case the
+    // generated Compose file supplies the aliases from DATABASE_URL on the host.
+    const missing = connectionVariableNames(manifest).filter(
+      (name) => DIRECT_URL_NAMES.has(name) && (!entries.has(name) || entries.get(name) === ""),
+    );
+    const envs: ServiceEnv[] = [];
+    let secret: string | null = null;
+    if (missing.length && primary && URL.canParse(primary)) {
+      const url = new URL(primary);
+      if (
+        ["postgres:", "postgresql:"].includes(url.protocol) &&
+        url.hostname === database.uuid &&
+        url.password
+      ) {
+        secret = url.password;
+        for (const key of missing) envs.push({ key, value: primary, is_shown_once: true });
+      }
+    }
+    if (missing.length && !envs.length) {
+      const fallbacks = directUrlFallbacks(plan.composeYaml, plan.serviceName);
+      const unavailable = missing.filter((name) => !fallbacks.includes(name));
+      if (unavailable.length) {
+        throw new DeployPrerequisiteError(
+          `Coolify has no readable managed DATABASE_URL for ${unavailable.join(", ")}. Run epsylon plan and commit the generated Compose file to supply these aliases at runtime.`,
+        );
+      }
+    }
+    return { change: { uuid: database.uuid, action: "unchanged" }, envs, secret, primary };
   }
   if (applicationUuid !== null && !plan.createDatabase) {
     throw new DeployPrerequisiteError(

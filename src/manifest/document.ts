@@ -53,7 +53,12 @@ export function writeManifestFields(
 ): void {
   const document = parseDocument(source, { uniqueKeys: true });
   for (const path of paths) {
-    document.setIn(path, valueAt(manifest, path));
+    const value = valueAt(manifest, path);
+    if (value === undefined) {
+      document.deleteIn(path);
+    } else {
+      document.setIn(path, value);
+    }
   }
   const next = document.toString({ lineWidth: 100 });
   if (!sameManifest(parseManifestYaml(next), manifest)) {
@@ -79,7 +84,15 @@ export function writeDatabaseUuid(filePath: string, uuid: string): void {
   writeHostId(filePath, "database", uuid);
 }
 
-function writeHostId(filePath: string, kind: "application" | "database", id: string): void {
+export function writeMigrationId(filePath: string, id: string): void {
+  writeHostId(filePath, "migration", id);
+}
+
+function writeHostId(
+  filePath: string,
+  kind: "application" | "database" | "migration",
+  id: string,
+): void {
   const source = readFileSync(filePath, "utf8");
   const before = parseManifestYaml(source);
   const host = manifestHost(before).id;
@@ -99,7 +112,7 @@ function writeHostId(filePath: string, kind: "application" | "database", id: str
 
   // YAML reads an unquoted Dokploy id such as `12e5` as a number (ADR-0012).
   const value = host === "coolify" ? id : `"${id}"`;
-  const anchor = kind === "database" ? HOST_ID_FIELDS[host].application : null;
+  const anchor = kind !== "application" ? HOST_ID_FIELDS[host].application : null;
   const next = replaceOrInsertField(source, field, value, anchor, path);
   const after = parseManifestYaml(next);
   (before.target[host] as Record<string, unknown>)[field] = id;

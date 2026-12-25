@@ -1,6 +1,6 @@
 {
   "name": "epsylon",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Migrate a Next.js app from Vercel to self-hosted Coolify or Dokploy in the EU: Dockerfile, Compose, Postgres, technical GDPR checks and deploy.",
   "keywords": [
     "vercel",

@@ -68,8 +68,12 @@ Per-rule `evidence` on results follows ADR-0005 (`static` \| `declared` \| `mixe
 - Evaluator reads `package.json` dependencies against a **bundled catalogue**
   (`rules/catalog/third-party-saas.yaml` or embedded list) of known non-EU or
   data-exporting SDKs (analytics, error tracking, email, auth).
-- Findings appear in the check report; outcome `fail` or `warning` per catalogue
-  entry severity, not only `vendorServices` from Vercel packages.
+- Since 0.6 (#188), one catalogue entry groups all the known SDKs of a service.
+  Match exact names in `dependencies` and `devDependencies` and report each
+  service once, with regional checks from dated provider documentation.
+  A match yields `fail` at severity `warning`. We accept the wider CI impact
+  and keep the exit policy of ADR-0005. No SDK configuration is inspected.
+  A pass only covers the known names and any declared object storage region.
 - Vercel vendor packages remain in manifest `vercel.vendorServices` with
   `impact: blocking | advisory` (ADR-0004 amendment) for `plan` / runbook.
 

@@ -51,10 +51,11 @@ Declared hosting region must be an EU member state ISO code.
 
 ### third-party-data-eu
 
-Dependencies that send data to non-EU services must be listed.
+Identify known third-party SDKs and review where data may be processed.
 
 - Severity: warning
 - Outcome: Fail
 - Evidence: Verified from the repository
-- Finding: Third-party data services: @vercel/analytics (analytics).
-- To do: Replace or remove the listed packages.
+- Finding: Known third-party packages found in package.json. Actual usage and service regions were not checked.
+  - Vercel Web Analytics via @vercel/analytics (analytics). Review page URLs and custom event properties. Confirm where analytics records are processed and stored.
+- To do: Check which SDKs are active and verify their data paths. See rules/catalog/third-party-saas.yaml for sources and review dates.

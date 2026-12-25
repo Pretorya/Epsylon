@@ -49,8 +49,8 @@ existing manifest. It never runs without an existing, valid manifest.
 **Kept as they are** (owned by the user or by `deploy`):
 
 - `schemaVersion`
-- `project.name` and `project.root`: `deploy` names the Coolify application
-  after `project.name`, and the user may have renamed it.
+- `project.name` remains the user's choice. In pnpm workspaces, detection
+  refreshes `project.root` to locate the app inside the clone ([ADR-0014](./0014-pnpm-workspaces.md)).
 - `compliance.*`, with one exception: when detection asks for
   `compliance.objectStorage` (`@vercel/blob`, #142) and the manifest has no such
   block, it is added with `region: null`. An existing block is never changed.
@@ -61,21 +61,49 @@ detector that finds nothing (`stack.nextVersion: null`,
 `stack.packageManager: unknown`) never erases a value. `init` asks the user to
 fill those in, so the existing value is theirs.
 
-This covers `stack.*`, `database.postgres.detected`, `vercel.projectDetected`,
+This covers `stack.framework`, `stack.nextVersion`, `stack.packageManager`,
+`database.postgres.detected`, `vercel.projectDetected`,
 `vercel.edge.middleware`, `vercel.images.usesNextImage` and
 `vercel.cache.unstableCache`.
+
+Since 0.6 (#187), `database.postgres.detected: false` survives a refresh
+when the same `DATABASE_URL` is still the only hint. Stronger evidence
+that switches Postgres on triggers a warning explaining how to opt out.
+Literal Prisma providers and Drizzle dialects take priority over drivers.
+MySQL or SQLite evidence disables managed Postgres. If a migration command
+is already configured, the update stops with instructions so the operator
+can review the command before disabling it. The optional
+`database.postgres.major` is always user-owned (ADR-0011).
+
+**The versions of the image** (`stack.packageManagerVersion` and
+`stack.nodeVersion`, added in 0.6, #193) are detected, but the user may choose
+another one, and the repository often allows several. An existing version is:
+
+- kept while the repository allows it: it equals `packageManager`, or is in the
+  `engines` range, or, with neither, is a pnpm that can read the lockfile;
+- replaced by the new detection otherwise;
+- removed or replaced when `stack.packageManager` changes, since it belonged to
+  the other tool.
+
+**`stack.installFiles`** (0.6, #193) gains the files that detection finds. An
+entry stays as long as its path is in the repository, so a path the user added is
+kept, and one that is gone is removed: the image could not copy it.
 
 **`environment.variables` is merged by `name`.** The user adds names that the
 scan cannot find and edits `required` and `secret`, so:
 
-- an existing variable keeps its entry as written;
+- an existing application variable keeps its `required` and `secret` flags.
+  The runtime and platform names reserved by ADR-0004 are removed and
+  reported on update (#194);
 - a newly detected name is added with the detected flags (this is how
   `CRON_SECRET` reaches a 0.2 manifest);
 - a name that detection no longer finds is **kept** and reported as not
   detected. Removing it is the user's call: it may be read by code the scan
   does not see, or set only in Coolify.
 
-The list stays sorted by name, as `init` writes it.
+The list stays sorted by name, as `init` writes it. The optional
+`database.prismaAccelerate` flag follows detection and disappears when
+the application no longer uses the extension.
 
 **Mirror lists follow their source.** These lists are copies of a file the
 user edits elsewhere, so the repository wins:
@@ -85,8 +113,9 @@ user edits elsewhere, so the repository wins:
 | `vercel.crons` | `vercel.json` | `path` |
 | `vercel.routing.redirects`, `headers`, `rewrites` | `vercel.json` | `source` |
 | `vercel.vendorServices` | `package.json` | `package` |
-| `vercel.edge.edgeRoutes`, `vercel.cache.isrSignals` | source files | the file path |
+| `vercel.edge.edgeRoutes`, `vercel.edge.middlewareFiles`, `vercel.cache.isrSignals` | source files | the file path |
 | `database.postgres.hints.envVarNames` | source files, `.env*` examples | the name |
+| `environment.vercelVariables` | Vercel platform names read in source | the name |
 
 An item gone from its source is removed and reported. Keeping it would be
 wrong: a cron removed from `vercel.json` must lose its Coolify task on the next
@@ -99,6 +128,10 @@ something to put in it, so a manifest without rewrites stays readable by
 Epsylon 0.2.
 
 ### `vercel.json` gone or unreadable
+
+The same preservation rule applies whenever `vercel.ts` exists, even alongside
+valid JSON. See [ADR-0004](./0004-manifest-v1-and-init.md) for the warning and
+the decision to avoid executing project code.
 
 After the cutover, a user may delete `vercel.json`. Read literally, the mirror
 rule would then empty `vercel.crons`, and the next `deploy` would delete every

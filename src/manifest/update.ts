@@ -1,3 +1,4 @@
+import { isPlatformVariable } from "./environment.js";
 import type { ManifestV1 } from "./schema.js";
 
 /**
@@ -38,12 +39,20 @@ export interface UpdateOptions {
    * are then kept, so a deleted `vercel.json` does not remove every cron task.
    */
   vercelConfigReadable: boolean;
+  /** `true` when the repository allows this existing version, which the user may have chosen. */
+  acceptsVersion: (field: VersionField, version: string) => boolean;
+  /** `true` when a path of `stack.installFiles` is in the repository. */
+  fileExists: (path: string) => boolean;
 }
+
+export type VersionField = "packageManagerVersion" | "nodeVersion";
 
 type Scalar = string | boolean | null;
 
 /** Detected scalars. A value in `empty` means "not found" and never replaces an existing one. */
 const SCALARS: readonly { path: string[]; empty: readonly Scalar[] }[] = [
+  // A workspace member needs its detected path even when upgrading an older app-local manifest.
+  { path: ["project", "root"], empty: ["."] },
   { path: ["stack", "framework"], empty: [] },
   { path: ["stack", "nextVersion"], empty: [null] },
   { path: ["stack", "packageManager"], empty: ["unknown"] },
@@ -63,12 +72,15 @@ const MIRRORS: readonly { path: string[]; key: (item: unknown) => string; vercel
     { path: ["vercel", "routing", "rewrites"], key: field("source"), vercelJson: true },
     { path: ["vercel", "vendorServices"], key: field("package"), vercelJson: false },
     { path: ["vercel", "edge", "edgeRoutes"], key: String, vercelJson: false },
+    { path: ["vercel", "edge", "middlewareFiles"], key: String, vercelJson: false },
     { path: ["vercel", "cache", "isrSignals"], key: String, vercelJson: false },
     { path: ["database", "postgres", "hints", "envVarNames"], key: String, vercelJson: false },
+    { path: ["environment", "vercelVariables"], key: String, vercelJson: false },
   ];
 
 const VARIABLES_PATH = ["environment", "variables"];
 const OBJECT_STORAGE_PATH = ["compliance", "objectStorage"];
+const INSTALL_FILES_PATH = ["stack", "installFiles"];
 
 export function updateManifest(
   existing: ManifestV1,
@@ -83,6 +95,14 @@ export function updateManifest(
   for (const { path, empty } of SCALARS) {
     const before = getIn(existing, path) as Scalar;
     const after = getIn(detected, path) as Scalar;
+    // An explicit migration command still needs its managed database, even with no code hints.
+    if (
+      path[0] === "database" &&
+      path.at(-1) === "detected" &&
+      existing.database.migrations &&
+      after === false
+    )
+      continue;
     if (after === before || empty.includes(after)) {
       continue;
     }
@@ -91,13 +111,64 @@ export function updateManifest(
     changedPaths.push(path);
   }
 
+  for (const field of ["packageManagerVersion", "nodeVersion"] as const) {
+    const before = existing.stack[field];
+    const after = mergeVersion(existing, detected, field, options);
+    if (after === before) {
+      continue;
+    }
+    if (after === undefined) {
+      delete manifest.stack[field];
+    } else {
+      manifest.stack[field] = after;
+    }
+    changes.push({
+      path: pointer(["stack", field]),
+      action: before === undefined ? "added" : after === undefined ? "removed" : "changed",
+      ...(before === undefined ? {} : { from: before }),
+      ...(after === undefined ? {} : { to: after }),
+    });
+    changedPaths.push(["stack", field]);
+  }
+
+  // The user may add a file the install needs, so an entry stays while the repository has it.
+  const filesBefore = existing.stack.installFiles ?? [];
+  const filesAfter = [
+    ...new Set([...filesBefore.filter(options.fileExists), ...(detected.stack.installFiles ?? [])]),
+  ];
+  if (!sameJson(filesBefore, filesAfter)) {
+    if (filesAfter.length === 0) {
+      delete manifest.stack.installFiles;
+    } else {
+      manifest.stack.installFiles = filesAfter;
+    }
+    changes.push(...diffList(pointer(INSTALL_FILES_PATH), filesBefore, filesAfter, String));
+    changedPaths.push(INSTALL_FILES_PATH);
+  }
+
+  if (existing.database.migrations === undefined && detected.database.migrations != null) {
+    const path = ["database", "migrations"];
+    manifest.database.migrations = detected.database.migrations;
+    changes.push({ path: pointer(path), action: "added" });
+    changedPaths.push(path);
+  }
+
+  const accelerate = detected.database.prismaAccelerate;
+  if (existing.database.prismaAccelerate !== accelerate) {
+    const path = ["database", "prismaAccelerate"];
+    if (accelerate === undefined) delete manifest.database.prismaAccelerate;
+    else manifest.database.prismaAccelerate = accelerate;
+    changes.push({ path: pointer(path), action: accelerate === undefined ? "removed" : "added" });
+    changedPaths.push(path);
+  }
+
   for (const { path, key, vercelJson } of MIRRORS) {
     if (vercelJson && !options.vercelConfigReadable) {
       continue;
     }
     const before = getIn(existing, path) as unknown[] | undefined;
-    const after = getIn(detected, path) as unknown[];
-    // `rewrites` is optional (0.3): leave it out rather than write an empty list.
+    const after = (getIn(detected, path) as unknown[] | undefined) ?? [];
+    // Leave absent optional lists out when the scan has no entries.
     if (before === undefined && after.length === 0) {
       continue;
     }
@@ -115,6 +186,9 @@ export function updateManifest(
     changedPaths.push(VARIABLES_PATH);
   }
   const variablesPath = pointer(VARIABLES_PATH);
+  for (const name of variables.removed) {
+    changes.push({ path: variablesPath, action: "removed", item: name });
+  }
   for (const name of variables.added) {
     changes.push({ path: variablesPath, action: "added", item: name });
   }
@@ -135,11 +209,37 @@ export function updateManifest(
 }
 
 /**
+ * An existing version stays while the repository allows it. It goes when it belongs to another
+ * package manager, and is replaced when the repository now asks for something else.
+ */
+function mergeVersion(
+  existing: ManifestV1,
+  detected: ManifestV1,
+  field: VersionField,
+  options: UpdateOptions,
+): string | undefined {
+  const before = existing.stack[field];
+  const after = detected.stack[field];
+  const manager = detected.stack.packageManager;
+  if (
+    field === "packageManagerVersion" &&
+    manager !== "unknown" &&
+    manager !== existing.stack.packageManager
+  ) {
+    return after;
+  }
+  if (before === undefined) {
+    return after;
+  }
+  return after === undefined || options.acceptsVersion(field, before) ? before : after;
+}
+
+/**
  * Existing entries stay as written; new names are added with the detected flags. `CRON_SECRET`
  * counts as detected while the merged manifest has crons, even if `vercel.json` was not read.
  */
 function mergeVariables(existing: ManifestV1, detected: ManifestV1, hasCrons: boolean) {
-  const current = existing.environment.variables;
+  const current = existing.environment.variables.filter(({ name }) => !isPlatformVariable(name));
   const known = new Set(current.map((variable) => variable.name));
   const found = new Set(detected.environment.variables.map((variable) => variable.name));
   if (hasCrons) {
@@ -149,6 +249,9 @@ function mergeVariables(existing: ManifestV1, detected: ManifestV1, hasCrons: bo
   const list = [...current, ...additions].sort((a, b) => compare(a.name, b.name));
   return {
     list,
+    removed: existing.environment.variables
+      .filter(({ name }) => isPlatformVariable(name))
+      .map(({ name }) => name),
     added: additions.map((variable) => variable.name),
     notDetected: current.filter((variable) => !found.has(variable.name)).map((v) => v.name),
   };

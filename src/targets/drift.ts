@@ -1,5 +1,6 @@
 import { KV_PASSWORD, usesKv } from "../generators/docker.js";
-import { HOST_CREDENTIAL_VARIABLES, manifestHost } from "../manifest/host.js";
+import { applicationVariables } from "../manifest/environment.js";
+import { manifestHost } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { CRON_TASK_PREFIX } from "./crons.js";
 import { domainAlreadyAttached, type HostNames } from "./inputs.js";
@@ -15,8 +16,8 @@ import type { DriftItem } from "./target.js";
 export function variableDrift(manifest: ManifestV1, present: ReadonlySet<string>): DriftItem[] {
   const host = manifestHost(manifest);
   const expected = new Set(
-    manifest.environment.variables
-      .filter(({ name, required }) => required && !HOST_CREDENTIAL_VARIABLES.includes(name))
+    applicationVariables(manifest)
+      .filter(({ required, build }) => required || build)
       .map(({ name }) => name),
   );
   if (usesKv(manifest)) {
