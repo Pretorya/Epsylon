@@ -135,6 +135,70 @@ describe("static evaluators", () => {
     expect(result.message).toContain("analytics");
   });
 
+  it("reports all matches once per service alongside storage findings", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "epsylon-saas-"));
+    const input = evaluation(cwd);
+    input.manifest.compliance.objectStorage = { region: "us-east-1" };
+    const dependencies = {
+      "@sentry/nextjs": "1",
+      "@sentry/react": "1",
+      "posthog-js": "1",
+      "@clerk/nextjs": "1",
+      resend: "1",
+      stripe: "1",
+      openai: "1",
+      "@upstash/redis": "1",
+      "@supabase/ssr": "1",
+      "@intercom/messenger-js-sdk": "1",
+    };
+    const devDependencies = {
+      "@sentry/node": "1",
+      "@sentry/react": "1",
+      "posthog-node": "1",
+      "@stripe/stripe-js": "1",
+    };
+    writeFileSync(join(cwd, "package.json"), JSON.stringify({ dependencies, devDependencies }));
+    const result = thirdPartyDataEu(rule("third-party-data-eu"), input);
+    expect(result).toMatchObject({ outcome: "fail", severity: "warning", evidence: "static" });
+    expect(result.message).toContain("Object storage region us-east-1 is not in the EU.");
+    expect(result.remediation).toContain("compliance.objectStorage.region");
+    const lines = result.message.split("\n").slice(1);
+    expect(lines).toHaveLength(9);
+    for (const service of [
+      "Sentry",
+      "PostHog",
+      "Clerk",
+      "Resend",
+      "Stripe",
+      "OpenAI",
+      "Upstash Redis",
+      "Supabase",
+      "Intercom",
+    ]) {
+      expect(lines.filter((line) => line.includes(`- ${service} via`))).toHaveLength(1);
+    }
+    expect(result.message).toContain(
+      "@sentry/nextjs, @sentry/node, @sentry/react (error tracking)",
+    );
+    expect(result.message).toContain("eu.i.posthog.com");
+    expect(result.message).toContain("eu.api.openai.com");
+    expect(result.message).toContain("service regions were not checked");
+  });
+
+  it("limits a pass to known direct dependency names", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "epsylon-saas-"));
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({
+        dependencies: { "stripe-local": "1", "@sentry/unlisted": "1" },
+        scripts: { build: "openai" },
+      }),
+    );
+    const result = thirdPartyDataEu(rule("third-party-data-eu"), evaluation(cwd));
+    expect(result.outcome).toBe("pass");
+    expect(result.message).toContain("Only known packages in dependencies and devDependencies");
+  });
+
   it("evaluates only static rules", () => {
     const cwd = writeGenerated();
     writeFileSync(join(cwd, "package.json"), JSON.stringify({ dependencies: { next: "15.1.0" } }));

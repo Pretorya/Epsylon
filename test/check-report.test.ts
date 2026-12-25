@@ -63,8 +63,12 @@ describe("generateComplianceReport", () => {
         outcome: "fail",
         severity: "warning",
         evidence: "static",
-        message: "Third-party data services: @vercel/analytics (analytics).",
-        remediation: "Replace or remove the listed packages.",
+        message: [
+          "Known third-party packages found in package.json. Actual usage and service regions were not checked.",
+          "  - Vercel Web Analytics via @vercel/analytics (analytics). Review page URLs and custom event properties. Confirm where analytics records are processed and stored.",
+        ].join("\n"),
+        remediation:
+          "Check which SDKs are active and verify their data paths. See rules/catalog/third-party-saas.yaml for sources and review dates.",
       },
     ];
     const { status, summary } = aggregateCheck(results, true);

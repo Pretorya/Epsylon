@@ -209,12 +209,21 @@ const vendorServiceSchema = z.strictObject({
     }),
 });
 
+/** Both file conventions share the original vercel.edge.middleware flag. */
+export const MIDDLEWARE_FILE = /^(?:src\/)?(?:middleware|proxy)\.(?:ts|tsx|js|mjs)$/;
+
 const vercelSchema = z.strictObject({
   projectDetected: z.boolean(),
   crons: z.array(cronSchema),
   edge: z.strictObject({
     edgeRoutes: z.array(z.string().min(1)),
-    middleware: z.boolean(),
+    middleware: z
+      .boolean()
+      .meta({ description: "A Next.js middleware or proxy file was detected." }),
+    middlewareFiles: z.array(z.string().regex(MIDDLEWARE_FILE)).optional().meta({
+      description:
+        "Repository-relative paths for middleware and Next.js 16 proxy files. Optional for older manifests.",
+    }),
   }),
   images: z.strictObject({
     usesNextImage: z.boolean(),

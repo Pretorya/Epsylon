@@ -1,22 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import type { ManifestV1 } from "../manifest/schema.js";
+import { type ManifestV1, MIDDLEWARE_FILE } from "../manifest/schema.js";
 import { listSourceFiles } from "./env-scan.js";
 
 export type VercelFragment = Pick<ManifestV1, "vercel">;
 
 const BLOCKING_PACKAGES = new Set(["@vercel/blob", "@vercel/kv", "@vercel/postgres"]);
-
-const MIDDLEWARE_FILES = [
-  "middleware.ts",
-  "middleware.tsx",
-  "middleware.js",
-  "middleware.mjs",
-  "src/middleware.ts",
-  "src/middleware.tsx",
-  "src/middleware.js",
-  "src/middleware.mjs",
-];
 
 const EDGE_RUNTIME = /export\s+const\s+runtime\s*=\s*['"]edge['"]/;
 const NEXT_IMAGE = /from\s+['"]next\/image['"]|require\(\s*['"]next\/image['"]\s*\)/;
@@ -38,7 +27,11 @@ export function detectVercel(cwd: string): VercelFragment {
     .filter((source) => EDGE_RUNTIME.test(source.text))
     .map((source) => source.path)
     .sort();
-  const middleware = MIDDLEWARE_FILES.some((file) => existsSync(join(cwd, file)));
+  const middlewareFiles = sources
+    .map(({ path }) => path)
+    .filter((path) => MIDDLEWARE_FILE.test(path))
+    .sort();
+  const middleware = middlewareFiles.length > 0;
   const usesNextImage = sources.some((source) => NEXT_IMAGE.test(source.text));
   const isrSignals = sources
     .filter((source) => ISR_SIGNAL.test(source.text))
@@ -56,7 +49,7 @@ export function detectVercel(cwd: string): VercelFragment {
       projectDetected:
         config.exists || vendorServices.length > 0 || middleware || edgeRoutes.length > 0,
       crons,
-      edge: { edgeRoutes, middleware },
+      edge: { edgeRoutes, middleware, ...(middleware ? { middlewareFiles } : {}) },
       images: { usesNextImage },
       cache: { isrSignals, unstableCache },
       vendorServices,

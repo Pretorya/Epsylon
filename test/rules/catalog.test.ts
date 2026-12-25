@@ -15,8 +15,41 @@ function rulesDirWithCatalogue(content: string): string {
 describe("loadThirdPartyCatalogue", () => {
   it("loads the bundled catalogue", () => {
     const packages = loadThirdPartyCatalogue();
-    expect(packages.length).toBeGreaterThan(0);
     expect(packages.map((entry) => entry.name)).toContain("@vercel/analytics");
+    expect(packages.map((entry) => entry.category)).toEqual(
+      expect.arrayContaining([
+        "analytics",
+        "error tracking",
+        "authentication",
+        "email",
+        "payments",
+        "AI",
+        "hosted database",
+        "hosted cache",
+        "support chat",
+      ]),
+    );
+    for (const entry of packages) {
+      expect(entry.source).toMatch(/^https:\/\//);
+      expect(entry.checkedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(entry.guidance).toBeTruthy();
+    }
+  });
+
+  it("rejects ambiguous ownership and invalid source metadata", () => {
+    const entry = loadThirdPartyCatalogue()[0];
+    if (!entry) throw Error("missing service");
+    for (const packages of [
+      [entry, { ...entry, name: "second-sdk" }],
+      [entry, { ...entry, service: "Other", name: "other-sdk", aliases: [entry.name] }],
+      [{ ...entry, aliases: ["@example/*"] }],
+      [{ ...entry, source: "http://example.org" }],
+      [{ ...entry, checkedAt: "2026-02-30" }],
+      [{ ...entry, guidance: " " }],
+    ]) {
+      const directory = rulesDirWithCatalogue(JSON.stringify({ packages }));
+      expect(() => loadThirdPartyCatalogue(directory)).toThrow(RulesLoadError);
+    }
   });
 
   it("rejects YAML that does not parse", () => {

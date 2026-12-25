@@ -2,6 +2,16 @@
 
 All notable changes to the published npm package are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- **CI impact** ([#188](https://github.com/Pretorya/Epsylon/issues/188)). The wider `third-party-data-eu` catalogue can make a previously green pipeline fail. We keep the [ADR-0005](docs/adr/0005-compliance-check-contract.md) exit policy. A matched SDK produces a failed warning and `epsylon check` exits 1 even without `--strict`. When this is the only failure, the JSON status is `partial`. There is no acknowledgement or suppression option. Review the grouped findings and regional settings before upgrading CI. A package match alone cannot establish usage or data location.
+
+### Fixed
+
+- `init` and `init --update` recognise Next.js 16 `proxy` files at the root and in `src/` ([#189](https://github.com/Pretorya/Epsylon/issues/189)). The existing `vercel.edge.middleware` flag covers both conventions. The optional `middlewareFiles` list lets `MIGRATION.md` name the files and give runtime guidance for each. Older schema version 1 manifests remain valid.
+
 ## [0.5.0] - 2026-12-23
 
 Dokploy becomes a second host, beside Coolify: the same commands create the application, its Postgres, its backups and its crons on a self-hosted Dokploy. Nothing changes for a Coolify project. Follow the new guide, [docs/deploy-dokploy.md](docs/deploy-dokploy.md). Checked on a live Dokploy and a live Coolify ([#167](https://github.com/Pretorya/Epsylon/issues/167)).

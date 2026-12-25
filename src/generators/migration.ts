@@ -538,10 +538,21 @@ function cronSection(manifest: ManifestV1): string {
 }
 
 function edgeSection(manifest: ManifestV1): string {
-  const middleware = manifest.vercel.edge.middleware
-    ? `detected. On ${manifestHost(manifest).label} this file runs in the Node.js runtime, not the Vercel Edge runtime. APIs that exist only on Edge need a Node replacement.`
-    : "not detected.";
-  const routes = manifest.vercel.edge.edgeRoutes;
+  const { middleware, middlewareFiles, edgeRoutes: routes } = manifest.vercel.edge;
+  const host = manifestHost(manifest).label;
+  const files = middlewareFiles?.map((file) =>
+    /(?:^|\/)proxy\./.test(file)
+      ? `- Proxy: \`${file}\` already runs on Node.js in Next.js 16. Test its matchers and redirects on ${host}.`
+      : `- Middleware: \`${file}\`. Check for Edge-only APIs and replace them with Node.js equivalents before deploying to ${host}.`,
+  );
+  // Earlier manifests only recorded the boolean, without a file name.
+  const detected = files?.length
+    ? files
+    : [
+        middleware
+          ? `- Middleware: detected. On ${host} this file runs in the Node.js runtime, not the Vercel Edge runtime. APIs that exist only on Edge need a Node replacement.`
+          : "- Middleware: not detected.",
+      ];
   const routeLines =
     routes.length === 0
       ? ["- Edge routes: none."]
@@ -549,7 +560,7 @@ function edgeSection(manifest: ManifestV1): string {
           "- Edge routes (served by the Node.js server, not Edge):",
           ...routes.map((route) => `  - \`${route}\``),
         ];
-  return [`- Middleware: ${middleware}`, ...routeLines, ""].join("\n");
+  return [...detected, ...routeLines, ""].join("\n");
 }
 
 function imageSection(manifest: ManifestV1): string {
