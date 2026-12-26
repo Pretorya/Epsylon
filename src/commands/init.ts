@@ -334,9 +334,9 @@ const EMPTY_TARGETS: Readonly<Record<HostId, ManifestV1["target"]>> = {
   dokploy: { dokploy: { apiUrl: null, composeId: null } },
 };
 
-function buildManifest(cwd: string, host: HostId) {
+export function buildManifest(cwd: string, host: HostId, git?: string | null) {
   const tools = toolchainInput(cwd);
-  const stack = detectStack(cwd, tools);
+  const stack = detectStack(cwd, tools, git);
   const usage = scanEnv(cwd);
   const { database, unsupported, urlOnly } = inspectDatabase(cwd, usage);
   const draft = mergeFragments(
@@ -416,7 +416,11 @@ function withObjectStorage(manifest: ManifestV1): ManifestV1 {
   };
 }
 
-function detectionWarnings(cwd: string, manifest: ManifestV1, unsupported: string[]): string[] {
+export function detectionWarnings(
+  cwd: string,
+  manifest: ManifestV1,
+  unsupported: string[],
+): string[] {
   const { stack } = manifest;
   const warnings: string[] = [];
   if (hasVercelTs(cwd)) {

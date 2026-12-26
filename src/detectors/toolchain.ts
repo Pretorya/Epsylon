@@ -16,7 +16,7 @@ export interface PackageJson {
   name?: unknown;
   packageManager?: unknown;
   engines?: unknown;
-  scripts?: { postinstall?: unknown };
+  scripts?: { postinstall?: unknown; build?: unknown };
   dependencies?: Record<string, unknown>;
   devDependencies?: Record<string, unknown>;
   optionalDependencies?: Record<string, unknown>;
@@ -84,6 +84,7 @@ export function detectPackageManager(cwd: string, pkg: PackageJson): PackageMana
 export function detectToolchain(
   cwd: string,
   pkg: PackageJson,
+  git: string | null = "git",
 ): Pick<Stack, "packageManagerVersion" | "nodeVersion" | "installFiles"> {
   const manager = detectPackageManager(cwd, pkg);
   const { version: packageManagerVersion } = detectPackageManagerVersion(cwd, pkg, manager);
@@ -94,7 +95,7 @@ export function detectToolchain(
   const generatesPrisma =
     typeof postinstall === "string" && /\bprisma\s+generate\b/.test(postinstall);
   const installFiles = (generatesPrisma ? [...files, ...PRISMA_INSTALL_FILES] : files)
-    .filter((file) => existsSync(join(cwd, file)) && !isGitIgnored(cwd, file))
+    .filter((file) => existsSync(join(cwd, file)) && !(git && isGitIgnored(cwd, file, git)))
     .sort();
   return {
     ...(packageManagerVersion === undefined ? {} : { packageManagerVersion }),
@@ -318,9 +319,13 @@ function majorOf(version: string): number {
 }
 
 /** The host builds from a clone: an ignored file, such as an `.npmrc` with a token, is not in it. */
-function isGitIgnored(cwd: string, file: string): boolean {
+function isGitIgnored(cwd: string, file: string, git: string): boolean {
   try {
-    execFileSync("git", ["check-ignore", "--quiet", "--", file], { cwd, stdio: "ignore" });
+    execFileSync(
+      git,
+      ["--no-optional-locks", "-c", "core.fsmonitor=false", "check-ignore", "--quiet", "--", file],
+      { cwd, stdio: "ignore", timeout: 5000 },
+    );
     return true;
   } catch {
     // Exit 1: not ignored. Anything else: no git or no repository.

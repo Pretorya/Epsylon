@@ -2,6 +2,10 @@ import type { CommandStep } from "./stub.js";
 
 /** The commands, in the order a migration runs them. `status` reads what `deploy` created. */
 export const steps = [
+  {
+    name: "doctor",
+    description: "Check local tools and project compatibility without writing files",
+  },
   { name: "init", description: "Analyse the repository and write epsylon.yaml" },
   {
     name: "plan",

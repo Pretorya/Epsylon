@@ -22,6 +22,7 @@ To run `check` on every pull request, copy the workflow in
 
 | Command          | What it does                                                              |
 | ---------------- | ------------------------------------------------------------------------- |
+| `epsylon doctor` | Checks local tools and project compatibility without writing files (0.7)  |
 | `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                        |
 | `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook  |
 | `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…) |
@@ -35,6 +36,13 @@ summary of every rule you can hand to whoever reviews data protection. See
 [docs/deploy.md](docs/deploy.md).
 
 `epsylon check` helps you spot technical gaps. It does not certify GDPR compliance.
+
+## Local diagnostics
+
+Run `epsylon doctor` before `init` or `epsylon doctor --cwd apps/web --json`
+from a workspace. Until 0.7 ships, run `pnpm dev doctor --cwd /path/to/app`
+from this checkout. Exit 1 means a blocking error. Warnings and skipped
+checks alone return 0. See [how to read the report](docs/deploy.md#local-diagnostics).
 
 ## pnpm workspaces
 

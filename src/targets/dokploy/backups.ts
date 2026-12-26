@@ -62,20 +62,21 @@ export async function syncBackup(
 ): Promise<BackupChange> {
   const [kept, ...duplicates] = ownBackups(database, spec.destinationId);
   const deleted: string[] = [];
-  for (const duplicate of duplicates) {
-    await client.removeBackup(duplicate.id);
-    deleted.push(duplicate.id);
-  }
   const base = { storage: spec.destinationId, schedule: spec.schedule, deleted };
   if (kept === undefined) {
     const id = await createBackup(client, database, spec);
     return { uuid: id, action: "created", ...base };
   }
-  if (kept.schedule === spec.schedule && kept.keepLatestCount === spec.keepLast) {
-    return { uuid: kept.id, action: "unchanged", ...base };
+  const changed = kept.schedule !== spec.schedule || kept.keepLatestCount !== spec.keepLast;
+  if (changed) {
+    await client.updateBackup({ ...kept, schedule: spec.schedule, keepLatestCount: spec.keepLast });
   }
-  await client.updateBackup({ ...kept, schedule: spec.schedule, keepLatestCount: spec.keepLast });
-  return { uuid: kept.id, action: "updated", ...base };
+  // Keep the other jobs intact if Dokploy refuses the update.
+  for (const duplicate of duplicates) {
+    await client.removeBackup(duplicate.id);
+    deleted.push(duplicate.id);
+  }
+  return { uuid: kept.id, action: changed ? "updated" : "unchanged", ...base };
 }
 
 /** Epsylon's schedule and its newest run, for `status`. */
@@ -109,6 +110,10 @@ export async function backupStatus(
 
 /** The schedules of `database` that upload to the manifest's destination: Epsylon's. */
 export function ownBackups(database: DokployPostgres, destinationId: string): DokployBackup[] {
+  if (database.backups === null)
+    throw new DeployPrerequisiteError(
+      "Dokploy postgres.one did not return the backup list. Check backup read permissions before retrying.",
+    );
   return database.backups.filter((backup) => backup.destinationId === destinationId);
 }
 

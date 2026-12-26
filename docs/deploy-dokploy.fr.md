@@ -271,6 +271,41 @@ ni la taille ni le fichier.
 L'API de Dokploy n'a pas de restauration. `MIGRATION.md` (« Restore a backup »)
 donne l'écran et la commande.
 
+### Vérifier les tâches distantes
+
+Les écritures à distance restent bloquées dans la CLI en attendant
+[les essais de la 0.7](dogfood/0.7-runbook.md). Après le premier déploiement
+de test, vérifiez avec `epsylon status --drift --strict` le serveur et
+l’environnement de Postgres, du service web Compose et du service de migration
+éventuel. La sauvegarde vise cet identifiant Postgres et cette destination S3.
+Chaque cron dépend du Compose web et s’exécute dans le conteneur de l’application.
+Ne rattachez aucune tâche au service de migration ni au panneau de contrôle.
+
+1. Vérifiez les droits de lecture, de modification et de suppression des
+   doublons pour les deux types de tâches. Si une opération est indisponible,
+   vérifiez la version de Dokploy. En cas de rattachement incohérent ou de
+   liste incomplète, vérifiez les ressources dans le panneau avant de réessayer.
+   Conservez les identifiants enregistrés.
+2. Après un échec de sauvegarde, la base peut déjà tourner. Après un échec
+   de synchronisation des crons, le déploiement peut être en cours. Vérifiez
+   son état puis relancez `epsylon deploy`. Comptez une tâche par chemin et
+   une sauvegarde pour la destination. Contrôlez les pauses et le fuseau
+   horaire des sauvegardes séparément des crons en UTC.
+3. Attendez une exécution planifiée. Rapprochez son heure de celle d’une
+   requête authentifiée sur le service web. Vérifiez dans le bucket européen
+   qu’un objet récent et non vide existe sous le préfixe configuré (`epsylon/`
+   à la création). Le statut de la tâche ne garantit ni la livraison ni la
+   possibilité de restaurer les données. Testez la restauration séparément.
+   Ne journalisez ni en-têtes, ni URL de connexion, ni identifiants de stockage.
+
+Avec Dokploy Cloud v0.32.0, suspendez une sauvegarde **avant** de modifier
+son horaire. Gardez l’expression en cours lors de la mise en pause, puis
+surveillez les deux échéances suivantes dans l’historique et le bucket.
+Lors de l’essai de la 0.7, une modification simultanée de l’horaire et de
+l’état a laissé la tâche active malgré `enabled: false`. Dans ce cas,
+répétez la mise en pause avec l’ancienne expression. Vérifiez l’arrêt des
+envois avant de changer l’horaire ou de supprimer les ressources de test.
+
 ## `status`
 
 `status`, `--probe`, `--drift` et `--strict` fonctionnent comme dans le

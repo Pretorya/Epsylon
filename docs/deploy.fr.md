@@ -17,6 +17,42 @@ epsylon --help
 Depuis ce dépôt, `pnpm install && pnpm build` puis `node dist/cli.js`, ou
 `pnpm dev`, lancent les mêmes commandes.
 
+## Diagnostic local
+
+Lancez `epsylon doctor` avant `init` ou après une modification des dépendances.
+La commande fonctionne sans identifiants ni manifeste pour les deux hébergeurs.
+Si `epsylon.yaml` existe, elle tient compte de vos réglages. Elle ne modifie
+aucun fichier du projet, n’installe aucun paquet, n’exécute aucun script
+du projet et ne contacte pas l’hébergeur.
+
+```bash
+epsylon doctor
+epsylon doctor --cwd apps/web --json
+```
+
+À la racine d’un espace de travail pnpm, choisissez une application de la
+liste avec `--cwd`. Le diagnostic vérifie le fichier de verrouillage à la
+racine et analyse les variables de build et les risques de migration de
+l’application choisie. Il affiche la version active de Node.js, cherche Git,
+Docker et le gestionnaire de paquets dans le PATH et essaie
+`docker compose version --short`. Il ne démarre pas le moteur Docker et ne
+lance pas le gestionnaire de paquets pour vérifier sa version.
+
+Chaque entrée de `data.checks` contient `id`, `operation`, `status` et
+`message`. Un même contrôle peut produire plusieurs résultats.
+
+| Statut | Exemple et suite à donner |
+| --- | --- |
+| `pass` | Le fichier de verrouillage satisfait aux vérifications locales disponibles. |
+| `warning` | Vérifiez un éventuel secret de build ou installez Docker pour les builds locaux. Docker est facultatif en local pour un build distant. |
+| `skipped` | Sans Docker, Compose reste à vérifier. Si les métadonnées des dépendances sont invérifiables, suivez la commande proposée dans une copie propre. |
+| `error` | Sélectionnez une application, réparez le fichier de verrouillage requis ou retirez les migrations de la chaîne de build. |
+
+Tout résultat `error` entraîne le code de sortie **1** et figure dans
+`errors`. Sinon le code vaut **0**, même en présence d’avertissements ou de
+contrôles ignorés. Un diagnostic réussi ne garantit pas la réussite du build
+ou du déploiement.
+
 ## Ordre
 
 ```bash

@@ -64,7 +64,8 @@ export interface DokployPostgres {
   externalPort: number | null;
   environmentId: string | null;
   serverId: string | null | undefined;
-  backups: DokployBackup[];
+  /** null means postgres.one did not expose a list. Never infer that no job exists. */
+  backups: DokployBackup[] | null;
 }
 
 export interface DokployDomain {
@@ -271,7 +272,7 @@ export class DokployClient {
     },
     saveId?: (id: string) => void,
   ): Promise<DokployPostgres> {
-    return parsePostgres(await this.post("postgres.create", input), saveId);
+    return parsePostgres(await this.post("postgres.create", input), saveId, true);
   }
 
   /** Pulls the image and answers once the database runs. */
@@ -294,9 +295,10 @@ export class DokployClient {
       enabled: true,
     });
     const id = isRecord(body) ? text(body.backupId) : null;
-    if (id === null) {
+    if (id === null || !isRecord(body)) {
       throw new DeployFailedError("Dokploy did not return a backup schedule id.");
     }
+    verifyJob(body, { postgresId: input.postgresId, destinationId: input.destinationId });
     return id;
   }
 
@@ -381,25 +383,23 @@ export class DokployClient {
 
   async listSchedules(composeId: string): Promise<DokploySchedule[]> {
     const body = await this.get("schedule.list", { id: composeId, scheduleType: "compose" });
-    return records(body, "schedule list").flatMap((entry) => {
-      const id = text(entry.scheduleId);
-      const name = text(entry.name);
-      return id === null || name === null
-        ? []
-        : [
-            {
-              id,
-              name,
-              cronExpression: text(entry.cronExpression) ?? "",
-              command: text(entry.command) ?? "",
-              serviceName: text(entry.serviceName),
-              shellType: text(entry.shellType) ?? "bash",
-              timezone: text(entry.timezone),
-              enabled: entry.enabled === true,
-              runs: Array.isArray(entry.deployments) ? parseDeployments(entry.deployments) : [],
-            },
-          ];
-    });
+    return jobList(body, "scheduleId", { composeId, scheduleType: "compose" }).map(
+      ({ id, entry }) => {
+        const name = text(entry.name);
+        if (!name) throw new DeployFailedError("Dokploy returned an incomplete schedule list.");
+        return {
+          id,
+          name,
+          cronExpression: text(entry.cronExpression) ?? "",
+          command: text(entry.command) ?? "",
+          serviceName: text(entry.serviceName),
+          shellType: text(entry.shellType) ?? "bash",
+          timezone: text(entry.timezone),
+          enabled: entry.enabled === true,
+          runs: Array.isArray(entry.deployments) ? parseDeployments(entry.deployments) : [],
+        };
+      },
+    );
   }
 
   async createSchedule(
@@ -413,9 +413,10 @@ export class DokployClient {
       enabled: true,
     });
     const id = isRecord(body) ? text(body.scheduleId) : null;
-    if (id === null) {
+    if (id === null || !isRecord(body)) {
       throw new DeployFailedError("Dokploy did not return a schedule id.");
     }
+    verifyJob(body, { composeId, scheduleType: "compose" });
     return id;
   }
 
@@ -546,6 +547,11 @@ export class DokployClient {
         `Dokploy denied ${procedure} (${status}). Check the API key's permissions for this operation.`,
       );
     }
+    if (/^(backup|schedule)\./.test(procedure) && [404, 405, 501].includes(status))
+      return new DokployApiError(
+        status,
+        `Dokploy cannot perform ${procedure} (${status}). Check resource access and whether this Dokploy version supports the operation before retrying.`,
+      );
     const { message, fields } = parseError(answer);
     const invalid = fields.filter((name) => request && Object.hasOwn(request, name));
     const detail =
@@ -600,7 +606,38 @@ function parseCompose(body: unknown, saveId?: (id: string) => void): DokployComp
   };
 }
 
-function parsePostgres(body: unknown, saveId?: (id: string) => void): DokployPostgres {
+/** Resource-scoped responses can omit the parent, but must never contradict it.
+ * A repeated ID is unsafe: duplicate cleanup would remove the retained job. */
+function verifyJob(entry: Record<string, unknown>, expected: Record<string, string>) {
+  for (const [field, value] of Object.entries(expected)) {
+    if (field in entry && entry[field] !== value)
+      throw new DeployFailedError(
+        `Dokploy returned a job with a conflicting ${field}. Check the selected resource before retrying.`,
+      );
+  }
+}
+
+function jobList(body: unknown, key: "scheduleId" | "backupId", expected: Record<string, string>) {
+  const seen = new Set<string>();
+  const invalid = new DeployFailedError(
+    `Dokploy returned an incomplete or ambiguous job list (${key}). Check permissions and the selected resource.`,
+  );
+  if (!Array.isArray(body)) throw invalid;
+  return body.map((entry: unknown) => {
+    if (!isRecord(entry)) throw invalid;
+    const id = text(entry[key]);
+    if (!id || seen.has(id)) throw invalid;
+    seen.add(id);
+    verifyJob(entry, expected);
+    return { id, entry };
+  });
+}
+
+function parsePostgres(
+  body: unknown,
+  saveId?: (id: string) => void,
+  created = false,
+): DokployPostgres {
   const id = resourceId(body, "postgresId", saveId);
   const appName = isRecord(body) ? text(body.appName) : null;
   const password = isRecord(body) ? text(body.databasePassword) : null;
@@ -617,13 +654,16 @@ function parsePostgres(body: unknown, saveId?: (id: string) => void): DokployPos
     externalPort: typeof body.externalPort === "number" ? body.externalPort : null,
     ...placement(body),
     // A new database is returned without this list.
-    backups: (Array.isArray(body.backups) ? body.backups : []).filter(isRecord).flatMap((entry) => {
-      const backupId = text(entry.backupId);
-      const destinationId = text(entry.destinationId);
-      return backupId === null || destinationId === null
-        ? []
-        : [
-            {
+    backups:
+      body.backups === undefined
+        ? created
+          ? []
+          : null
+        : jobList(body.backups, "backupId", { postgresId: id }).map(({ id: backupId, entry }) => {
+            const destinationId = text(entry.destinationId);
+            if (!destinationId)
+              throw new DeployFailedError("Dokploy returned an incomplete backup list.");
+            return {
               id: backupId,
               destinationId,
               schedule: text(entry.schedule) ?? "",
@@ -634,9 +674,8 @@ function parsePostgres(body: unknown, saveId?: (id: string) => void): DokployPos
               prefix: text(entry.prefix) ?? "",
               serviceName: text(entry.serviceName),
               metadata: entry.metadata ?? null,
-            },
-          ];
-    }),
+            };
+          }),
   };
 }
 

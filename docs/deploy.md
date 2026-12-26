@@ -16,6 +16,38 @@ epsylon --help
 From this repository, `pnpm install && pnpm build` then `node dist/cli.js`, or
 `pnpm dev`, run the same commands.
 
+## Local diagnostics
+
+Use `epsylon doctor` before `init` or after changing dependencies. For either
+host, the command works without credentials or a manifest. It reads an existing
+`epsylon.yaml` to account for manual settings. It never writes to the project,
+installs packages, starts project scripts or contacts the deployment provider.
+
+```bash
+epsylon doctor
+epsylon doctor --cwd apps/web --json
+```
+
+At a pnpm workspace root, choose a listed app with `--cwd`. Doctor checks
+the root lockfile and reads the selected app's build inputs and migration
+risks. It reports the running Node.js version, looks up Git, Docker and the
+package manager on PATH and tries `docker compose version --short`. It does
+not start the daemon or run the package manager to verify its version.
+
+The JSON envelope contains `data.checks`. Each entry has `id`, `operation`,
+`status` and `message`. Read all entries, including repeated findings.
+
+| Status | Example and next step |
+| --- | --- |
+| `pass` | The selected lockfile matches the checks available locally. |
+| `warning` | Review a possible build secret or install Docker for local builds. Remote builds can proceed without local Docker. |
+| `skipped` | Compose cannot be checked without Docker. For unverified lockfile metadata, follow the suggested check in a clean copy. |
+| `error` | Select an app, repair a required lockfile or remove migrations from the build chain before proceeding. |
+
+Any `error` sets exit code **1** and adds the blockers to `errors`. Otherwise
+the exit code is **0**, even with warnings or skipped checks. A successful
+diagnostic does not guarantee a successful build or deployment.
+
 ## Order
 
 ```bash
