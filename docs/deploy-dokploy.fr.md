@@ -94,6 +94,12 @@ une version récente de Docker qui accepte les secrets en variables
 d’environnement et `COPY --exclude`. Gardez les valeurs hors des journaux et
 des pages générées. Voir [l’exemple](deploy.fr.md#variables-serveur-pendant-le-build).
 
+Vérifiez la source et le niveau de confiance indiqués par `init` et `plan`
+(`data.buildInputs` en JSON). Le besoin peut être conditionnel. Gardez
+les URL de base de données privées. Si le prérendu interroge Postgres,
+le builder doit aussi avoir accès au réseau de la base. Privilégiez une
+requête au moment du traitement de la demande HTTP.
+
 ## Environnement
 
 À définir dans l'environnement du processus. Aucune n'est écrite dans

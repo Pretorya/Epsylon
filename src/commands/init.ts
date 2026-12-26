@@ -32,6 +32,7 @@ import { MANIFEST_SCHEMA_VERSION, type ManifestV1, manifestV1Schema } from "../m
 import { type ManifestChange, type ManifestKept, updateManifest } from "../manifest/update.js";
 import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
+import { buildDiagnostics, buildMessages } from "./build-inputs.js";
 import { MANIFEST_MISSING } from "./plan.js";
 import { stepByName } from "./steps.js";
 
@@ -119,14 +120,17 @@ export function runInit(options: InitOptions, io: ProgramIO): number {
       }
       return EXIT_SUCCESS;
     }
-    const { manifest, unsupported, tools } = buildManifest(
+    const { manifest, unsupported, tools, buildInputs } = buildManifest(
       cwd,
       requested ?? existingHost(filePath),
     );
     writeManifestFile(filePath, manifest);
     const warnings = detectionWarnings(cwd, manifest, unsupported, tools);
+    const diagnostics = buildDiagnostics(buildInputs, manifest);
+    warnings.push(...buildMessages(diagnostics));
     if (json) {
       const data: JsonObject = { manifestPath };
+      if (diagnostics.length) data.buildInputs = diagnostics;
       if (warnings.length > 0) {
         data.warnings = warnings;
       }
@@ -166,6 +170,7 @@ function runUpdate(
       tools,
       unsupported,
       urlOnly,
+      buildInputs,
     } = buildManifest(cwd, manifestHost(existing).id);
     if (unsupported.length && existing.database.migrations) {
       return fail(
@@ -201,6 +206,8 @@ function runUpdate(
     }
 
     const warnings = detectionWarnings(cwd, parsed.data, unsupported, tools);
+    const diagnostics = buildDiagnostics(buildInputs, parsed.data);
+    warnings.push(...buildMessages(diagnostics));
     if (!previous.detected && parsed.data.database.postgres.detected) {
       warnings.push(
         "Postgres was detected. If this is wrong, set database.postgres.detected to false and database.migrations to null before running epsylon plan.",
@@ -220,6 +227,7 @@ function runUpdate(
         manifestPath,
         updated: pending && !dryRun,
         dryRun,
+        ...(diagnostics.length ? { buildInputs: diagnostics } : {}),
         changes: update.changes.map(changeToJson),
         kept: update.kept.map((item: ManifestKept) => ({ path: item.path, item: item.item })),
       };
@@ -336,7 +344,13 @@ function buildManifest(cwd: string, host: HostId) {
   if (!parsed.success) {
     throw new ManifestValidationError(manifestIssuesToErrors(parsed.error.issues));
   }
-  return { manifest: withObjectStorage(withCronSecret(parsed.data)), tools, unsupported, urlOnly };
+  return {
+    manifest: withObjectStorage(withCronSecret(parsed.data)),
+    tools,
+    unsupported,
+    urlOnly,
+    buildInputs: usage.buildInputs,
+  };
 }
 
 /**

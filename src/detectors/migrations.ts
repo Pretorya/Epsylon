@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-function scripts(cwd: string): Map<string, string> {
+export function packageScripts(cwd: string): Map<string, string> {
   try {
     const pkg = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
     return new Map(
@@ -19,7 +19,7 @@ const drizzleMigrate = /\bdrizzle-kit\s+migrate\b/;
 
 /** Installing an ORM, generating the client or pushing a schema is not a migration history. */
 export function migrationTools(cwd: string): ("prisma" | "drizzle")[] {
-  const commands = [...scripts(cwd).values()];
+  const commands = [...packageScripts(cwd).values()];
   const tools: ("prisma" | "drizzle")[] = [];
   if (
     commands.some((command) => prismaDeploy.test(command)) ||
@@ -49,7 +49,7 @@ export function migrationTools(cwd: string): ("prisma" | "drizzle")[] {
 
 /** Never rewrite shell syntax or print a script (it can contain credentials). */
 export function unsafeBuildScript(cwd: string): string | undefined {
-  const commands = scripts(cwd);
+  const commands = packageScripts(cwd);
   const seen = new Set<string>();
   function unsafe(name: string): boolean {
     const command = commands.get(name);

@@ -97,6 +97,26 @@ changer une demande un nouveau déploiement, pas seulement un redémarrage.
 
 ### Variables serveur pendant le build
 
+`init`, `init --update` et `plan` indiquent la source de chaque variable
+repérée pour le build et proposent une action. Avec `--json`, consultez
+`data.buildInputs` si présent. L’analyse lit le code sans l’exécuter.
+`confirmed` indique un contrôle explicite, par exemple une exception levée
+au chargement du script de build ou de la configuration Next.js si la variable
+manque. Avec `possible`, le besoin dépend d’un import, d’une condition ou du
+mode de rendu. Les lanceurs personnalisés, noms calculés et appels indirects
+à la base peuvent échapper à la détection.
+
+Vérifiez chaque résultat avant de modifier le manifeste. Les variables
+`NEXT_PUBLIC_*` non secrètes sont des arguments publics du build. Réservez
+les autres à l’exécution si le build peut s’en passer. La détection n’active
+jamais un secret de build. Si un nom apparaît uniquement dans un script,
+déclarez-le au besoin. `init --update` conserve vos choix. Laissez les URL
+gérées par Epsylon hors du shell et du fichier de variables. Si une page
+Prisma interroge Postgres pendant le prérendu, fournir une URL ne suffit pas
+à établir l’accès réseau. Reportez la requête au traitement de la demande
+HTTP ou utilisez une base isolée accessible au builder. Ne passez jamais
+l’URL de la base en argument public.
+
 Si `next build` a besoin d’une variable serveur, modifiez son entrée sous
 `environment.variables` dans `epsylon.yaml`.
 

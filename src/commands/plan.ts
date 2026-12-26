@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
+import { scanEnv } from "../detectors/env-scan.js";
 import { buildScriptWarning } from "../detectors/migrations.js";
 import { generatePlanFiles } from "../generators/migration.js";
 import type { ProgramIO } from "../io.js";
@@ -8,6 +9,7 @@ import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
 import { ManifestValidationError } from "../manifest/errors.js";
 import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
+import { buildDiagnostics, buildMessages } from "./build-inputs.js";
 import { stepByName } from "./steps.js";
 
 /** JSON envelope code when `epsylon.yaml` is missing. */
@@ -44,6 +46,7 @@ export function runPlan(options: PlanOptions, io: ProgramIO): number {
     const manifest = readManifestFile(manifestPath);
     const unsafe = buildScriptWarning(cwd);
     if (unsafe) return fail(io, json, "PLAN_FAILED", unsafe);
+    const diagnostics = buildDiagnostics(scanEnv(cwd).buildInputs, manifest);
     const files = generatePlanFiles(manifest);
     const outputs: string[] = [];
     for (const file of files) {
@@ -54,8 +57,10 @@ export function runPlan(options: PlanOptions, io: ProgramIO): number {
     }
     if (json) {
       const data: JsonObject = { outputs };
+      if (diagnostics.length) data.buildInputs = diagnostics;
       writeJsonEnvelope(io, { command: "plan", status: "success", data });
     } else {
+      for (const message of buildMessages(diagnostics)) io.writeErr(`warning: ${message}\n`);
       for (const output of outputs) {
         io.writeOut(`Wrote ${output}\n`);
       }
