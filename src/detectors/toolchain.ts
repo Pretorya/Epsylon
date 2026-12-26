@@ -19,6 +19,8 @@ export interface PackageJson {
   scripts?: { postinstall?: unknown };
   dependencies?: Record<string, unknown>;
   devDependencies?: Record<string, unknown>;
+  optionalDependencies?: Record<string, unknown>;
+  peerDependencies?: Record<string, unknown>;
 }
 
 export interface Lockfile {
@@ -31,8 +33,8 @@ const PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"] as const;
 /** First existing lockfile wins, unless `package.json#packageManager` names another one. */
 const LOCKFILES: readonly Lockfile[] = [
   { file: "pnpm-lock.yaml", manager: "pnpm" },
-  { file: "package-lock.json", manager: "npm" },
   { file: "npm-shrinkwrap.json", manager: "npm" },
+  { file: "package-lock.json", manager: "npm" },
   { file: "yarn.lock", manager: "yarn" },
   { file: "bun.lock", manager: "bun" },
   { file: "bun.lockb", manager: "bun" },
@@ -61,13 +63,17 @@ const MINOR_RANGE = /^~?\s*(\d+\.\d+)(?:\.[\dxX*]+)?$/;
 
 /** The lockfile the package manager is read from, then the ones of other package managers. */
 export function detectLockfiles(cwd: string, pkg: PackageJson): Lockfile[] {
-  const found = LOCKFILES.filter(({ file }) => existsSync(join(cwd, file)));
+  const found = existingLockfiles(cwd);
   const named = declaredPackageManager(pkg)?.manager;
   const chosen = found.find(({ manager }) => manager === named) ?? found[0];
   if (chosen === undefined) {
     return [];
   }
   return [chosen, ...found.filter(({ manager }) => manager !== chosen.manager)];
+}
+
+export function existingLockfiles(cwd: string): Lockfile[] {
+  return LOCKFILES.filter(({ file }) => existsSync(join(cwd, file)));
 }
 
 export function detectPackageManager(cwd: string, pkg: PackageJson): PackageManager {
@@ -80,9 +86,10 @@ export function detectToolchain(
   pkg: PackageJson,
 ): Pick<Stack, "packageManagerVersion" | "nodeVersion" | "installFiles"> {
   const manager = detectPackageManager(cwd, pkg);
-  const packageManagerVersion = detectPackageManagerVersion(cwd, pkg, manager);
+  const { version: packageManagerVersion } = detectPackageManagerVersion(cwd, pkg, manager);
   const nodeVersion = detectNodeVersion(pkg);
-  const files = manager === "pnpm" ? PNPM_INSTALL_FILES : INSTALL_FILES;
+  const files = manager === "pnpm" ? PNPM_INSTALL_FILES : [...INSTALL_FILES];
+  if (manager === "npm") files.push("npm-shrinkwrap.json");
   const postinstall = pkg.scripts?.postinstall;
   const generatesPrisma =
     typeof postinstall === "string" && /\bprisma\s+generate\b/.test(postinstall);
@@ -125,43 +132,51 @@ export function acceptsNodeVersion(pkg: PackageJson, version: string): boolean {
 }
 
 /** `packageManager`, then `engines`, then the lockfile. npm defaults to the version in Node.js. */
-function detectPackageManagerVersion(
+export function detectPackageManagerVersion(
   cwd: string,
   pkg: PackageJson,
   manager: PackageManager,
-): string | undefined {
+) {
+  const fallback = { version: undefined, source: "image default" };
   if (manager === "unknown") {
-    return undefined;
+    return fallback;
   }
   const declared = declaredPackageManager(pkg);
   if (declared?.manager === manager && declared.version !== undefined) {
-    return declared.version;
+    return { version: declared.version, source: "packageManager" };
   }
   const candidates = manager === "pnpm" ? pnpmMajors(cwd) : [];
   const engine = engineRange(pkg, manager);
   if (engine !== undefined) {
-    if (EXACT_VERSION.test(engine)) {
-      return engine;
-    }
-    const minor = MINOR_RANGE.exec(engine)?.[1];
-    if (minor !== undefined) {
-      return minor;
-    }
-    // Do not downgrade npm for a loose minimum (e.g. >=6). Node 22 ships npm 10.
-    if (manager === "npm") {
-      const spans = majorSpans(engine);
-      if (spans.some(({ min, max }) => min <= 10 && max === Number.POSITIVE_INFINITY)) {
-        return undefined;
-      }
-      const major = pickMajor(spans, [10]);
-      return major === undefined ? undefined : String(major);
-    }
-    // Major 1 is what the image already uses for Yarn and Bun.
-    const preferred = manager === "pnpm" ? candidates : [1];
-    const major = pickMajor(majorSpans(engine), preferred);
-    return major === undefined || (manager !== "pnpm" && major === 1) ? undefined : String(major);
+    const version = engineVersion(engine, manager, candidates);
+    return version === undefined ? fallback : { version, source: `engines.${manager}` };
   }
-  return candidates[0] === undefined ? undefined : String(candidates[0]);
+  return candidates[0] === undefined
+    ? fallback
+    : { version: String(candidates[0]), source: "pnpm-lock.yaml" };
+}
+
+function engineVersion(engine: string, manager: PackageManager, candidates: readonly number[]) {
+  if (EXACT_VERSION.test(engine)) {
+    return engine;
+  }
+  const minor = MINOR_RANGE.exec(engine)?.[1];
+  if (minor !== undefined) {
+    return minor;
+  }
+  // Do not downgrade npm for a loose minimum (e.g. >=6). Node 22 ships npm 10.
+  if (manager === "npm") {
+    const spans = majorSpans(engine);
+    if (spans.some(({ min, max }) => min <= 10 && max === Number.POSITIVE_INFINITY)) {
+      return undefined;
+    }
+    const major = pickMajor(spans, [10]);
+    return major === undefined ? undefined : String(major);
+  }
+  // Major 1 is what the image already uses for Yarn and Bun.
+  const preferred = manager === "pnpm" ? candidates : [1];
+  const major = pickMajor(majorSpans(engine), preferred);
+  return major === undefined || (manager !== "pnpm" && major === 1) ? undefined : String(major);
 }
 
 /** Only when `engines.node` rules out the default and asks for a later one. */
@@ -197,7 +212,7 @@ function pnpmMajors(cwd: string): readonly number[] {
   }
 }
 
-function declaredPackageManager(
+export function declaredPackageManager(
   pkg: PackageJson,
 ): { manager: PackageManager; version: string | undefined } | undefined {
   if (typeof pkg.packageManager !== "string") {

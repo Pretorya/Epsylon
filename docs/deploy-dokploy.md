@@ -61,6 +61,10 @@ it into the build layers. The final image does not contain it.
 
 ## Migrations and build secrets
 
+Review [install and build commands](deploy.md#install-and-build-commands)
+before deploying. Check Vercel overrides in `.epsylon/MIGRATION.md` and
+verify the selected lockfile at the repository root.
+
 The same [workspace generation](deploy.md#shared-prisma-clients)
 and [migration checks](deploy.md#schema-migrations) apply on Dokploy.
 Check `stack.prismaGenerators` after `init --update`. Resolve any

@@ -57,6 +57,30 @@ repository root. A local build uses the same directory:
 docker compose --project-directory . -f .epsylon/docker-compose.yml build
 ```
 
+### Install and build commands
+
+Before building, review the output of `epsylon init` and `epsylon plan`. If the
+app's `vercel.json` sets `installCommand` or `buildCommand`, `.epsylon/MIGRATION.md`
+lists the field and the command the image runs. Epsylon never executes or prints
+the override. Compare it locally and move any required steps into the project.
+For a pnpm workspace, check Vercel settings in the app and run the image commands
+from the workspace root.
+
+With `--json`, `data.vercelCommands` lists overrides when present. `data.toolchain`
+gives the manager, version source, selected lockfile, other candidates and the
+local `check` and `repair` commands. If several managers are possible, confirm
+the root `packageManager` and remove obsolete lockfiles. Run `epsylon init --update`
+after changing the selection.
+
+The npm check compares root requests and direct resolutions in lockfile formats
+2 and 3. A missing required package or a conflicting exact version is `stale`.
+A changed range alone is `metadata-mismatch`. Other lockfile formats are
+`unchecked`. Even if root metadata matches, transitive dependencies can fail.
+Run the indicated check in a clean copy with the same manager version. For npm,
+run `npm ci --dry-run --ignore-scripts`. If necessary, regenerate the lockfile
+with `npm install --package-lock-only --ignore-scripts`, review the diff and
+repeat the check before committing. Epsylon leaves lockfiles untouched.
+
 ### Versions of the image
 
 The image installs with the package manager version of the project. `init` reads

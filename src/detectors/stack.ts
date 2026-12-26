@@ -2,7 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { BUILD, INSTALL, scriptChain } from "./package-scripts.js";
-import { detectPackageManager, detectToolchain, type PackageJson } from "./toolchain.js";
+import {
+  declaredPackageManager,
+  detectPackageManager,
+  detectToolchain,
+  type PackageJson,
+} from "./toolchain.js";
 import { workspaceMembers, workspaceRoot } from "./workspace.js";
 
 /** JSON envelope code when the repository is outside the Next.js MVP (ADR-0006). */
@@ -48,13 +53,14 @@ export function toolchainInput(cwd: string) {
   const dir = workspaceRoot(cwd);
   const app = readPackageJson(cwd);
   const pkg = (dir === resolve(cwd) ? app : readPackageJson(dir)) ?? {};
+  const declared = declaredPackageManager(pkg);
   if (dir !== resolve(cwd)) {
     const engines = app?.engines;
     if (isRecord(engines) && typeof engines.node === "string")
       pkg.engines = { ...(isRecord(pkg.engines) ? pkg.engines : {}), node: engines.node };
     pkg.packageManager ??= "pnpm";
   }
-  return { dir, pkg, app };
+  return { dir, pkg, app, declared };
 }
 
 /** All other detection stays local to the selected application. */
