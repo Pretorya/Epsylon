@@ -60,6 +60,32 @@ du dépôt. Une construction locale utilise le même dossier :
 docker compose --project-directory . -f .epsylon/docker-compose.yml build
 ```
 
+### Commandes d’installation et de build
+
+Avant le build, consultez la sortie de `epsylon init` et `epsylon plan`. Si le
+`vercel.json` de l’application définit `installCommand` ou `buildCommand`,
+`.epsylon/MIGRATION.md` indique le champ et la commande que l’image exécute.
+Epsylon n’exécute et n’affiche jamais la commande Vercel. Comparez-la localement
+et intégrez les étapes nécessaires au projet. Dans un workspace pnpm, vérifiez
+les réglages Vercel de l’application et lancez les commandes de l’image depuis
+la racine du workspace.
+
+Avec `--json`, `data.vercelCommands` liste les champs détectés, le cas échéant.
+`data.toolchain` indique le gestionnaire, l’origine de sa version, le lockfile
+retenu, les autres candidats et les commandes locales `check` et `repair`.
+En cas d’ambiguïté, vérifiez `packageManager` à la racine et retirez les
+lockfiles obsolètes. Relancez `epsylon init --update` après un changement.
+
+Pour les lockfiles npm de format 2 ou 3, Epsylon compare les dépendances
+déclarées à la racine aux versions verrouillées. Une dépendance requise absente
+ou une version exacte incompatible donne `stale`. Un simple changement de plage
+donne `metadata-mismatch`. Les autres formats restent `unchecked`. Les dépendances
+transitives peuvent encore poser problème. Testez dans une copie propre avec
+la même version du gestionnaire. Pour npm, lancez `npm ci --dry-run --ignore-scripts`.
+Si nécessaire, régénérez le lockfile avec `npm install --package-lock-only --ignore-scripts`,
+relisez les changements et répétez le contrôle avant le commit. Epsylon laisse
+les lockfiles intacts.
+
 ### Versions de l'image
 
 L'image installe avec la version du gestionnaire de paquets du projet. `init` la

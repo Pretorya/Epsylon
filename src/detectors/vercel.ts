@@ -76,6 +76,19 @@ export function vercelConfigReadable(cwd: string): boolean {
   return !hasVercelTs(cwd) && readVercelConfig(cwd).value !== undefined;
 }
 
+/** Only field names may leave the detector. A command can contain embedded credentials. */
+export function vercelCommands(cwd: string) {
+  const { exists, value } = readVercelConfig(cwd);
+  const fields = ["installCommand", "buildCommand"] as const;
+  return {
+    unreadable: exists && !value,
+    overrides: fields.filter((field) => {
+      const command = value?.[field];
+      return typeof command === "string" && command.trim().length > 0;
+    }),
+  };
+}
+
 function readVercelConfig(cwd: string): {
   exists: boolean;
   value: Record<string, unknown> | undefined;

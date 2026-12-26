@@ -62,6 +62,10 @@ prendrait dans les couches de build. L'image finale ne le contient pas.
 
 ## Migrations et secrets de build
 
+Avant le déploiement, vérifiez les [commandes d’installation et de build](deploy.fr.md#commandes-dinstallation-et-de-build).
+Consultez les commandes Vercel signalées dans `.epsylon/MIGRATION.md`
+et contrôlez le lockfile retenu à la racine du dépôt.
+
 Les mêmes contrôles de génération Prisma et de migration s’appliquent
 sur Dokploy. Vérifiez `stack.prismaGenerators` après `init --update` et
 traitez les risques signalés dans `data.migrationRisks` avant le build.
