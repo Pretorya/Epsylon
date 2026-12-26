@@ -9,11 +9,10 @@ reports technical gaps only.
 
 ## What is supported
 
-A **self-hosted** Dokploy that runs the applications on its own machine,
-checked on v0.31.12. `deploy` stops with a message on:
-
-- Dokploy Cloud;
-- applications or databases on a remote server.
+Epsylon deploys to the local machine of a **self-hosted** Dokploy instance,
+tested on v0.31.12. On Dokploy Cloud or a remote server, Epsylon checks the
+selection and stops before creating or updating any resources. Remote placement
+still needs live verification.
 
 Swarm stacks are not supported. Epsylon does not move an application from
 Coolify to Dokploy.
@@ -37,6 +36,7 @@ the file it replaces, unless you pass `--target`.
 target:
   dokploy:
     apiUrl: null        # or DOKPLOY_URL
+    serverId: null      # optional, local deployment
     composeId: null     # the application, saved by deploy
     postgresId: null    # the database, saved by deploy
 ```
@@ -44,6 +44,39 @@ target:
 The generated Compose file belongs to one host: Dokploy resolves
 `build.context` from `.epsylon/`, Coolify from the root of the repository.
 After a change of host, run `epsylon plan` again and commit.
+
+## Server selection
+
+Omit `serverId` or leave it `null` to deploy locally when the instance allows
+it. Existing local manifests keep working. Dokploy Cloud and instances with
+`remoteServersOnly` enabled require an explicit ID, even with one visible
+server. Copy the ID of an existing deployment server from Dokploy and quote it
+in `epsylon.yaml`. This example validates a remote selection.
+
+```yaml
+target:
+  dokploy:
+    apiUrl: null
+    serverId: "srv_eu_1"
+    composeId: null
+```
+
+`init --update` preserves your selection. `DOKPLOY_ENVIRONMENT_ID` selects
+the project environment independently. No flag, environment variable or
+server list order overrides `serverId`.
+
+Before any writes, `deploy` checks the instance mode and reads the selected
+server with `server.one`. It must match the ID, have type `deploy` and be
+`active`. On `DEPLOY_PREREQUISITE`, check the following.
+
+- If the mode is unknown, check the API URL, version and settings read access.
+- For a 404, verify the ID and the server's visibility to the API key. For
+  401 or 403, check the indicated permission and organization membership.
+  If authentication fails, verify `DOKPLOY_URL` and `DOKPLOY_API_KEY`.
+- For a 429, wait before retrying.
+
+Successful validation checks metadata only. Remote writes remain disabled
+and Epsylon never falls back to local deployment or moves existing resources.
 
 ## Before the first deploy
 

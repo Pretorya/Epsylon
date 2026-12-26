@@ -618,6 +618,20 @@
               ],
               "description": "Dokploy URL. No API key and no userinfo."
             },
+            "serverId": {
+              "description": "Existing Dokploy deployment server ID. Omit or set to null for local deployment where allowed. Quote the ID in YAML.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "composeId": {
               "anyOf": [
                 {

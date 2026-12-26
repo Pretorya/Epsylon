@@ -304,6 +304,10 @@ const dokploySchema = z.strictObject({
   apiUrl: hostApiUrl.nullable().meta({
     description: "Dokploy URL. No API key and no userinfo.",
   }),
+  serverId: dokployIdSchema.nullable().optional().meta({
+    description:
+      "Existing Dokploy deployment server ID. Omit or set to null for local deployment where allowed. Quote the ID in YAML.",
+  }),
   composeId: dokployIdSchema.nullable().meta({
     description: "Compose application saved by deploy after it creates it. Keep the quotes.",
   }),

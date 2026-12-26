@@ -38,7 +38,6 @@ import type {
 } from "../target.js";
 import { type BackupSpec, backupSpec, backupStatus, syncBackup } from "./backups.js";
 import {
-  DokployApiError,
   DokployClient,
   type DokployCompose,
   type DokployDeployment,
@@ -58,6 +57,7 @@ import {
   requireApiKey,
   requireGitSource,
   selectEnvironment,
+  selectServer,
 } from "./inputs.js";
 
 export interface DokployTargetOptions {
@@ -81,6 +81,7 @@ const STATUSES: Readonly<Record<string, DeploymentStatus>> = {
 /** What `deploy` read and checked before it changes anything. */
 interface DeployPlan {
   client: DokployClient;
+  serverId: string | null;
   serviceName: string;
   publicUrl: string;
   hostname: string;
@@ -132,6 +133,11 @@ export class DokployTarget implements Target {
 
   async deploy(input: TargetDeployInput): Promise<TargetDeployResult> {
     const plan = await this.prepare(input);
+    // Keep remote writes gated until resource placement and live verification (ADR-0015).
+    if (plan.serverId !== null)
+      throw new DeployPrerequisiteError(
+        "Dokploy validated target.dokploy.serverId. Remote deployment is not enabled in this release. Use a release with verified remote placement. No resources were changed.",
+      );
     const run = () => this.apply(input, plan);
     return plan.secret === null ? await run() : await withSecretHidden(plan.secret, run);
   }
@@ -275,8 +281,8 @@ export class DokployTarget implements Target {
     const schedules = scheduleSpecs(manifest, serviceName);
 
     const client = this.clientFor(input);
-    await refuseCloud(client);
-    const savedId = dokployBlock(manifest).composeId;
+    const { composeId: savedId, serverId: requestedServer } = dokployBlock(manifest);
+    const serverId = await selectServer(client, requestedServer);
     const existing = savedId === null ? null : await client.findCompose(savedId);
     if (existing !== null && existing.serverId !== null) {
       throw new DeployPrerequisiteError(
@@ -299,6 +305,7 @@ export class DokployTarget implements Target {
       : [];
     return {
       client,
+      serverId,
       serviceName,
       publicUrl,
       hostname,
@@ -547,21 +554,11 @@ async function refuseCloud(client: DokployClient): Promise<void> {
 }
 
 async function createApplication(manifest: ManifestV1, plan: DeployPlan): Promise<DokployCompose> {
-  try {
-    return await plan.client.createCompose({
-      name: manifest.project.name,
-      appName: appNameFor(manifest.project.name),
-      environmentId: plan.environmentId,
-    });
-  } catch (error) {
-    // Dokploy's answer when it only deploys to remote servers. A wrong key was refused before.
-    if (error instanceof DokployApiError && error.status === 401) {
-      throw new DeployPrerequisiteError(
-        `${error.message}. The key may not create services in this project, or this Dokploy only deploys to remote servers, which epsylon does not support.`,
-      );
-    }
-    throw error;
-  }
+  return plan.client.createCompose({
+    name: manifest.project.name,
+    appName: appNameFor(manifest.project.name),
+    environmentId: plan.environmentId,
+  });
 }
 
 /** The Valkey password (#141): generated once, when neither the run nor the application has one. */

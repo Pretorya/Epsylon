@@ -125,7 +125,60 @@ export class DokployClient {
   }
 
   async isCloud(): Promise<boolean> {
-    return (await this.get("settings.isCloud")) === true;
+    const cloud = await this.selectionRead("settings.isCloud");
+    if (typeof cloud !== "boolean")
+      throw new DeployPrerequisiteError(
+        "Dokploy settings.isCloud returned no boolean. Check the API URL and Dokploy version.",
+      );
+    return cloud;
+  }
+
+  async remoteServersOnly(): Promise<boolean> {
+    const settings = await this.selectionRead("settings.getWebServerSettings");
+    if (!isRecord(settings) || typeof settings.remoteServersOnly !== "boolean")
+      throw new DeployPrerequisiteError(
+        "Cannot determine remoteServersOnly from settings.getWebServerSettings. Check the key's settings read permission and Dokploy version.",
+      );
+    return settings.remoteServersOnly;
+  }
+
+  async deploymentServer(serverId: string) {
+    const server = await this.selectionRead("server.one", { serverId });
+    if (!isRecord(server)) return null;
+    return {
+      id: text(server.serverId),
+      type: text(server.serverType),
+      status: text(server.serverStatus),
+    };
+  }
+
+  /** Settings and server responses can contain credentials. Never forward their bodies. */
+  private async selectionRead(
+    procedure: "settings.isCloud" | "settings.getWebServerSettings" | "server.one",
+    query?: Record<string, string>,
+  ): Promise<unknown> {
+    try {
+      return await this.get(procedure, query);
+    } catch (error) {
+      const status = error instanceof DokployApiError ? error.status : undefined;
+      if (error instanceof DeployPrerequisiteError) throw error;
+      if (status === 404 && procedure === "server.one")
+        throw new DeployPrerequisiteError(
+          "Dokploy server.one could not find the server (404). Check target.dokploy.serverId and its visibility to this API key.",
+        );
+      if (status === 401 || status === 403) {
+        const permission =
+          procedure === "server.one"
+            ? "server read permission and access to target.dokploy.serverId"
+            : "settings read permission";
+        throw new DeployPrerequisiteError(
+          `Dokploy denied ${procedure} (${status}). Check ${permission} for this API key.`,
+        );
+      }
+      throw new DeployPrerequisiteError(
+        `Could not verify Dokploy placement with ${procedure}. Check the API URL, version and read permissions.`,
+      );
+    }
   }
 
   async listEnvironments(): Promise<DokployEnvironment[]> {
@@ -436,6 +489,15 @@ export class DokployClient {
     }
     const answer = await response.text();
     if (response.status < 200 || response.status >= 300) {
+      // Some Dokploy versions also return a bare 401 for a permission or placement
+      // failure. Check authentication with a read only. Never replay a create.
+      if (
+        response.status === 401 &&
+        procedure !== "settings.isCloud" &&
+        procedure !== "project.all"
+      ) {
+        await this.get("project.all");
+      }
       throw this.apiError(response.status, procedure, answer);
     }
     if (answer.trim() === "") {
@@ -451,13 +513,34 @@ export class DokployClient {
   }
 
   private apiError(status: number, procedure: string, answer: string): Error {
-    const { code, message, fields } = parseError(answer);
-    // Dokploy also says UNAUTHORIZED when it only deploys to remote servers; that one has a code.
-    if (status === 401 && code !== "UNAUTHORIZED") {
+    if (status === 429)
       return new DeployPrerequisiteError(
-        "Dokploy refused DOKPLOY_API_KEY. Create a key in Dokploy (Settings, Profile) for this instance.",
+        `Dokploy rate limited ${procedure} (429). Wait before retrying.`,
+      );
+    if (status === 401 || status === 403) {
+      if (status === 401 && (procedure === "settings.isCloud" || procedure === "project.all"))
+        return new DeployPrerequisiteError(
+          `Dokploy refused DOKPLOY_API_KEY on ${procedure}. Check DOKPLOY_URL and the key for this instance.`,
+        );
+      if (procedure === "compose.create" || procedure === "postgres.create")
+        return new DeployPrerequisiteError(
+          `Dokploy denied ${procedure} (${status}). Check project create permission and target.dokploy.serverId if this instance only deploys to remote servers.`,
+        );
+      return new DokployApiError(
+        status,
+        `Dokploy denied ${procedure} (${status}). Check the API key's permissions for this operation.`,
       );
     }
+    if (
+      procedure === "project.all" ||
+      procedure === "settings.isCloud" ||
+      procedure === "settings.getWebServerSettings" ||
+      procedure === "server.one"
+    ) {
+      const message = `Dokploy API ${status} on ${procedure}.`;
+      return status >= 500 ? new TransientApiError(message) : new DokployApiError(status, message);
+    }
+    const { message, fields } = parseError(answer);
     const detail = this.redact(message ?? "no message");
     const invalid = fields.length === 0 ? "" : ` (${fields.join(", ")})`;
     const full = `Dokploy API ${status} on ${procedure}: ${detail}${invalid}`;
@@ -547,7 +630,6 @@ function parseDeployments(body: unknown): DokployDeployment[] {
 
 /** Field names only: a validation error could otherwise repeat a value that was sent. */
 function parseError(answer: string): {
-  code: string | null;
   message: string | null;
   fields: string[];
 } {
@@ -555,15 +637,14 @@ function parseError(answer: string): {
   try {
     body = JSON.parse(answer);
   } catch {
-    return { code: null, message: null, fields: [] };
+    return { message: null, fields: [] };
   }
   if (!isRecord(body)) {
-    return { code: null, message: null, fields: [] };
+    return { message: null, fields: [] };
   }
   const zodError = isRecord(body.data) ? body.data.zodError : undefined;
   const fieldErrors = isRecord(zodError) ? zodError.fieldErrors : undefined;
   return {
-    code: text(body.code),
     message: text(body.message),
     fields: isRecord(fieldErrors) ? Object.keys(fieldErrors) : [],
   };

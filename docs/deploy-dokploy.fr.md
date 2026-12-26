@@ -9,11 +9,10 @@ Ce guide couvre ce qui est propre à Dokploy. Les commandes, `--env-file`,
 
 ## Ce qui est pris en charge
 
-Un Dokploy **auto-hébergé** qui fait tourner les applications sur sa propre
-machine, vérifié en v0.31.12. `deploy` s'arrête avec un message sur :
-
-- Dokploy Cloud ;
-- une application ou une base sur un serveur distant.
+Epsylon déploie sur la machine locale d’une instance Dokploy **auto-hébergée**,
+testée en v0.31.12. Sur Dokploy Cloud ou un serveur distant, Epsylon vérifie
+la sélection puis s’arrête avant toute création ou modification de ressource.
+Le placement distant reste à valider en conditions réelles.
 
 Les stacks Swarm ne sont pas prises en charge. Epsylon ne déplace pas une
 application de Coolify vers Dokploy.
@@ -38,6 +37,7 @@ gardez-les, car YAML lit un identifiant comme `12e5` comme un nombre.
 target:
   dokploy:
     apiUrl: null        # ou DOKPLOY_URL
+    serverId: null      # facultatif, déploiement local
     composeId: null     # l'application, enregistrée par deploy
     postgresId: null    # la base, enregistrée par deploy
 ```
@@ -45,6 +45,44 @@ target:
 Le fichier Compose généré est propre à un hébergeur : Dokploy résout
 `build.context` depuis `.epsylon/`, Coolify depuis la racine du dépôt. Après un
 changement d'hébergeur, relancez `epsylon plan` et commitez.
+
+## Choix du serveur
+
+Omettez `serverId` ou laissez-le à `null` pour déployer en local si l’instance
+le permet. Les manifestes locaux existants restent valides. Dokploy Cloud et
+les instances où `remoteServersOnly` est activé exigent un identifiant explicite,
+même si un seul serveur est visible. Copiez l’identifiant d’un serveur de
+déploiement existant dans Dokploy et placez-le entre guillemets dans
+`epsylon.yaml`. Cet exemple permet de vérifier une sélection distante.
+
+```yaml
+target:
+  dokploy:
+    apiUrl: null
+    serverId: "srv_eu_1"
+    composeId: null
+```
+
+`init --update` conserve ce choix. `DOKPLOY_ENVIRONMENT_ID` sélectionne
+séparément l’environnement du projet. Aucune option, variable d’environnement
+ou position dans la liste des serveurs ne remplace `serverId`.
+
+Avant toute écriture, `deploy` vérifie le mode de l’instance et interroge
+`server.one`. Le serveur doit avoir l’identifiant demandé, le type `deploy`
+et le statut `active`. En cas d’erreur `DEPLOY_PREREQUISITE`, vérifiez les
+points suivants.
+
+- Si le mode est inconnu, vérifiez l’URL, la version de l’API et les droits
+  de lecture des paramètres.
+- Pour une erreur 404, vérifiez l’identifiant et la visibilité du serveur
+  avec cette clé. Pour une erreur 401 ou 403, vérifiez le droit indiqué et
+  l’appartenance à l’organisation. Si l’authentification échoue, vérifiez
+  `DOKPLOY_URL` et `DOKPLOY_API_KEY`.
+- Pour une erreur 429, attendez avant de réessayer.
+
+La validation porte uniquement sur les métadonnées. Les écritures distantes
+restent désactivées. Epsylon ne bascule jamais automatiquement en local et ne
+déplace aucune ressource existante.
 
 ## Avant le premier déploiement
 

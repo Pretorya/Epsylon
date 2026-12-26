@@ -7,6 +7,7 @@ import { runPlan } from "../src/commands/plan.js";
 import { runStatus } from "../src/commands/status.js";
 import { readManifestFile, writeManifestFile } from "../src/manifest/document.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
+import { createTarget } from "../src/targets/create.js";
 import { readEnvText } from "../src/targets/dokploy/env-text.js";
 
 const KEY = "dokploy-api-key";
@@ -47,7 +48,14 @@ interface Deployment {
 /** A Dokploy that keeps its state, with the behaviour seen in docs/spikes/dokploy-api.md. */
 class FakeDokploy {
   calls: Call[] = [];
-  cloud = false;
+  cloud: unknown = false;
+  settings: unknown = { remoteServersOnly: false, monitoringToken: SECRET };
+  server: Record<string, unknown> = {
+    serverId: "srv_1",
+    serverStatus: "active",
+    serverType: "deploy",
+    privateKey: SECRET,
+  };
   apiKey = KEY;
   environments = [{ environmentId: "env-1", name: "production", isDefault: true }];
   projects = 1;
@@ -124,6 +132,10 @@ class FakeDokploy {
     switch (procedure) {
       case "settings.isCloud":
         return Response.json(this.cloud);
+      case "settings.getWebServerSettings":
+        return Response.json(this.settings);
+      case "server.one":
+        return Response.json(this.server);
       case "project.all":
         return Response.json(
           Array.from({ length: this.projects }, (_, index) => ({
@@ -262,6 +274,143 @@ class FakeDokploy {
 let dokploy: FakeDokploy;
 beforeEach(() => {
   dokploy = new FakeDokploy();
+});
+
+describe("Dokploy deployment server selection (#213)", () => {
+  function selected(serverId: string | null = "srv_1") {
+    const manifest = postgresManifest();
+    manifest.target = { dokploy: { apiUrl: null, composeId: null, serverId } };
+    return manifest;
+  }
+
+  async function refused(manifest: ManifestV1, message: string) {
+    const cwd = await project(manifest);
+    const path = join(cwd, "epsylon.yaml");
+    const before = readFileSync(path, "utf8");
+    const result = await deploy(
+      cwd,
+      { json: true, wait: true },
+      { DOKPLOY_SERVER_ID: "unrelated" },
+    );
+    expect(result.code).toBe(1);
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status: "error",
+      errors: [{ code: "DEPLOY_PREREQUISITE", message: expect.stringContaining(message) }],
+    });
+    expect(result.stdout).not.toContain(SECRET);
+    expect(result.stdout).not.toContain(KEY);
+    expect(dokploy.procedures("POST")).toEqual([]);
+    expect(dokploy.procedures()).not.toContain("server.all");
+    expect(readFileSync(path, "utf8")).toBe(before);
+    return result.stdout;
+  }
+
+  it("keeps local null explicit and never needs server visibility", async () => {
+    const result = await deploy(await project(selected(null)), {}, { DOKPLOY_SERVER_ID: "srv_1" });
+    expect(result.code).toBe(0);
+    expect(dokploy.procedures().slice(0, 2)).toEqual([
+      "settings.isCloud",
+      "settings.getWebServerSettings",
+    ]);
+    expect(dokploy.procedures().some((name) => name.startsWith("server."))).toBe(false);
+    expect(dokploy.sent("compose.create")).not.toHaveProperty("serverId");
+    expect(dokploy.sent("postgres.create")).not.toHaveProperty("serverId");
+  });
+
+  it.each([true, false])(
+    "requires an explicit ID even with one server, cloud=%s",
+    async (cloud) => {
+      dokploy.cloud = cloud;
+      dokploy.settings = { remoteServersOnly: true };
+      for (const manifest of [sampleManifest(), selected(null)])
+        await refused(manifest, "target.dokploy.serverId");
+      expect(dokploy.procedures().includes("settings.getWebServerSettings")).toBe(!cloud);
+      expect(dokploy.procedures()).not.toContain("server.one");
+    },
+  );
+
+  it.each([
+    [true, false],
+    [false, true],
+    [false, false],
+  ])(
+    "validates the exact server independently of the environment and gates remote writes (cloud=%s, remoteOnly=%s)",
+    async (cloud, remoteServersOnly) => {
+      dokploy.cloud = cloud;
+      dokploy.settings = { remoteServersOnly, secret: SECRET };
+      const manifest = selected();
+      const cwd = await project(manifest);
+      const target = createTarget(manifest, { fetch: dokploy.fetch });
+      const env = { ...deployEnv(), DOKPLOY_ENVIRONMENT_ID: "env-1", DOKPLOY_SERVER_ID: "other" };
+      await target.validate({ cwd, manifest, env });
+      expect(dokploy.calls.find((c) => c.procedure === "server.one")?.query).toEqual({
+        serverId: "srv_1",
+      });
+      expect(dokploy.procedures().includes("settings.getWebServerSettings")).toBe(!cloud);
+      await expect(
+        target.validate({ cwd, manifest, env: { ...env, DOKPLOY_ENVIRONMENT_ID: "missing" } }),
+      ).rejects.toThrow("DOKPLOY_ENVIRONMENT_ID");
+      await refused(manifest, "Remote deployment is not enabled");
+      expect(dokploy.calls.filter((c) => c.procedure === "server.one")).toHaveLength(3);
+    },
+  );
+
+  it.each([
+    [{ serverId: "other" }, "requested server"],
+    [{ serverId: null }, "requested server"],
+    [{ serverType: "build" }, "serverType deploy"],
+    [{ serverStatus: "inactive" }, "must be active"],
+    [{ serverStatus: null }, "must be active"],
+  ] as const)("refuses unusable server metadata %j", async (fields, reason) => {
+    Object.assign(dokploy.server, fields);
+    await refused(selected(), reason);
+    expect(dokploy.procedures()).not.toContain("project.all");
+  });
+
+  it.each([
+    ["settings.isCloud", 200, "false", "no boolean"],
+    ["settings.isCloud", 403, { message: SECRET }, "settings read permission"],
+    ["settings.getWebServerSettings", 200, { remoteServersOnly: "false" }, "remoteServersOnly"],
+    ["settings.getWebServerSettings", 200, null, "remoteServersOnly"],
+    ["settings.getWebServerSettings", 403, { message: SECRET }, "settings read permission"],
+    ["server.one", 404, { message: SECRET }, "visibility"],
+    ["server.one", 200, null, "requested server"],
+    ["server.one", 400, { message: SECRET }, "Could not verify"],
+    ["server.one", 403, { message: SECRET }, "server read permission"],
+    ["server.one", 401, { message: SECRET }, "server read permission"],
+    ["server.one", 429, { message: SECRET }, "rate limited"],
+  ] as const)(
+    "fails safely on %s returning HTTP %i (case %#)",
+    async (procedure, status, body, reason) => {
+      dokploy.failures.set(procedure, { status, body });
+      const result = await refused(selected(), reason);
+      expect(result).toContain(procedure);
+      expect(result).not.toContain("refused DOKPLOY_API_KEY");
+      expect(dokploy.procedures().at(-1)).toBe(status === 401 ? "project.all" : procedure);
+    },
+  );
+
+  it("rechecks an ambiguous 401 with a read and reports invalid credentials", async () => {
+    for (const procedure of ["server.one", "project.all"])
+      dokploy.failures.set(procedure, { status: 401, body: { message: SECRET } });
+    await refused(selected(), "refused DOKPLOY_API_KEY");
+    expect(dokploy.procedures().slice(-2)).toEqual(["server.one", "project.all"]);
+  });
+
+  it("rejects malformed IDs before any API call", async () => {
+    const cwd = await project();
+    const path = join(cwd, "epsylon.yaml");
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8").replace("composeId: null", "composeId: null\n    serverId: 12e5"),
+    );
+    const result = await deploy(cwd, { json: true });
+    expect(JSON.parse(result.stdout).errors).toMatchObject([
+      { code: "MANIFEST_INVALID", path: "/target/dokploy/serverId" },
+    ]);
+    expect(dokploy.calls).toEqual([]);
+  });
 });
 
 describe("epsylon deploy on Dokploy (#163)", () => {
@@ -490,6 +639,7 @@ describe("epsylon deploy on Dokploy (#163)", () => {
     const result = await deploy(await project(), {});
     expect(result.stderr).toContain("only deploys to remote servers");
     expect(result.stderr).not.toContain("refused DOKPLOY_API_KEY");
+    expect(dokploy.procedures("POST")).toEqual(["compose.create"]);
   });
 
   it("saves the id of an application created before a failure, without the sent values", async () => {
@@ -1152,6 +1302,18 @@ async function project(manifest = sampleManifest()): Promise<string> {
   return cwd;
 }
 
+function deployEnv() {
+  return {
+    DOKPLOY_URL: "https://dokploy.example.com",
+    DOKPLOY_API_KEY: KEY,
+    DOKPLOY_DOMAIN: HOST,
+    EPSYLON_GIT_REPOSITORY: "https://github.com/example/shop",
+    EPSYLON_GIT_BRANCH: "main",
+    API_SECRET: SECRET,
+    SITE: "hello world",
+  };
+}
+
 async function deploy(
   cwd: string,
   options: Partial<Parameters<typeof runDeploy>[0]>,
@@ -1161,16 +1323,7 @@ async function deploy(
   let now = 0;
   const code = await runDeploy({ cwd, ...options }, output.io, {
     fetch: dokploy.fetch,
-    env: {
-      DOKPLOY_URL: "https://dokploy.example.com",
-      DOKPLOY_API_KEY: KEY,
-      DOKPLOY_DOMAIN: HOST,
-      EPSYLON_GIT_REPOSITORY: "https://github.com/example/shop",
-      EPSYLON_GIT_BRANCH: "main",
-      API_SECRET: SECRET,
-      SITE: "hello world",
-      ...env,
-    },
+    env: { ...deployEnv(), ...env },
     clock: {
       now: () => now,
       sleep: async (ms) => {

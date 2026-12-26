@@ -37,6 +37,11 @@ epsylon deploy
 Every command accepts `--json` (one JSON object on stdout, no human prose) and
 `--cwd <path>`.
 
+For Dokploy, `target.dokploy.serverId: null` selects local deployment on a
+self-hosted instance that allows it. A quoted ID such as `"srv_eu_1"` selects
+an existing server for validation. Remote deployments remain disabled.
+See [Dokploy server selection](deploy-dokploy.md#server-selection).
+
 ## What Coolify builds
 
 `deploy` does not upload the Compose file. It creates a Coolify application
