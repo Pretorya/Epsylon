@@ -37,6 +37,7 @@ interface DeployOptions {
 }
 
 export interface DeployDependencies {
+  createTarget?: typeof createTarget;
   fetch?: typeof fetch;
   env?: NodeJS.ProcessEnv;
   /** Time source and sleep for `--wait`; tests pass a fake one. */
@@ -100,6 +101,7 @@ export async function runDeploy(
   }
 
   let host: ManifestHost | undefined;
+  const saved = new Set<"application" | "database">();
   try {
     const manifest = readManifestFile(manifestPath);
     host = manifestHost(manifest);
@@ -111,10 +113,21 @@ export async function runDeploy(
       envFile = readEnvFile(resolve(options.envFile), options.envFile, manifest);
       writeEnvFileNotes(io, options.envFile, envFile, host);
     }
-    const target = createTarget(manifest, { fetch: deps.fetch, clock: deps.clock });
+    const target = (deps.createTarget ?? createTarget)(manifest, {
+      fetch: deps.fetch,
+      clock: deps.clock,
+    });
+    const selectedHost = host;
+    function saveResourceId(kind: "application" | "database", id: string) {
+      if (saved.has(kind)) return;
+      if (kind === "application") saveCreatedUuid(manifestPath, id, selectedHost);
+      else saveDatabaseUuid(manifestPath, id, selectedHost);
+      saved.add(kind);
+    }
     const input = {
       cwd,
       manifest,
+      saveResourceId,
       env: mergeEnv(env, envFile?.values ?? {}),
       takeOverDomain: options.takeOverDomain === true,
       createDatabase: options.createDatabase === true,
@@ -129,11 +142,11 @@ export async function runDeploy(
     const result = await target.deploy(input);
     try {
       if (result.database?.action === "created") {
-        saveDatabaseUuid(manifestPath, result.database.uuid, host);
+        saveResourceId("database", result.database.uuid);
       }
     } finally {
       if (result.created) {
-        saveCreatedUuid(manifestPath, result.serviceUuid, host);
+        saveResourceId("application", result.serviceUuid);
       }
     }
     if (!json) {
@@ -213,7 +226,7 @@ export async function runDeploy(
       return EXIT_ERROR;
     }
     if (error instanceof DeployPrerequisiteError || error instanceof DeployFailedError) {
-      return fail(io, json, error.code, savedUuidMessage(manifestPath, error, host));
+      return fail(io, json, error.code, savedUuidMessage(manifestPath, error, host, saved));
     }
     const message = error instanceof Error ? error.message : "deploy failed";
     return fail(io, json, "DEPLOY_FAILED", message);
@@ -304,6 +317,7 @@ function savedUuidMessage(
   manifestPath: string,
   error: DeployPrerequisiteError | DeployFailedError,
   host: ManifestHost | undefined,
+  saved: ReadonlySet<"application" | "database">,
 ): string {
   if (host === undefined) {
     return error.message;
@@ -311,13 +325,15 @@ function savedUuidMessage(
   let message = error.message;
   if (error.databaseUuid !== undefined) {
     try {
-      writeDatabaseUuid(manifestPath, error.databaseUuid);
+      if (!saved.has("database")) writeDatabaseUuid(manifestPath, error.databaseUuid);
       message = `${message} Saved ${host.fields.database} in ${MANIFEST_FILENAME}.`;
     } catch (saveError) {
       const detail = saveError instanceof Error ? saveError.message : "could not save it";
       message = `${message} ${host.fields.database} was not saved: set it to ${error.databaseUuid} by hand. ${detail}`;
     }
   }
+  if (saved.has("application"))
+    return `${message} Saved ${host.fields.application} in ${MANIFEST_FILENAME}.`;
   return savedApplicationMessage(manifestPath, error, message, host);
 }
 

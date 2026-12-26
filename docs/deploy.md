@@ -40,7 +40,12 @@ Every command accepts `--json` (one JSON object on stdout, no human prose) and
 For Dokploy, `target.dokploy.serverId: null` selects local deployment on a
 self-hosted instance that allows it. A quoted ID such as `"srv_eu_1"` selects
 an existing server for validation. Remote deployments remain disabled.
-See [Dokploy server selection](deploy-dokploy.md#server-selection).
+The app, database and migration worker must share one server and environment.
+If placement differs, restore the original selection before retrying. See
+[placement and recovery](deploy-dokploy.md#placement-and-recovery).
+Dokploy [status](deploy-dokploy.md#status) compares live server IDs with the
+manifest using `--drift`. Its `--probe` checks the live web server address
+and keeps HTTPS on the public hostname. Check the ingress if DNS differs.
 
 ## What Coolify builds
 

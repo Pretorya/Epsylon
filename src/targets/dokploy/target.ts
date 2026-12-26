@@ -44,25 +44,26 @@ import {
   type DokployPostgres,
 } from "./client.js";
 import { type ScheduleSpec, scheduleSpecs, scheduleStatuses, syncSchedules } from "./crons.js";
-import { createDatabase, savedDatabase, startDatabase } from "./database.js";
+import { createDatabase, startDatabase, verifyDatabase } from "./database.js";
 import { computeDrift } from "./drift.js";
 import { EnvTextError, mergeEnvText, readEnvText } from "./env-text.js";
 import {
   appNameFor,
   DOKPLOY_DOMAIN,
-  DOKPLOY_ENVIRONMENT_ID,
   DOKPLOY_NAMES,
   type GitSource,
   rejectUnsafeValues,
   requireApiKey,
   requireGitSource,
-  selectEnvironment,
-  selectServer,
 } from "./inputs.js";
+import { inspectPlacement } from "./inspection.js";
+import { creationFields, resolvePlacement, verifyPlacement } from "./placement.js";
 
 export interface DokployTargetOptions {
   fetch?: typeof fetch;
   clock?: Clock;
+  /** ADR-0015 release gate. Only the isolated verification harness opts in until #222. */
+  verifiedRemoteModes?: readonly ("cloud" | "self-hosted")[];
 }
 
 /** The port of the generated image (`.epsylon/Dockerfile`). */
@@ -82,6 +83,8 @@ const STATUSES: Readonly<Record<string, DeploymentStatus>> = {
 interface DeployPlan {
   client: DokployClient;
   serverId: string | null;
+  cloud: boolean;
+  worker: DokployCompose | null;
   serviceName: string;
   publicUrl: string;
   hostname: string;
@@ -114,12 +117,19 @@ export class DokployTarget implements Target {
     "On Dokploy, the application deployed last can receive all the traffic: remove the hostname from the other one.";
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly clock: Clock;
+  private readonly verifiedRemoteModes: NonNullable<DokployTargetOptions["verifiedRemoteModes"]>;
   /** Application of the deployments this instance started: their ids do not name it. */
   private readonly started = new Map<string, string>();
+  /** Reuse one live observation for the parts of a single status command. */
+  private readonly observations = new WeakMap<
+    TargetDeployInput,
+    Awaited<ReturnType<DokployTarget["observe"]>>
+  >();
 
   constructor(options: DokployTargetOptions = {}) {
     this.fetchImpl = options.fetch;
     this.clock = options.clock ?? realClock;
+    this.verifiedRemoteModes = options.verifiedRemoteModes ?? [];
   }
 
   warnings(input: TargetDeployInput): string[] {
@@ -133,8 +143,10 @@ export class DokployTarget implements Target {
 
   async deploy(input: TargetDeployInput): Promise<TargetDeployResult> {
     const plan = await this.prepare(input);
-    // Keep remote writes gated until resource placement and live verification (ADR-0015).
-    if (plan.serverId !== null)
+    if (
+      plan.serverId !== null &&
+      !this.verifiedRemoteModes.includes(plan.cloud ? "cloud" : "self-hosted")
+    )
       throw new DeployPrerequisiteError(
         "Dokploy validated target.dokploy.serverId. Remote deployment is not enabled in this release. Use a release with verified remote placement. No resources were changed.",
       );
@@ -142,21 +154,40 @@ export class DokployTarget implements Target {
     return plan.secret === null ? await run() : await withSecretHidden(plan.secret, run);
   }
 
-  async status(input: TargetDeployInput): Promise<TargetDeployResult> {
+  private async observe(input: TargetDeployInput, drift: boolean) {
     const client = this.clientFor(input);
-    await refuseCloud(client);
     const id = requireComposeId(input.manifest);
     const application = await client.findCompose(id);
-    if (application === null) {
+    if (application?.id !== id) {
       throw new DeployFailedError(
-        `Dokploy application ${id} was not found. Deploy again to create one from the git repository.`,
+        `Dokploy application ${id} was not found or the ID differs. Check target.dokploy.composeId and API key access.`,
       );
     }
+    const database = drift
+      ? await this.readDatabase(input).catch(() => null)
+      : await this.readDatabase(input);
+    const domains = await attachedUrls(client, id);
+    const placement = await inspectPlacement(
+      client,
+      dokployBlock(input.manifest),
+      application,
+      database,
+    );
+    return { application, database, domains, ...placement };
+  }
+
+  async status(
+    input: TargetDeployInput,
+    options?: { drift?: boolean },
+  ): Promise<TargetDeployResult> {
+    const snapshot = await this.observe(input, options?.drift === true);
+    this.observations.set(input, snapshot);
     return {
-      serviceUuid: application.id,
+      serviceUuid: snapshot.application.id,
+      placements: snapshot.placements,
       created: false,
       url: null,
-      domains: await attachedUrls(client, application.id),
+      domains: snapshot.domains,
       deploymentUuid: null,
       domainConflicts: [],
       crons: { tasks: [], warnings: [] },
@@ -190,9 +221,8 @@ export class DokployTarget implements Target {
     return knownStatus(deployment);
   }
 
-  /** Remote servers are not supported, so the applications run on Dokploy's own machine. */
   async serverHost(input: TargetDeployInput): Promise<ServerHost> {
-    return { host: new URL(apiUrlOf(input)).hostname, source: "dokploy-url" };
+    return (this.observations.get(input) ?? (await this.observe(input, true))).server;
   }
 
   async cronTasks(input: TargetDeployInput, applicationId: string): Promise<CronTaskStatus[]> {
@@ -200,7 +230,8 @@ export class DokployTarget implements Target {
   }
 
   async database(input: TargetDeployInput): Promise<DatabaseStatus | null> {
-    const database = await this.readDatabase(input);
+    const snapshot = this.observations.get(input);
+    const database = snapshot ? snapshot.database : await this.readDatabase(input);
     return database === null
       ? null
       : {
@@ -216,7 +247,8 @@ export class DokployTarget implements Target {
     if (destinationId === undefined) {
       return null;
     }
-    const database = await this.readDatabase(input);
+    const snapshot = this.observations.get(input);
+    const database = snapshot ? snapshot.database : await this.readDatabase(input);
     return database === null
       ? null
       : await backupStatus(this.clientFor(input), database, destinationId);
@@ -228,7 +260,7 @@ export class DokployTarget implements Target {
       return null;
     }
     const database = await this.clientFor(input).findPostgres(id);
-    if (database === null) {
+    if (database?.id !== id) {
       throw new DeployFailedError(
         `Dokploy database ${id} (target.dokploy.postgresId) was not found.`,
       );
@@ -238,23 +270,20 @@ export class DokployTarget implements Target {
 
   async drift(input: TargetDeployInput): Promise<DriftReport> {
     const client = this.clientFor(input);
-    const id = requireComposeId(input.manifest);
-    const application = await client.findCompose(id);
-    if (application === null) {
-      throw new DeployFailedError(`Dokploy application ${id} was not found.`);
-    }
+    const { application, database, domains, placements } =
+      this.observations.get(input) ?? (await this.observe(input, true));
     let serviceName = "app";
     try {
       serviceName = readDeployFiles(input.cwd, input.manifest).serviceName;
     } catch {
       // No generated Compose file here: the service name plan writes.
     }
-    const databaseId = dokployBlock(input.manifest).postgresId ?? null;
     const state = {
       variables: filledNames(application),
-      domains: await attachedUrls(client, id),
-      schedules: await client.listSchedules(id),
-      database: databaseId === null ? null : await client.findPostgres(databaseId),
+      domains,
+      database,
+      placements,
+      schedules: await client.listSchedules(application.id),
     };
     return computeDrift(input.manifest, input.env, state, serviceName);
   }
@@ -281,18 +310,9 @@ export class DokployTarget implements Target {
     const schedules = scheduleSpecs(manifest, serviceName);
 
     const client = this.clientFor(input);
-    const { composeId: savedId, serverId: requestedServer } = dokployBlock(manifest);
-    const serverId = await selectServer(client, requestedServer);
-    const existing = savedId === null ? null : await client.findCompose(savedId);
-    if (existing !== null && existing.serverId !== null) {
-      throw new DeployPrerequisiteError(
-        `Dokploy application ${existing.id} runs on a remote server, which epsylon does not support.`,
-      );
-    }
-
-    const database = manifest.database.postgres.detected
-      ? await savedDatabase(client, manifest)
-      : null;
+    const placement = await resolvePlacement(client, manifest, env);
+    const { existing, database } = placement;
+    if (database && manifest.database.postgres.detected) verifyDatabase(database, manifest);
 
     const wanted = new Map(values.map(({ name, value }) => [name, value]));
     const secret = addKvPassword(manifest, existing, wanted);
@@ -305,23 +325,18 @@ export class DokployTarget implements Target {
       : [];
     return {
       client,
-      serverId,
+      ...placement,
       serviceName,
       publicUrl,
       hostname,
       git,
-      existing,
       values: wanted,
       secret,
-      database,
       backup,
       schedules,
       domains,
       attachDomain,
       domainConflicts,
-      environmentId:
-        existing?.environmentId ??
-        selectEnvironment(await client.listEnvironments(), env[DOKPLOY_ENVIRONMENT_ID]),
     };
   }
 
@@ -350,7 +365,14 @@ export class DokployTarget implements Target {
     }
     const { client } = plan;
     const database =
-      plan.database ?? (await createDatabase(client, input.manifest, plan.environmentId));
+      plan.database ??
+      (await createDatabase(client, input.manifest, plan, (id) =>
+        input.saveResourceId?.("database", id),
+      ));
+    if (!plan.database) {
+      verifyPlacement("postgresId", database, plan);
+      verifyDatabase(database, input.manifest);
+    }
     const change: DatabaseChange = {
       uuid: database.id,
       action: plan.database === null ? "created" : "unchanged",
@@ -381,24 +403,7 @@ export class DokployTarget implements Target {
       addConnection(input.manifest, plan.existing, values, database, change?.action === "created");
       if (input.manifest.database.migrations) {
         await runMigrations(input, this, async () => {
-          let id = dokployBlock(input.manifest).migrationId;
-          if (!id) {
-            const name = `${input.manifest.project.name}-migrations`;
-            id = (
-              await plan.client.createCompose({
-                name,
-                appName: appNameFor(name),
-                environmentId: plan.environmentId,
-              })
-            ).id;
-            input.migration?.saveId(id);
-          } else {
-            const worker = await plan.client.findCompose(id);
-            if (!worker || worker.serverId !== null)
-              throw new MigrationSetupError(
-                "The saved migrations application is missing or remote. Check target.dokploy.migrationId.",
-              );
-          }
+          const id = plan.worker?.id ?? (await createWorker(input, plan));
           const connection = connectionValues(input.manifest, database.appName, database.password);
           const env = mergeEnvText(
             "",
@@ -411,8 +416,10 @@ export class DokployTarget implements Target {
         });
       }
     }
-    const created =
-      plan.existing === null ? await createApplication(input.manifest, plan) : plan.existing;
+    const created = plan.existing === null ? await createApplication(input, plan) : plan.existing;
+    if (!plan.existing) {
+      verifyPlacement("composeId", created, plan);
+    }
     try {
       const env = mergedVariables(plan.existing, values);
       const deploymentUuid = await this.configureAndDeploy(input, plan, created.id, env);
@@ -545,20 +552,51 @@ function requireComposeId(manifest: ManifestV1): string {
   return id;
 }
 
-async function refuseCloud(client: DokployClient): Promise<void> {
-  if (await client.isCloud()) {
-    throw new DeployPrerequisiteError(
-      "This is Dokploy Cloud, which epsylon does not support. Use a self-hosted Dokploy.",
+async function createWorker(input: TargetDeployInput, plan: DeployPlan) {
+  const name = `${input.manifest.project.name}-migrations`;
+  try {
+    const worker = await plan.client.createCompose(
+      {
+        name,
+        appName: appNameFor(name),
+        ...creationFields(plan),
+      },
+      (id) => {
+        if (id === plan.existing?.id)
+          throw new MigrationSetupError(
+            "Dokploy returned the web application ID for the migration worker. Check target.dokploy.composeId.",
+          );
+        try {
+          input.migration?.saveId(id);
+        } catch {
+          throw new MigrationSetupError(
+            `Could not save target.dokploy.migrationId. Check worker ${id} before retrying.`,
+          );
+        }
+      },
     );
+    verifyPlacement("migrationId", worker, plan);
+    return worker.id;
+  } catch (error) {
+    // Only the sanitized setup diagnostics may cross the migration error boundary.
+    if (error instanceof DeployPrerequisiteError) throw new MigrationSetupError(error.message);
+    throw error;
   }
 }
 
-async function createApplication(manifest: ManifestV1, plan: DeployPlan): Promise<DokployCompose> {
-  return plan.client.createCompose({
-    name: manifest.project.name,
-    appName: appNameFor(manifest.project.name),
-    environmentId: plan.environmentId,
-  });
+async function createApplication(
+  input: TargetDeployInput,
+  plan: DeployPlan,
+): Promise<DokployCompose> {
+  const { manifest } = input;
+  return plan.client.createCompose(
+    {
+      name: manifest.project.name,
+      appName: appNameFor(manifest.project.name),
+      ...creationFields(plan),
+    },
+    (id) => input.saveResourceId?.("application", id),
+  );
 }
 
 /** The Valkey password (#141): generated once, when neither the run nor the application has one. */

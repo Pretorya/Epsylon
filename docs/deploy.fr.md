@@ -41,7 +41,13 @@ sans texte autour) et `--cwd <chemin>`.
 Avec Dokploy, `target.dokploy.serverId: null` sélectionne la machine locale
 si l’instance auto-hébergée le permet. Un identifiant entre guillemets comme
 `"srv_eu_1"` permet de vérifier un serveur existant. Les déploiements distants
-restent désactivés. Voir le [choix du serveur Dokploy](deploy-dokploy.fr.md#choix-du-serveur).
+restent désactivés. L’application, la base et le service de migration doivent
+partager le même serveur et le même environnement. En cas d’écart, rétablissez
+la sélection d’origine avant de réessayer. Voir [placement et reprise](deploy-dokploy.fr.md#placement-et-reprise).
+Sur Dokploy, [status](deploy-dokploy.fr.md#status) compare les identifiants
+réels au manifeste avec `--drift`. La sonde `--probe` vérifie l’adresse du
+serveur web réel et conserve le domaine public pour HTTPS. Vérifiez le point
+d’entrée si le DNS diffère.
 
 ## Ce que Coolify construit
 

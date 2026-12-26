@@ -1,4 +1,5 @@
 import { imageMajor } from "../../manifest/postgres.js";
+import { dokployIdSchema } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
 import { dokployApiRoot } from "./inputs.js";
 
@@ -17,8 +18,8 @@ export interface DokployCompose {
   env: string;
   createEnvFile: boolean;
   environmentId: string | null;
-  /** Set when the application runs on a remote server. */
-  serverId: string | null;
+  /** null is an explicit local placement. undefined is unverifiable. */
+  serverId: string | null | undefined;
 }
 
 /** A backup schedule of a database. Its destination comes without keys there. */
@@ -61,7 +62,8 @@ export interface DokployPostgres {
   /** `idle`, `running`, `done` or `error`. */
   status: string | null;
   externalPort: number | null;
-  serverId: string | null;
+  environmentId: string | null;
+  serverId: string | null | undefined;
   backups: DokployBackup[];
 }
 
@@ -97,7 +99,7 @@ export interface DokployClientOptions {
 
 const DEFAULT_READ_RETRY = { attempts: 3, delayMs: 1000 };
 
-/** An error answer. The message keeps Dokploy's own text, without the API key. */
+/** Keep operation and status. Response bodies may contain environment values or keys. */
 export class DokployApiError extends DeployFailedError {
   readonly status: number;
 
@@ -149,6 +151,7 @@ export class DokployClient {
       id: text(server.serverId),
       type: text(server.serverType),
       status: text(server.serverStatus),
+      ipAddress: text(server.ipAddress),
     };
   }
 
@@ -208,18 +211,21 @@ export class DokployClient {
     return body === null ? null : parseCompose(body);
   }
 
-  async createCompose(input: {
-    name: string;
-    appName: string;
-    environmentId: string;
-  }): Promise<DokployCompose> {
-    return parseCompose(
-      await this.post("compose.create", {
-        ...input,
-        composeType: "docker-compose",
-        sourceType: "git",
-      }),
-    );
+  async createCompose(
+    input: {
+      name: string;
+      appName: string;
+      environmentId: string;
+      serverId?: string;
+    },
+    saveId?: (id: string) => void,
+  ): Promise<DokployCompose> {
+    const body = await this.post("compose.create", {
+      ...input,
+      composeType: "docker-compose",
+      sourceType: "git",
+    });
+    return parseCompose(body, saveId);
   }
 
   async updateCompose(
@@ -252,16 +258,20 @@ export class DokployClient {
     return body === null ? null : parsePostgres(body);
   }
 
-  async createPostgres(input: {
-    name: string;
-    appName: string;
-    environmentId: string;
-    databaseName: string;
-    databaseUser: string;
-    databasePassword: string;
-    dockerImage: string;
-  }): Promise<DokployPostgres> {
-    return parsePostgres(await this.post("postgres.create", input));
+  async createPostgres(
+    input: {
+      name: string;
+      appName: string;
+      environmentId: string;
+      serverId?: string;
+      databaseName: string;
+      databaseUser: string;
+      databasePassword: string;
+      dockerImage: string;
+    },
+    saveId?: (id: string) => void,
+  ): Promise<DokployPostgres> {
+    return parsePostgres(await this.post("postgres.create", input), saveId);
   }
 
   /** Pulls the image and answers once the database runs. */
@@ -498,7 +508,7 @@ export class DokployClient {
       ) {
         await this.get("project.all");
       }
-      throw this.apiError(response.status, procedure, answer);
+      throw this.apiError(response.status, procedure, answer, body);
     }
     if (answer.trim() === "") {
       return null;
@@ -512,7 +522,12 @@ export class DokployClient {
     }
   }
 
-  private apiError(status: number, procedure: string, answer: string): Error {
+  private apiError(
+    status: number,
+    procedure: string,
+    answer: string,
+    request?: Record<string, unknown>,
+  ): Error {
     if (status === 429)
       return new DeployPrerequisiteError(
         `Dokploy rate limited ${procedure} (429). Wait before retrying.`,
@@ -531,19 +546,13 @@ export class DokployClient {
         `Dokploy denied ${procedure} (${status}). Check the API key's permissions for this operation.`,
       );
     }
-    if (
-      procedure === "project.all" ||
-      procedure === "settings.isCloud" ||
-      procedure === "settings.getWebServerSettings" ||
-      procedure === "server.one"
-    ) {
-      const message = `Dokploy API ${status} on ${procedure}.`;
-      return status >= 500 ? new TransientApiError(message) : new DokployApiError(status, message);
-    }
     const { message, fields } = parseError(answer);
-    const detail = this.redact(message ?? "no message");
-    const invalid = fields.length === 0 ? "" : ` (${fields.join(", ")})`;
-    const full = `Dokploy API ${status} on ${procedure}: ${detail}${invalid}`;
+    const invalid = fields.filter((name) => request && Object.hasOwn(request, name));
+    const detail =
+      procedure === "backup.create" && message && /destination not found/i.test(message)
+        ? " Destination not found."
+        : "";
+    const full = `Dokploy API ${status} on ${procedure}${invalid.length ? ` (${invalid.join(", ")})` : ""}.${detail}`;
     return status >= 500 ? new TransientApiError(full) : new DokployApiError(status, full);
   }
 
@@ -562,8 +571,22 @@ const RUN_STATUSES: Readonly<Record<string, string>> = { done: "success", error:
 /** A network error or a 5xx: retried on reads, then rethrown as `DeployFailedError`. */
 class TransientApiError extends Error {}
 
-function parseCompose(body: unknown): DokployCompose {
-  const id = isRecord(body) ? text(body.composeId) : null;
+function placement(body: Record<string, unknown>) {
+  return {
+    environmentId: dokployIdSchema.safeParse(body.environmentId).data ?? null,
+    serverId: body.serverId === null ? null : dokployIdSchema.safeParse(body.serverId).data,
+  };
+}
+
+/** A create may return an ID but omit other required fields. Keep the ID for a safe retry. */
+function resourceId(body: unknown, key: "composeId" | "postgresId", saveId?: (id: string) => void) {
+  const id = isRecord(body) ? dokployIdSchema.safeParse(body[key]).data : undefined;
+  if (id) saveId?.(id);
+  return id ?? null;
+}
+
+function parseCompose(body: unknown, saveId?: (id: string) => void): DokployCompose {
+  const id = resourceId(body, "composeId", saveId);
   const appName = isRecord(body) ? text(body.appName) : null;
   if (!isRecord(body) || id === null || appName === null) {
     throw new DeployFailedError("Dokploy returned no Compose application.");
@@ -573,13 +596,12 @@ function parseCompose(body: unknown): DokployCompose {
     appName,
     env: typeof body.env === "string" ? body.env : "",
     createEnvFile: body.createEnvFile !== false,
-    environmentId: text(body.environmentId),
-    serverId: text(body.serverId),
+    ...placement(body),
   };
 }
 
-function parsePostgres(body: unknown): DokployPostgres {
-  const id = isRecord(body) ? text(body.postgresId) : null;
+function parsePostgres(body: unknown, saveId?: (id: string) => void): DokployPostgres {
+  const id = resourceId(body, "postgresId", saveId);
   const appName = isRecord(body) ? text(body.appName) : null;
   const password = isRecord(body) ? text(body.databasePassword) : null;
   if (!isRecord(body) || id === null || appName === null || password === null) {
@@ -593,7 +615,7 @@ function parsePostgres(body: unknown): DokployPostgres {
     major: imageMajor(body.dockerImage),
     status: text(body.applicationStatus),
     externalPort: typeof body.externalPort === "number" ? body.externalPort : null,
-    serverId: text(body.serverId),
+    ...placement(body),
     // A new database is returned without this list.
     backups: (Array.isArray(body.backups) ? body.backups : []).filter(isRecord).flatMap((entry) => {
       const backupId = text(entry.backupId);
