@@ -94,6 +94,24 @@ needs a new deployment, not only a restart.
 
 ### Server variables during the build
 
+`init`, `init --update` and `plan` report build inputs with their source
+and a suggested action. With `--json`, see `data.buildInputs` when present.
+The scan reads code without running it. A **confirmed** check is explicit,
+such as a top-level throw for a missing variable in a build script or
+Next.js configuration. A **possible** input depends on an import, condition
+or rendering path. Custom script runners, computed names and indirect
+database calls can escape detection.
+
+Review each finding before changing the manifest. Non-secret `NEXT_PUBLIC_*`
+names are public build arguments. Keep runtime-only values out of the build.
+Detection never enables private build inputs. A script-only hint does not
+add a deployment variable. Declare it if needed. `init --update` preserves
+your choices. Leave managed connection URLs out of the shell and env file.
+If a Prisma page queries
+Postgres during prerendering, setting a URL alone cannot provide network
+access. Move the query to request time or use an isolated database reachable
+by the builder. Never put a database URL in a public argument.
+
 For a server variable required by `next build`, edit its entry under
 `environment.variables` in `epsylon.yaml`.
 

@@ -7,7 +7,7 @@ export type EnvironmentFragment = Pick<ManifestV1, "environment">;
 
 /**
  * Inventory of environment variable names. A name is required when source code
- * reads it; otherwise it stays optional. Values are never recorded.
+ * reads it without a fallback. Build hints alone never add deployment variables.
  */
 export function detectEnvironment(cwd: string, usage = scanEnv(cwd)): EnvironmentFragment {
   const names = [...new Set([...usage.declared, ...usage.application])]

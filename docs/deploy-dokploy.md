@@ -89,6 +89,11 @@ the secret during the build script. Use a recent builder with secret
 environment mounts and `COPY --exclude`. Keep values out of logs and
 generated pages. See the [example](deploy.md#server-variables-during-the-build).
 
+Review the source and confidence reported by `init` and `plan`
+(`data.buildInputs` in JSON). A possible input may be conditional.
+Keep database URLs private. If prerendering queries Postgres, the builder
+also needs network access. Prefer querying at request time.
+
 ## Environment
 
 Set these in the process environment. None of them are written to

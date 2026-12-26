@@ -1,5 +1,7 @@
 # Spike: Dokploy API for a Compose application
 
+For server selection and access errors, see the [remote placement follow-up](dokploy-remote-servers.md).
+
 | | |
 | --- | --- |
 | **Date** | 2026-12-16 |
