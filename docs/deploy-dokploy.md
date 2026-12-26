@@ -75,8 +75,28 @@ server with `server.one`. It must match the ID, have type `deploy` and be
   If authentication fails, verify `DOKPLOY_URL` and `DOKPLOY_API_KEY`.
 - For a 429, wait before retrying.
 
-Successful validation checks metadata only. Remote writes remain disabled
-and Epsylon never falls back to local deployment or moves existing resources.
+### Placement and recovery
+
+The web application, Postgres and the migration worker must share a Dokploy
+environment, a deployment server and the private `dokploy-network`. The key
+needs read access to the project and each saved resource, and permission to
+create or update the services. On a local deployment the create requests omit
+`serverId`. The remote path sends the same explicit ID for all three resources.
+Only the isolated test harness exercises remote writes. Cloud and self-hosted
+remote deployment each require separate live verification before release.
+
+On each attempt, `deploy` checks `composeId`, `postgresId` and `migrationId`
+before the first write, including a retry after partial creation. Keep these
+IDs in `epsylon.yaml`. Each new ID is saved before configuration continues.
+The web rollout waits for a successful migration. If a migration fails, inspect
+the migration deployment, correct the cause and retry `epsylon deploy --wait`.
+
+If a resource is missing or its placement differs or cannot be verified,
+check the named ID in the Dokploy project, restore access and confirm
+`DOKPLOY_ENVIRONMENT_ID` and `target.dokploy.serverId`. Restore the original
+selection before retrying. Clearing IDs can create duplicate resources or an
+empty database. Moving servers requires a separate data migration. Epsylon
+never relocates resources or falls back to local deployment.
 
 ## Before the first deploy
 
@@ -240,9 +260,22 @@ screen and the command.
 `status`, `--probe`, `--drift` and `--strict` work as in the
 [Coolify guide](deploy.md#status), with these differences:
 
-- `--probe` compares the hostname with the address of `DOKPLOY_URL`, which is
-  the machine that runs the applications. If a proxy or a CDN stands in front
-  of Dokploy, the probe does not see the real server.
+- `status` reads the live placement, including on Cloud. With `--json`,
+  `data.placements` lists each saved resource with `expectedServerId` and
+  `observedServerId`. An explicit `null` means local. An absent observed ID
+  means unknown. `unverifiable` explains missing or inaccessible metadata.
+- `--probe` compares public DNS with the web server's live `ipAddress` from
+  `server.one`, even when the manifest selects a different server. It uses
+  the API hostname only for verified local placement. HTTPS and certificate
+  checks always use the public hostname. With unavailable metadata,
+  `data.probe.server.source` is `unavailable` and the probe exits 1 with
+  `PROBE_FAILED`. A private address, CDN, proxy or separate ingress can also
+  cause a mismatch. Verify the public ingress before changing DNS.
+- `--drift` reports `server-mismatch` for each application, database or
+  migration worker on a different server. It exits 0 by default. With
+  `--strict`, confirmed differences exit 1 with `DRIFT_DETECTED`.
+  `data.drift.skipped` lists unverifiable checks. A skipped check alone
+  does not trigger strict mode.
 - Failures in a row are counted from the last ten runs, all that Dokploy keeps.
 - `--drift` does not see another service that took your hostname.
 

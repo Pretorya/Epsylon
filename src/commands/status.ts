@@ -97,13 +97,21 @@ export async function runStatus(
     }
     const target = createTarget(manifest, { fetch: deps.fetch });
     const input = { cwd, manifest, env };
-    const application = await target.status(input);
+    const application = await target.status(input, { drift: options.drift === true });
     const last = await target.lastDeployment(input, application.serviceUuid);
     const crons = await target.cronTasks(input, application.serviceUuid);
     const database = await target.database(input);
     const backup = await target.backup(input);
     const drift = options.drift === true ? await target.drift(input) : undefined;
     const driftFailed = options.strict === true && drift !== undefined && drift.items.length > 0;
+    const driftError =
+      driftFailed && drift
+        ? driftMessage(
+            drift.items.length,
+            host.label,
+            drift.items.some((item) => item.kind === "server-mismatch"),
+          )
+        : undefined;
     let probe: ProbeResult | undefined;
     if (options.probe !== undefined && options.probe !== false) {
       const hostname =
@@ -140,6 +148,7 @@ export async function runStatus(
         database: database === null ? null : { ...database },
         backup: backup === null ? null : (JSON.parse(JSON.stringify(backup)) as JsonObject),
       };
+      if (application.placements) data.placements = application.placements.map((p) => ({ ...p }));
       if (probe !== undefined) {
         data.probe = JSON.parse(JSON.stringify(probe)) as JsonObject;
       }
@@ -153,9 +162,7 @@ export async function runStatus(
         ...(probeFailed && probe !== undefined
           ? [{ code: PROBE_FAILED, message: probeMessage(probe) }]
           : []),
-        ...(driftFailed && drift !== undefined
-          ? [{ code: DRIFT_DETECTED, message: driftMessage(drift.items.length, host.label) }]
-          : []),
+        ...(driftError ? [{ code: DRIFT_DETECTED, message: driftError }] : []),
       ];
       writeJsonEnvelope(io, {
         command: "status",
@@ -165,6 +172,16 @@ export async function runStatus(
       });
     } else {
       io.writeOut(`${host.label} application ${application.serviceUuid}.\n`);
+      for (const p of application.placements ?? []) {
+        if (!drift && p.observedServerId === null && !p.unverifiable && p.expectedServerId === null)
+          continue;
+        const observed =
+          p.observedServerId === undefined ? "unknown" : (p.observedServerId ?? "local");
+        const expected = drift ? `, expected ${p.expectedServerId ?? "local"}` : "";
+        io.writeOut(
+          `Placement of ${p.resource} ${p.id}: ${observed}${expected}.${p.unverifiable ? ` Unverifiable. ${p.unverifiable}` : ""}\n`,
+        );
+      }
       io.writeOut(
         `Domains: ${application.domains.length === 0 ? "none" : application.domains.join(", ")}\n`,
       );
@@ -199,9 +216,7 @@ export async function runStatus(
         for (const reason of drift.skipped) {
           io.writeOut(`  skipped ${reason}\n`);
         }
-        if (driftFailed) {
-          io.writeErr(`${driftMessage(drift.items.length, host.label)}\n`);
-        }
+        if (driftError) io.writeErr(`${driftError}\n`);
       }
     }
     return probeFailed || driftFailed ? EXIT_ERROR : EXIT_SUCCESS;
@@ -237,7 +252,9 @@ function firstHost(domains: readonly string[]): string | null {
 
 function probeMessage(probe: ProbeResult): string {
   const reasons: string[] = [];
-  if (!probe.pointsToServer) {
+  if (probe.server.source === "unavailable")
+    reasons.push(probe.server.note ?? "server address unverifiable");
+  else if (!probe.pointsToServer) {
     reasons.push(
       probe.addresses.length === 0
         ? `${probe.hostname} has no A or AAAA record`
@@ -256,7 +273,9 @@ function probeMessage(probe: ProbeResult): string {
   return `${probe.hostname} is not ready: ${reasons.join("; ")}.`;
 }
 
-function driftMessage(count: number, hostLabel: string): string {
+function driftMessage(count: number, hostLabel: string, placement: boolean): string {
+  if (placement)
+    return `Server placement differs from epsylon.yaml on ${hostLabel}. Check the saved IDs and restore the original selection or migrate separately.`;
   return `${count} ${count === 1 ? "difference" : "differences"} between epsylon.yaml and ${hostLabel}. Run epsylon deploy to apply the manifest, or update epsylon.yaml.`;
 }
 

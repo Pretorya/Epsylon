@@ -90,10 +90,7 @@ export function rejectUnsafeValues(values: readonly EnvValue[]): void {
 }
 
 /** ADR-0015. Only an explicit manifest ID can select a remote deployment server. */
-export async function selectServer(
-  client: DokployClient,
-  id: string | null | undefined,
-): Promise<string | null> {
+export async function selectServer(client: DokployClient, id: string | null | undefined) {
   const cloud = await client.isCloud();
   const required = cloud || (await client.remoteServersOnly());
   if (id == null) {
@@ -103,7 +100,7 @@ export async function selectServer(
         `${mode} requires a server. Set target.dokploy.serverId in epsylon.yaml to the quoted ID of an existing active deployment server.`,
       );
     }
-    return null;
+    return { serverId: null, cloud };
   }
   const server = await client.deploymentServer(id);
   if (server?.id !== id)
@@ -118,7 +115,7 @@ export async function selectServer(
     throw new DeployPrerequisiteError(
       "The deployment server must be active. Check its status in Dokploy and target.dokploy.serverId before retrying.",
     );
-  return id;
+  return { serverId: id, cloud };
 }
 
 /** The environment to create the application in: the one asked for, or the only project's default. */

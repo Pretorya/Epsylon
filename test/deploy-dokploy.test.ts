@@ -9,6 +9,7 @@ import { readManifestFile, writeManifestFile } from "../src/manifest/document.js
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { createTarget } from "../src/targets/create.js";
 import { readEnvText } from "../src/targets/dokploy/env-text.js";
+import { DokployTarget, type DokployTargetOptions } from "../src/targets/dokploy/index.js";
 
 const KEY = "dokploy-api-key";
 const SECRET = "hunter2";
@@ -17,6 +18,8 @@ const HOST = "shop.example.com";
 const COMPOSE = "12e5";
 const POSTGRES = "-pg_1";
 const DESTINATION = "dest_1";
+const WORKLOAD_IP = "198.51.100.15";
+const API_IP = "203.0.113.7";
 /** Every field `backup.update` asks for (seen on v0.31.12). */
 const BACKUP_FIELDS = [
   "backupId",
@@ -48,9 +51,18 @@ interface Deployment {
 /** A Dokploy that keeps its state, with the behaviour seen in docs/spikes/dokploy-api.md. */
 class FakeDokploy {
   calls: Call[] = [];
+  verifiedRemoteModes: NonNullable<DokployTargetOptions["verifiedRemoteModes"]> = [];
+  publicIp = API_IP;
+  dns: string[] = [];
+  https: string[] = [];
+  onCall?: (call: Call) => void;
+  createdPlacement: Partial<
+    Record<"database" | "migration" | "application", Record<string, unknown>>
+  > = {};
   cloud: unknown = false;
   settings: unknown = { remoteServersOnly: false, monitoringToken: SECRET };
   server: Record<string, unknown> = {
+    ipAddress: WORKLOAD_IP,
     serverId: "srv_1",
     serverStatus: "active",
     serverType: "deploy",
@@ -89,6 +101,7 @@ class FakeDokploy {
       body: init?.body === undefined ? {} : JSON.parse(String(init.body)),
     };
     this.calls.push(call);
+    this.onCall?.(call);
     if (new Headers(init?.headers).get("x-api-key") !== this.apiKey) {
       return Response.json({ message: "Unauthorized" }, { status: 401 });
     }
@@ -116,7 +129,8 @@ class FakeDokploy {
         composeId: "worker",
         appName: "migration-abc",
         env: null,
-        serverId: null,
+        serverId: body.serverId ?? null,
+        ...this.createdPlacement.migration,
       };
       return Response.json(this.migration);
     }
@@ -157,7 +171,8 @@ class FakeDokploy {
           appName: `${String(body.appName)}-a1b2c3`,
           env: null,
           createEnvFile: true,
-          serverId: null,
+          serverId: body.serverId ?? null,
+          ...this.createdPlacement.application,
         };
         return Response.json(this.compose);
       case "postgres.create":
@@ -167,7 +182,8 @@ class FakeDokploy {
           appName: `${String(body.appName)}-d4e5f6`,
           applicationStatus: "idle",
           externalPort: null,
-          serverId: null,
+          serverId: body.serverId ?? null,
+          ...this.createdPlacement.database,
         };
         return Response.json(this.postgres);
       case "postgres.one":
@@ -413,6 +429,209 @@ describe("Dokploy deployment server selection (#213)", () => {
   });
 });
 
+function remoteProject() {
+  const manifest = postgresManifest();
+  manifest.database.migrations = "prisma";
+  manifest.target = { dokploy: { apiUrl: null, composeId: null, serverId: "srv_1" } };
+  dokploy.verifiedRemoteModes = [dokploy.cloud ? "cloud" : "self-hosted"];
+  dokploy.publicIp = WORKLOAD_IP;
+  return project(manifest);
+}
+
+describe("Dokploy workload placement (#214)", () => {
+  it.each([
+    [true, false],
+    [false, true],
+    [false, false],
+  ])(
+    "keeps all services together and gates web updates on migrations (cloud=%s, remoteOnly=%s)",
+    async (cloud, remoteServersOnly) => {
+      dokploy.cloud = cloud;
+      dokploy.settings = { remoteServersOnly };
+      dokploy.projects = 2;
+      const cwd = await remoteProject();
+      const path = join(cwd, "epsylon.yaml");
+      const saved: unknown[] = [];
+      dokploy.onCall = ({ procedure }) => {
+        if (["postgres.deploy", "compose.update"].includes(procedure))
+          saved.push(readManifestFile(path).target.dokploy);
+      };
+      const first = await deploy(
+        cwd,
+        { wait: true, json: true },
+        { DOKPLOY_ENVIRONMENT_ID: "env-2" },
+      );
+      expect(first.code, first.stdout).toBe(0);
+      const creates = dokploy.calls.filter(
+        (c) => c.procedure === "compose.create" || c.procedure === "postgres.create",
+      );
+      expect(creates.map((c) => c.procedure)).toEqual([
+        "postgres.create",
+        "compose.create",
+        "compose.create",
+      ]);
+      for (const call of creates)
+        expect(call.body).toMatchObject({ environmentId: "env-2", serverId: "srv_1" });
+      expect(saved).toMatchObject([
+        { postgresId: POSTGRES },
+        { postgresId: POSTGRES, migrationId: "worker" },
+        { postgresId: POSTGRES, migrationId: "worker", composeId: COMPOSE, serverId: "srv_1" },
+      ]);
+      expect(readEnvText(String(dokploy.migration?.env)).get("DATABASE_URL")).toBe(
+        variables().get("DATABASE_URL"),
+      );
+      expect(variables().get("DATABASE_URL")).toContain(String(dokploy.postgres?.appName));
+      dokploy.calls = [];
+      const again = await deploy(cwd, { wait: true, json: true });
+      expect(again.code, again.stdout).toBe(0);
+      expect(dokploy.procedures("POST")).not.toContain("compose.create");
+      expect(dokploy.procedures("POST")).not.toContain("postgres.create");
+      expect(
+        dokploy.calls.filter((c) => c.procedure === "compose.deploy").map((c) => c.body.composeId),
+      ).toEqual(["worker", COMPOSE]);
+      const beforeWrites = dokploy.calls.slice(
+        0,
+        dokploy.calls.findIndex((c) => c.method === "POST"),
+      );
+      expect(
+        beforeWrites.filter((c) => c.procedure === "compose.one").map((c) => c.query.composeId),
+      ).toEqual([COMPOSE, "worker"]);
+      expect(beforeWrites.some((c) => c.procedure === "postgres.one")).toBe(true);
+      dokploy.calls = [];
+      dokploy.finalStatus = "error";
+      const failed = await deploy(cwd, { wait: true, json: true });
+      expect(failed.code).toBe(1);
+      expect(failed.stdout).toContain("Database migration failed");
+      expect(
+        dokploy.calls.filter((c) => c.procedure === "compose.deploy").map((c) => c.body.composeId),
+      ).toEqual(["worker"]);
+      const log =
+        first.stdout + again.stdout + failed.stdout + failed.stderr + readFileSync(path, "utf8");
+      for (const secret of [SECRET, KEY, databasePassword(), "postgres://"])
+        expect(log).not.toContain(secret);
+    },
+  );
+
+  it.each([
+    ["compose", "composeId", { serverId: "other" }],
+    ["postgres", "postgresId", { serverId: null }],
+    ["migration", "migrationId", { serverId: undefined }],
+    ["compose", "composeId", { serverId: "" }],
+    ["migration", "migrationId", { serverId: 42 }],
+    ["postgres", "postgresId", { serverId: "not/an/id" }],
+    ["migration", "migrationId", { environmentId: "env-2" }],
+    ["postgres", "postgresId", { environmentId: undefined }],
+    ["compose", "composeId", { composeId: "other" }],
+    ["compose", "composeId", { environmentId: "hidden" }],
+    ["compose", "composeId", null],
+    ["postgres", "postgresId", null],
+    ["migration", "migrationId", null],
+  ] as const)(
+    "checks saved %s before restarting the database (case %#)",
+    async (resource, field, change) => {
+      const cwd = await remoteProject();
+      expect((await deploy(cwd, { wait: true })).code).toBe(0);
+      const path = join(cwd, "epsylon.yaml");
+      const before = readFileSync(path, "utf8");
+      dokploy.postgres = { ...dokploy.postgres, applicationStatus: "idle" };
+      dokploy[resource] = change === null ? null : { ...dokploy[resource], ...change };
+      dokploy.calls = [];
+      const result = await deploy(cwd, { wait: true, json: true });
+      expect(JSON.parse(result.stdout).errors).toMatchObject([
+        {
+          code: "DEPLOY_PREREQUISITE",
+          message: expect.stringContaining(`target.dokploy.${field}`),
+        },
+      ]);
+      expect(dokploy.procedures("POST")).toEqual([]);
+      expect(readFileSync(path, "utf8")).toBe(before);
+    },
+  );
+
+  it("checks a changed environment and a changed manifest server without moving a service", async () => {
+    const cwd = await remoteProject();
+    expect((await deploy(cwd, { wait: true })).code).toBe(0);
+    dokploy.calls = [];
+    dokploy.projects = 2;
+    expect((await deploy(cwd, {}, { DOKPLOY_ENVIRONMENT_ID: "env-2" })).stderr).toContain(
+      "target.dokploy.composeId",
+    );
+    const path = join(cwd, "epsylon.yaml");
+    const manifest = readManifestFile(path);
+    if (manifest.target.dokploy) manifest.target.dokploy.serverId = "srv_2";
+    dokploy.server.serverId = "srv_2";
+    writeManifestFile(path, manifest);
+    expect((await deploy(cwd, {})).stderr).toContain("migrate separately");
+    expect(dokploy.procedures("POST")).toEqual([]);
+  });
+
+  it.each([
+    ["database", "postgresId", "postgres.create"],
+    ["migration", "migrationId", "compose.create"],
+    ["application", "composeId", "compose.create"],
+  ] as const)(
+    "stops immediately on a misplaced new %s and records its ID for recovery",
+    async (resource, field, procedure) => {
+      const cwd = await remoteProject();
+      dokploy.createdPlacement[resource] = { serverId: "wrong" };
+      const result = await deploy(cwd, { wait: true, json: true });
+      expect(result.code).toBe(1);
+      expect(result.stdout).toContain(`target.dokploy.${field}`);
+      expect(dokploy.procedures("POST").at(-1)).toBe(procedure);
+      expect(readManifestFile(join(cwd, "epsylon.yaml")).target.dokploy?.[field]).toBeTruthy();
+      dokploy.calls = [];
+      expect((await deploy(cwd, {})).code).toBe(1);
+      expect(dokploy.procedures("POST")).toEqual([]);
+    },
+  );
+
+  it("never duplicates a creation whose response contained an ID but lacked other fields", async () => {
+    const cwd = await remoteProject();
+    dokploy.createdPlacement.database = { databasePassword: null };
+    const result = await deploy(cwd, { wait: true });
+    expect(result.code).toBe(1);
+    expect(readManifestFile(join(cwd, "epsylon.yaml")).target.dokploy?.postgresId).toBe(POSTGRES);
+    expect(dokploy.procedures("POST")).toEqual(["postgres.create"]);
+    dokploy.calls = [];
+    const retry = await deploy(cwd, { wait: true });
+    expect(retry.stderr).toContain("target.dokploy.postgresId");
+    expect(dokploy.procedures("POST")).toEqual([]);
+  });
+
+  it("checks disabled workers before any local change and never assumes missing placement means local", async () => {
+    const manifest = postgresManifest();
+    manifest.database.migrations = "prisma";
+    const cwd = await project(manifest);
+    expect((await deploy(cwd, { wait: true })).code).toBe(0);
+    const path = join(cwd, "epsylon.yaml");
+    const saved = readManifestFile(path);
+    saved.database.migrations = null;
+    writeManifestFile(path, saved);
+    delete dokploy.migration?.serverId;
+    dokploy.calls = [];
+    expect((await deploy(cwd, {})).stderr).toContain("target.dokploy.migrationId");
+    expect(dokploy.procedures("POST")).toEqual([]);
+  });
+
+  it("redacts remote error bodies and stops before writes on inaccessible saved IDs", async () => {
+    const cwd = await remoteProject();
+    await deploy(cwd, { wait: true });
+    dokploy.calls = [];
+    dokploy.failures.set("postgres.one", { status: 403, body: { message: SECRET } });
+    const denied = await deploy(cwd, { json: true });
+    expect(denied.stdout).toContain("target.dokploy.postgresId");
+    expect(denied.stdout).not.toContain(SECRET);
+    expect(dokploy.procedures("POST")).toEqual([]);
+  });
+
+  it("keeps the Cloud release gate independent of self-hosted verification", async () => {
+    const cwd = await remoteProject();
+    dokploy.cloud = true;
+    expect((await deploy(cwd, {})).stderr).toContain("Remote deployment is not enabled");
+    expect(dokploy.procedures("POST")).toEqual([]);
+  });
+});
+
 describe("epsylon deploy on Dokploy (#163)", () => {
   it("uses the nested app and migration Compose files in a workspace", async () => {
     const manifest = postgresManifest();
@@ -646,8 +865,10 @@ describe("epsylon deploy on Dokploy (#163)", () => {
     dokploy.failures.set("compose.saveEnvironment", {
       status: 400,
       body: {
-        message: "Input validation failed",
-        data: { zodError: { fieldErrors: { env: [`received ${SECRET}`] } } },
+        message: `Input validation failed: ${SECRET}`,
+        data: {
+          zodError: { fieldErrors: { env: [`received ${SECRET}`], [SECRET]: ["sensitive"] } },
+        },
       },
     });
     const cwd = await project();
@@ -1100,6 +1321,172 @@ describe("vercel.crons on Dokploy (#165)", () => {
   });
 });
 
+describe("Dokploy workload status (#215)", () => {
+  const options = { probe: true, drift: true, json: true, strict: true };
+  const env = { DOKPLOY_DOMAIN: HOST };
+
+  it.each([true, false])(
+    "probes only the live workload, keeps the public HTTPS name and reports all placements (cloud=%s)",
+    async (cloud) => {
+      dokploy.cloud = cloud;
+      const cwd = await remoteProject();
+      expect((await deploy(cwd, { wait: true })).code).toBe(0);
+      dokploy.calls = [];
+      const result = await status(cwd, options, env);
+      expect(result.code, result.stdout).toBe(0);
+      const { data } = JSON.parse(result.stdout);
+      expect(data.placements).toEqual(
+        ["application", "database", "migration"].map((resource, index) => ({
+          resource,
+          id: [COMPOSE, POSTGRES, "worker"][index],
+          expectedServerId: "srv_1",
+          observedServerId: "srv_1",
+        })),
+      );
+      expect(data.drift).toEqual({ items: [], skipped: [] });
+      expect(data.probe).toMatchObject({
+        hostname: HOST,
+        server: { source: "server", host: WORKLOAD_IP },
+        ok: true,
+      });
+      expect(dokploy.dns).toEqual([HOST, WORKLOAD_IP]);
+      expect(dokploy.https).toEqual([HOST]);
+      expect(dokploy.procedures().filter((p) => p === "server.one")).toHaveLength(1);
+      expect(dokploy.procedures()).not.toContain("settings.getWebServerSettings");
+      const human = await status(cwd, { probe: true });
+      expect(human.stdout).toContain(`Dokploy server ${WORKLOAD_IP}`);
+      expect(human.stdout).toContain("separate ingress");
+      dokploy.publicIp = API_IP;
+      const wrong = await status(cwd, options, env);
+      expect(wrong.code).toBe(1);
+      expect(JSON.parse(wrong.stdout)).toMatchObject({
+        errors: [{ code: "PROBE_FAILED" }],
+        data: { probe: { pointsToServer: false, https: { status: 200 } } },
+      });
+      expect(dokploy.procedures("POST")).toEqual([]);
+      for (const secret of [SECRET, KEY, databasePassword()])
+        expect(result.stdout + human.stdout + wrong.stdout).not.toContain(secret);
+    },
+  );
+
+  it("uses live placement during drift even when the manifest says local", async () => {
+    const cwd = await remoteProject();
+    await deploy(cwd, { wait: true });
+    const path = join(cwd, "epsylon.yaml");
+    const manifest = readManifestFile(path);
+    if (manifest.target.dokploy) delete manifest.target.dokploy.serverId;
+    writeManifestFile(path, manifest);
+    dokploy.calls = [];
+    const result = await status(cwd, options, env);
+    expect(result.code).toBe(1);
+    const { data, errors } = JSON.parse(result.stdout);
+    expect(errors).toMatchObject([
+      { code: "DRIFT_DETECTED", message: expect.stringContaining("migrate separately") },
+    ]);
+    expect(data.drift.items).toMatchObject(
+      [COMPOSE, POSTGRES, "worker"].map((item) => ({
+        kind: "server-mismatch",
+        item,
+        expectedServerId: null,
+        observedServerId: "srv_1",
+      })),
+    );
+    expect(data.probe.ok).toBe(true);
+    expect(dokploy.dns).not.toContain("dokploy.example.com");
+    const human = await status(cwd, { drift: true }, env);
+    expect(human.code).toBe(0);
+    expect(human.stdout).toContain(`database ${POSTGRES} expected local, observed srv_1`);
+    expect(dokploy.procedures("POST")).toEqual([]);
+  });
+
+  it("does not substitute the manifest server for another live server", async () => {
+    const cwd = await remoteProject();
+    await deploy(cwd, { wait: true });
+    dokploy.compose = { ...dokploy.compose, serverId: "actual" };
+    dokploy.server.serverId = "actual";
+    dokploy.server.ipAddress = "10.20.1.1";
+    dokploy.calls = [];
+    const result = await status(cwd, options, env);
+    const { data, errors } = JSON.parse(result.stdout);
+    expect(data.probe.server).toMatchObject({
+      host: "10.20.1.1",
+      note: expect.stringContaining("private address"),
+    });
+    expect(data.drift.items).toMatchObject([
+      { item: COMPOSE, expectedServerId: "srv_1", observedServerId: "actual" },
+    ]);
+    expect(errors.map((e: { code: string }) => e.code)).toEqual(["PROBE_FAILED", "DRIFT_DETECTED"]);
+    expect(dokploy.calls.find((c) => c.procedure === "server.one")?.query).toEqual({
+      serverId: "actual",
+    });
+  });
+
+  it.each(["no placement", "malformed", "no IP", "bad IP", "inaccessible", "wrong ID"])(
+    "reports unverifiable metadata without probing the control plane (%s)",
+    async (kind) => {
+      const cwd = await remoteProject();
+      await deploy(cwd, { wait: true });
+      if (kind === "no placement") delete dokploy.compose?.serverId;
+      if (kind === "malformed") dokploy.compose = { ...dokploy.compose, serverId: false };
+      if (kind === "no IP") delete dokploy.server.ipAddress;
+      if (kind === "bad IP") dokploy.server.ipAddress = "https://secret.example";
+      if (kind === "inaccessible")
+        dokploy.failures.set("server.one", { status: 403, body: { message: SECRET } });
+      if (kind === "wrong ID") dokploy.server.serverId = "other";
+      dokploy.calls = [];
+      const result = await status(cwd, options, env);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        errors: [{ code: "PROBE_FAILED" }],
+        data: {
+          probe: {
+            ok: false,
+            server: { source: "unavailable", addresses: [] },
+            https: { status: 200 },
+          },
+          drift: {
+            items: [],
+            skipped: expect.arrayContaining([expect.stringContaining("unverifiable")]),
+          },
+        },
+      });
+      expect(dokploy.dns).toEqual([HOST]);
+      expect(dokploy.https).toEqual([HOST]);
+      expect(result.stdout).not.toContain(SECRET);
+      expect(result.stdout).not.toContain("secret.example");
+      expect((await status(cwd, { drift: true, strict: true }, env)).code).toBe(0);
+      expect(dokploy.procedures("POST")).toEqual([]);
+    },
+  );
+
+  it("does not compare DNS to the API host when Cloud returns an inconsistent local null", async () => {
+    const cwd = await project();
+    await deploy(cwd, {});
+    dokploy.cloud = true;
+    const result = await status(cwd, options, env);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout).data.probe.server.source).toBe("unavailable");
+    expect(dokploy.dns).toEqual([HOST]);
+  });
+
+  it("preserves verifiable drift when a worker disappears and Postgres placement is unreadable", async () => {
+    const cwd = await remoteProject();
+    await deploy(cwd, { wait: true });
+    dokploy.migration = null;
+    delete dokploy.postgres?.serverId;
+    dokploy.compose = { ...dokploy.compose, serverId: null };
+    const result = await status(cwd, { drift: true, json: true }, env);
+    expect(result.code).toBe(0);
+    const { data } = JSON.parse(result.stdout);
+    expect(data.drift.items).toMatchObject([{ item: COMPOSE, observedServerId: null }]);
+    expect(data.drift.skipped).toEqual([
+      expect.stringContaining("database"),
+      expect.stringContaining("migration"),
+    ]);
+    expect(data.placements[1]).not.toHaveProperty("observedServerId");
+  });
+});
+
 describe("epsylon status --drift on Dokploy (#165)", () => {
   const env = { DOKPLOY_DOMAIN: HOST };
 
@@ -1322,6 +1709,14 @@ async function deploy(
   const output = capture();
   let now = 0;
   const code = await runDeploy({ cwd, ...options }, output.io, {
+    createTarget: (manifest, options) =>
+      dokploy.verifiedRemoteModes.length === 0
+        ? createTarget(manifest, options)
+        : new DokployTarget({
+            fetch: dokploy.fetch,
+            ...(options?.clock ? { clock: options.clock } : {}),
+            verifiedRemoteModes: dokploy.verifiedRemoteModes,
+          }),
     fetch: dokploy.fetch,
     env: { ...deployEnv(), ...env },
     clock: {
@@ -1344,11 +1739,17 @@ async function status(
     fetch: dokploy.fetch,
     env: { DOKPLOY_URL: "https://dokploy.example.com", DOKPLOY_API_KEY: KEY, ...env },
     probe: {
-      resolve: async () => ["203.0.113.7"],
-      https: async () => ({
-        status: 200,
-        certificate: { issuer: "Test", validTo: null, valid: true, error: null },
-      }),
+      resolve: async (name) => {
+        dokploy.dns.push(name);
+        return [name === HOST ? dokploy.publicIp : name === "dokploy.example.com" ? API_IP : name];
+      },
+      https: async (name) => {
+        dokploy.https.push(name);
+        return {
+          status: 200,
+          certificate: { issuer: "Test", validTo: null, valid: true, error: null },
+        };
+      },
     },
   });
   return { code, ...output.read() };

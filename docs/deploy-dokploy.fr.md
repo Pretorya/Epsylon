@@ -80,9 +80,31 @@ points suivants.
   `DOKPLOY_URL` et `DOKPLOY_API_KEY`.
 - Pour une erreur 429, attendez avant de réessayer.
 
-La validation porte uniquement sur les métadonnées. Les écritures distantes
-restent désactivées. Epsylon ne bascule jamais automatiquement en local et ne
-déplace aucune ressource existante.
+### Placement et reprise
+
+L’application web, Postgres et le service de migration doivent partager le
+même environnement Dokploy, le même serveur et le réseau privé `dokploy-network`.
+La clé doit permettre de lire le projet et les ressources enregistrées, et de
+créer ou mettre à jour les services. En local, les requêtes de création omettent
+`serverId`. À distance, les trois requêtes envoient le même identifiant explicite.
+Seuls les tests isolés exercent les écritures distantes. Leur activation exige
+une validation réelle distincte pour le Cloud et pour les serveurs distants
+auto-hébergés.
+
+À chaque tentative, y compris après une création partielle, `deploy` vérifie
+`composeId`, `postgresId` et `migrationId` avant la première écriture. Conservez
+ces identifiants dans `epsylon.yaml`. Chaque nouvel identifiant est enregistré
+avant de poursuivre la configuration. L’application web attend la réussite de
+la migration. En cas d’échec, consultez le déploiement du service de migration,
+corrigez la cause et relancez `epsylon deploy --wait`.
+
+Si une ressource manque ou si son placement diffère ou reste invérifiable,
+contrôlez l’identifiant indiqué dans le projet Dokploy, rétablissez les accès
+et vérifiez `DOKPLOY_ENVIRONMENT_ID` et `target.dokploy.serverId`. Rétablissez
+la sélection d’origine avant de réessayer. Effacer les identifiants peut créer
+des doublons ou une base vide. Un changement de serveur exige une migration
+des données distincte. Epsylon ne déplace aucune ressource et ne bascule
+jamais automatiquement en local.
 
 ## Avant le premier déploiement
 
@@ -254,9 +276,24 @@ donne l'écran et la commande.
 `status`, `--probe`, `--drift` et `--strict` fonctionnent comme dans le
 [guide Coolify](deploy.fr.md#status), avec ces différences :
 
-- `--probe` compare le nom d'hôte à l'adresse de `DOKPLOY_URL`, la machine qui
-  fait tourner les applications. Si un proxy ou un CDN est placé devant Dokploy,
-  la vérification ne voit pas le vrai serveur.
+- `status` lit le placement réel, y compris sur le Cloud. Avec `--json`,
+  `data.placements` liste chaque ressource enregistrée avec `expectedServerId`
+  et `observedServerId`. La valeur explicite `null` désigne la machine locale.
+  L’absence de l’identifiant observé indique un placement inconnu.
+  `unverifiable` explique les métadonnées manquantes ou inaccessibles.
+- `--probe` compare le DNS public à l’`ipAddress` du serveur web renvoyée par
+  `server.one`, même si le manifeste désigne un autre serveur. La sonde utilise
+  l’hôte de l’API uniquement si le placement local est confirmé. Les contrôles
+  HTTPS et du certificat utilisent toujours le nom public. Si les métadonnées
+  sont indisponibles, `data.probe.server.source` vaut `unavailable` et la sonde
+  sort avec le code 1 et `PROBE_FAILED`. Une adresse privée, un CDN, un proxy
+  ou un point d’entrée distinct peuvent aussi expliquer un écart. Vérifiez le
+  point d’entrée public avant de modifier le DNS.
+- `--drift` signale `server-mismatch` pour chaque application, base de données
+  ou service de migration sur un autre serveur. La commande sort avec le code
+  0 par défaut. Avec `--strict`, les écarts confirmés donnent le code 1 et
+  `DRIFT_DETECTED`. `data.drift.skipped` liste les contrôles invérifiables.
+  Un contrôle ignoré ne suffit pas à déclencher un échec en mode strict.
 - Les échecs d'affilée sont comptés sur les dix dernières exécutions, les seules
   que Dokploy garde.
 - `--drift` ne voit pas un autre service qui aurait pris votre nom d'hôte.
