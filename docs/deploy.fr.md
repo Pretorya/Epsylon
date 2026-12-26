@@ -38,6 +38,11 @@ epsylon deploy
 Chaque commande accepte `--json` (un seul objet JSON sur la sortie standard,
 sans texte autour) et `--cwd <chemin>`.
 
+Avec Dokploy, `target.dokploy.serverId: null` sélectionne la machine locale
+si l’instance auto-hébergée le permet. Un identifiant entre guillemets comme
+`"srv_eu_1"` permet de vérifier un serveur existant. Les déploiements distants
+restent désactivés. Voir le [choix du serveur Dokploy](deploy-dokploy.fr.md#choix-du-serveur).
+
 ## Ce que Coolify construit
 
 `deploy` n'envoie pas le fichier Compose. Il crée une application Coolify avec

@@ -7,7 +7,7 @@ import {
   type HostNames,
   requireRepository,
 } from "../inputs.js";
-import type { DokployEnvironment } from "./client.js";
+import type { DokployClient, DokployEnvironment } from "./client.js";
 
 export const DOKPLOY_API_KEY = "DOKPLOY_API_KEY";
 export const DOKPLOY_DOMAIN = "DOKPLOY_DOMAIN";
@@ -87,6 +87,38 @@ export function rejectUnsafeValues(values: readonly EnvValue[]): void {
       `The value of ${returns.join(", ")} contains a carriage return, which Dokploy would change. Use \\n line endings and deploy again.`,
     );
   }
+}
+
+/** ADR-0015. Only an explicit manifest ID can select a remote deployment server. */
+export async function selectServer(
+  client: DokployClient,
+  id: string | null | undefined,
+): Promise<string | null> {
+  const cloud = await client.isCloud();
+  const required = cloud || (await client.remoteServersOnly());
+  if (id == null) {
+    if (required) {
+      const mode = cloud ? "Dokploy Cloud" : "This remote-only Dokploy instance";
+      throw new DeployPrerequisiteError(
+        `${mode} requires a server. Set target.dokploy.serverId in epsylon.yaml to the quoted ID of an existing active deployment server.`,
+      );
+    }
+    return null;
+  }
+  const server = await client.deploymentServer(id);
+  if (server?.id !== id)
+    throw new DeployPrerequisiteError(
+      "Dokploy server.one did not return the requested server. Check target.dokploy.serverId and the key's access to this server.",
+    );
+  if (server.type !== "deploy")
+    throw new DeployPrerequisiteError(
+      "Choose a deployment server (serverType deploy) for target.dokploy.serverId in epsylon.yaml.",
+    );
+  if (server.status !== "active")
+    throw new DeployPrerequisiteError(
+      "The deployment server must be active. Check its status in Dokploy and target.dokploy.serverId before retrying.",
+    );
+  return id;
 }
 
 /** The environment to create the application in: the one asked for, or the only project's default. */

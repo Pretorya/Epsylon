@@ -673,12 +673,15 @@ describe("epsylon init --update", () => {
     writeFileSync(
       path,
       readFileSync(path, "utf8")
-        .replace("composeId: null", 'composeId: "12e5"')
+        .replace("composeId: null", 'composeId: "12e5"\n    serverId: "12e6" # deployment server')
         .replace("nextVersion: 15.1.0", "nextVersion: 14.0.0"),
     );
     const updated = await run("init", "--update", "--cwd", cwd);
     expect(updated.stdout).toContain("~ /stack/nextVersion 14.0.0 -> 15.1.0");
-    expect(readManifestFile(path).target).toEqual({ dokploy: { apiUrl: null, composeId: "12e5" } });
+    expect(readManifestFile(path).target).toEqual({
+      dokploy: { apiUrl: null, composeId: "12e5", serverId: "12e6" },
+    });
+    expect(readFileSync(path, "utf8")).toContain('serverId: "12e6" # deployment server');
   });
 
   it("removes a cron gone from vercel.json and reports it", async () => {
