@@ -39,6 +39,25 @@ afterEach(() => {
 });
 
 describe("epsylon plan", () => {
+  it("lists only Next.js revalidation evidence and clears obsolete ISR warnings (#211)", async () => {
+    const cwd = copyFixture("next-isr");
+    const path = join(cwd, "epsylon.yaml");
+    const guide = () => readFileSync(join(cwd, ".epsylon/MIGRATION.md"), "utf8");
+    expect((await run("init", "--cwd", cwd)).exitCode).toBe(0);
+    const evidence = ["src/app/page.tsx", "src/lib/feed.ts", "src/pages/articles.tsx"];
+    expect(readManifestFile(path).vercel.cache.isrSignals).toEqual(evidence);
+    expect((await run("plan", "--cwd", cwd)).exitCode).toBe(0);
+    for (const file of evidence) expect(guide()).toContain(file);
+    expect(guide()).not.toMatch(/public\/sw\.js|client\.tsx|profile\.tsx/);
+
+    for (const file of evidence) unlinkSync(join(cwd, file));
+    expect((await run("init", "--update", "--cwd", cwd)).exitCode).toBe(0);
+    expect(readManifestFile(path).vercel.cache.isrSignals).toEqual([]);
+    expect((await run("plan", "--cwd", cwd)).exitCode).toBe(0);
+    expect(guide()).toContain("No ISR signals were detected.");
+    expect(guide()).not.toContain("ISR signals:");
+  });
+
   it("refreshes the file name and runtime guidance across Next.js conventions (#189)", async () => {
     const cwd = copyFixture("next-postgres-vercel-minimal");
     const manifestPath = join(cwd, "epsylon.yaml");

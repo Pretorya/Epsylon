@@ -13,6 +13,7 @@ Package manager comes from the lockfile. `next` version comes from
 | --- | --- | --- | --- |
 | `next-postgres-vercel-minimal` | 15.1.0 | pnpm | In-scope stack: Next.js, Postgres, env names, empty Vercel project |
 | `next-edge-middleware` | 15.2.0 | npm | Edge route, middleware, `next/image`, ISR, redirects, headers and rewrites |
+| `next-isr` | 15.2.0 | npm | App and Pages Router ISR alongside SWR options and a public service worker |
 | `next-vercel-kv-blocking` | 15.0.0 | yarn | `@vercel/kv` (blocking) and `@vercel/analytics` (advisory), plus a cron |
 | `next-vercel-blob` | 15.1.0 | npm | `@vercel/blob` (blocking), to move to S3-compatible object storage |
 | `next-prisma` | 16.5.0 | npm and pnpm | Two lockfiles for manager selection. Compose tests each separately with a Prisma 6 postinstall and a live Postgres query |

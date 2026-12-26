@@ -1,5 +1,5 @@
-import { parse } from "@babel/parser";
 import { isFunction, matchesPattern, type Node, traverse } from "@babel/types";
+import { parseSource } from "./javascript.js";
 import { BUILD, scriptChain } from "./package-scripts.js";
 
 type Evidence = {
@@ -152,13 +152,8 @@ export function inspectSource(
   );
   if (!script && !validation && !text.includes(".env") && !(page && text.includes("prisma.")))
     return;
-  let ast: ReturnType<typeof parse>;
-  try {
-    ast = parse(text, {
-      sourceType: "unambiguous",
-      plugins: ["typescript", ...(/\.([jt]sx|js)$/.test(path) ? ["jsx" as const] : [])],
-    });
-  } catch {
+  const ast = parseSource(path, text);
+  if (!ast) {
     // Unsupported syntax should not break the existing inventory.
     for (const [, name] of text.matchAll(
       /(?:process|import\.meta)\.env(?:\.|\[['"])([A-Za-z_]\w*)/g,

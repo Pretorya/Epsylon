@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { type ManifestV1, MIDDLEWARE_FILE } from "../manifest/schema.js";
 import { listSourceFiles } from "./env-scan.js";
+import { hasIsr } from "./isr.js";
 
 export type VercelFragment = Pick<ManifestV1, "vercel">;
 
@@ -9,7 +10,6 @@ const BLOCKING_PACKAGES = new Set(["@vercel/blob", "@vercel/kv", "@vercel/postgr
 
 const EDGE_RUNTIME = /export\s+const\s+runtime\s*=\s*['"]edge['"]/;
 const NEXT_IMAGE = /from\s+['"]next\/image['"]|require\(\s*['"]next\/image['"]\s*\)/;
-const ISR_SIGNAL = /export\s+(?:const|let)\s+revalidate\b|\brevalidate\s*:/;
 const UNSTABLE_CACHE = /\bunstable_cache\b/;
 
 /**
@@ -18,10 +18,10 @@ const UNSTABLE_CACHE = /\bunstable_cache\b/;
  */
 export function detectVercel(cwd: string): VercelFragment {
   const config = readVercelConfig(cwd);
-  const sources = listSourceFiles(cwd).map((file) => ({
-    path: repoRelative(cwd, file),
-    text: readFileSync(file, "utf8"),
-  }));
+  const sources = listSourceFiles(cwd).flatMap((file) => {
+    const path = repoRelative(cwd, file);
+    return path.startsWith("public/") ? [] : [{ path, text: readFileSync(file, "utf8") }];
+  });
 
   const edgeRoutes = sources
     .filter((source) => EDGE_RUNTIME.test(source.text))
@@ -34,7 +34,7 @@ export function detectVercel(cwd: string): VercelFragment {
   const middleware = middlewareFiles.length > 0;
   const usesNextImage = sources.some((source) => NEXT_IMAGE.test(source.text));
   const isrSignals = sources
-    .filter((source) => ISR_SIGNAL.test(source.text))
+    .filter(({ path, text }) => hasIsr(path, text))
     .map((source) => source.path)
     .sort();
   const unstableCache = sources.some((source) => UNSTABLE_CACHE.test(source.text));
