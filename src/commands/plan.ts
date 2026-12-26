@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
 import { scanEnv } from "../detectors/env-scan.js";
-import { buildScriptWarning } from "../detectors/migrations.js";
+import { migrationMessage, migrationRisks } from "../detectors/migrations.js";
 import { generatePlanFiles } from "../generators/migration.js";
 import type { ProgramIO } from "../io.js";
 import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
@@ -44,8 +44,18 @@ export function runPlan(options: PlanOptions, io: ProgramIO): number {
 
   try {
     const manifest = readManifestFile(manifestPath);
-    const unsafe = buildScriptWarning(cwd);
-    if (unsafe) return fail(io, json, "PLAN_FAILED", unsafe);
+    const risks = migrationRisks(cwd);
+    if (risks.length) {
+      if (json)
+        writeJsonEnvelope(io, {
+          command: "plan",
+          status: "error",
+          data: { migrationRisks: risks },
+          errors: risks.map((risk) => ({ code: "PLAN_FAILED", message: migrationMessage(risk) })),
+        });
+      else for (const risk of risks) io.writeErr(`${migrationMessage(risk)}\n`);
+      return EXIT_ERROR;
+    }
     const diagnostics = buildDiagnostics(scanEnv(cwd).buildInputs, manifest);
     const files = generatePlanFiles(manifest);
     const outputs: string[] = [];

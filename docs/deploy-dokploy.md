@@ -61,6 +61,12 @@ it into the build layers. The final image does not contain it.
 
 ## Migrations and build secrets
 
+The same [workspace generation](deploy.md#shared-prisma-clients)
+and [migration checks](deploy.md#schema-migrations) apply on Dokploy.
+Check `stack.prismaGenerators` after `init --update`. Resolve any
+`data.migrationRisks` before building. A wrapper that silently skips
+migrations when credentials are missing must fail in the deployment job.
+
 With managed Postgres, review `database.migrations` after `init` or
 `init --update`. Choose `prisma`, `drizzle`, a command such as
 `["node", "scripts/migrate.mjs"]` or `null` to skip. Move migrations out

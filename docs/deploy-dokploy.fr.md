@@ -62,6 +62,11 @@ prendrait dans les couches de build. L'image finale ne le contient pas.
 
 ## Migrations et secrets de build
 
+Les mêmes contrôles de génération Prisma et de migration s’appliquent
+sur Dokploy. Vérifiez `stack.prismaGenerators` après `init --update` et
+traitez les risques signalés dans `data.migrationRisks` avant le build.
+Un script de migration doit échouer si les identifiants manquent.
+
 Avec Postgres géré, vérifiez `database.migrations` après `init` ou
 `init --update`. Choisissez `prisma`, `drizzle`, une commande comme
 `["node", "scripts/migrate.mjs"]` ou `null` pour désactiver les migrations.

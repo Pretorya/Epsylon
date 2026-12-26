@@ -427,7 +427,10 @@ function advisoryGuidance(packageName: string): string {
 
 function migrationSection(manifest: ManifestV1): string {
   const tool = manifest.database.migrations;
-  if (tool === undefined) return "";
+  if (!manifest.database.postgres.detected) return "";
+  const review =
+    'Review custom migration scripts before deployment. Remove them from install and build hooks, including nested package scripts. Keep `prisma generate` in the build. For managed Postgres, set `database.migrations` to a reviewed argument list such as `["node", "scripts/migrate.mjs"]`. Use an executable available in the dependency stage. Read `DATABASE_URL` at runtime and exit nonzero if it is missing or the migration fails. Never include credentials, a schema push or a reset. Run `epsylon plan` again, commit the generated files and use `epsylon deploy --wait`.';
+  if (tool === undefined) return `## Schema migrations\n\n${review}\n\n`;
   const command =
     tool === "prisma"
       ? "prisma migrate deploy"
@@ -441,6 +444,8 @@ function migrationSection(manifest: ManifestV1): string {
   return `## Schema migrations
 
 ${action}
+
+${review}
 
 **Importing an existing database?** The dump in "Copy the data" already includes the schema. Set \`database.migrations: null\`, run \`epsylon plan\`, commit and deploy to provision an empty database. Keep traffic on the old site. Restore the dump including the migration history before enabling migrations. Check the history against the repository, restore your migration setting, plan, commit and deploy again to apply only pending changes. Never restore the full dump over migrated tables.
 

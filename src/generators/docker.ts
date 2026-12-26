@@ -164,6 +164,11 @@ export function generateDockerfile(manifest: ManifestV1): string {
   const builder = workspace
     ? "FROM deps AS builder"
     : `FROM base AS builder\n${tool}COPY --from=deps /app/node_modules ./node_modules\n${copy}`;
+  const generate = workspace
+    ? (stack.prismaGenerators ?? [])
+        .map((dir) => `RUN pnpm --dir ./${dir} exec prisma generate\n`)
+        .join("")
+    : "";
   const build = workspace
     ? `pnpm --filter '{./${manifest.project.root}}...' run build`
     : recipe.build;
@@ -198,7 +203,7 @@ WORKDIR /app
 FROM base AS deps
 ${tool}${dependencies}
 RUN ${recipe.install}
-${migrator}
+${generate}${migrator}
 ${builder}
 RUN mkdir -p ${prefix}public
 ENV NEXT_TELEMETRY_DISABLED=1

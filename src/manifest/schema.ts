@@ -77,6 +77,12 @@ const stackSchema = z.strictObject({
     description:
       "Files and directories the install needs besides package.json and the lockfile, such as pnpm-workspace.yaml.",
   }),
+  prismaGenerators: z
+    .array(z.string().regex(/^\w[\w.@-]*(?:\/[\w@-][\w.@-]*)*$/))
+    .optional()
+    .meta({
+      description: "Workspace package directories that need prisma generate after installation.",
+    }),
 });
 
 const databaseSchema = z

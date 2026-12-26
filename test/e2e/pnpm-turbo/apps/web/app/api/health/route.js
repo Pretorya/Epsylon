@@ -1,15 +1,14 @@
+import { connect } from "@example/database";
 import { message } from "@example/shared";
-import pg from "pg";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
-  await client.connect();
+  const client = connect(process.env.DATABASE_URL);
   try {
-    await client.query("SELECT 1");
+    await client.$queryRaw`SELECT 1`;
     return new Response(message);
   } finally {
-    await client.end();
+    await client.$disconnect();
   }
 }

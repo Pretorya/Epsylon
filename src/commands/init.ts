@@ -5,7 +5,7 @@ import { inspectDatabase } from "../detectors/database.js";
 import { scanEnv } from "../detectors/env-scan.js";
 import { detectEnvironment } from "../detectors/environment.js";
 import { mergeFragments } from "../detectors/merge.js";
-import { buildScriptWarning, migrationTools } from "../detectors/migrations.js";
+import { migrationMessage, migrationRisks, migrationTools } from "../detectors/migrations.js";
 import {
   detectStack,
   toolchainInput,
@@ -126,10 +126,13 @@ export function runInit(options: InitOptions, io: ProgramIO): number {
     );
     writeManifestFile(filePath, manifest);
     const warnings = detectionWarnings(cwd, manifest, unsupported, tools);
+    const risks = migrationRisks(cwd);
+    warnings.push(...risks.map(migrationMessage));
     const diagnostics = buildDiagnostics(buildInputs, manifest);
     warnings.push(...buildMessages(diagnostics));
     if (json) {
       const data: JsonObject = { manifestPath };
+      if (risks.length) data.migrationRisks = risks;
       if (diagnostics.length) data.buildInputs = diagnostics;
       if (warnings.length > 0) {
         data.warnings = warnings;
@@ -206,6 +209,8 @@ function runUpdate(
     }
 
     const warnings = detectionWarnings(cwd, parsed.data, unsupported, tools);
+    const risks = migrationRisks(cwd);
+    warnings.push(...risks.map(migrationMessage));
     const diagnostics = buildDiagnostics(buildInputs, parsed.data);
     warnings.push(...buildMessages(diagnostics));
     if (!previous.detected && parsed.data.database.postgres.detected) {
@@ -228,6 +233,7 @@ function runUpdate(
         updated: pending && !dryRun,
         dryRun,
         ...(diagnostics.length ? { buildInputs: diagnostics } : {}),
+        ...(risks.length ? { migrationRisks: risks } : {}),
         changes: update.changes.map(changeToJson),
         kept: update.kept.map((item: ManifestKept) => ({ path: item.path, item: item.item })),
       };
@@ -423,8 +429,6 @@ function detectionWarnings(
     warnings.push(
       `${unsupported.join(" and ")} detected. This database is not supported by Epsylon. Managed Postgres and automatic migrations are disabled. Keep database.postgres.detected false and configure the database separately.`,
     );
-  const unsafe = buildScriptWarning(cwd);
-  if (unsafe) warnings.push(unsafe);
   if (
     manifest.database.postgres.detected &&
     manifest.database.migrations === undefined &&

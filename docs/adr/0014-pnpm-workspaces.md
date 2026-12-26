@@ -5,7 +5,7 @@
 | **Status** | Accepted |
 | **Date** | 2026-12-25 |
 | **Amends** | [ADR-0002](./0002-manifest-and-epsylon-yaml.md), [ADR-0004](./0004-manifest-v1-and-init.md), [ADR-0010](./0010-init-update-manifest-merge.md), [ADR-0012](./0012-dokploy-as-a-second-host.md) |
-| **Issue** | #191 |
+| **Issues** | #191, #208 |
 
 ## Context
 
@@ -43,6 +43,18 @@ at its root. The image does not require the root build script or build every app
 The wider context includes all workspace sources. Keep credentials outside
 the repository and exclude local files with a root `.dockerignore`.
 Changes to shared sources may invalidate the install layer.
+
+For [shared Prisma clients](../spikes/migrations-workspaces-0.7.md),
+`init` follows explicit `workspace:` dependencies from the selected app.
+It records package directories in optional `stack.prismaGenerators` and
+refreshes that list on `init --update`. The Prisma CLI must be declared
+by the package or workspace root. Look for a client generator in
+`prisma/schema.prisma` or `schema.prisma`. Skip generation covered by
+recognised lifecycle hooks. After the frozen install, run the local
+`prisma generate` from each remaining package before the builder and
+migrator stages. Prisma resolves the package configuration, multi-file
+schema and output directory. This step receives no build secrets and
+never applies migrations.
 
 Set `output: "standalone"` and point [Next.js outputFileTracingRoot](https://nextjs.org/docs/app/api-reference/config/next-config-js/output)
 at the absolute workspace root. Copy the full standalone tree, place public

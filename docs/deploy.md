@@ -86,6 +86,16 @@ Add any custom schema paths or modules imported by the config to
 `stack.installFiles`. Move database changes out of install and build scripts
 before running `plan`.
 
+### Shared Prisma clients
+
+In a pnpm workspace, run `init --update` from the selected app. Check
+`stack.prismaGenerators` for shared packages that need client generation.
+Epsylon follows direct and transitive `workspace:` links and runs the local
+Prisma CLI in each detected package after installation. Keep the schema,
+config and generator dependencies in Git. Generation must work without
+database access or build secrets. For nonstandard schemas, define a package
+hook that runs `prisma generate` with the appropriate options.
+
 ### Build arguments
 
 Non-secret `NEXT_PUBLIC_*` variables in the manifest are passed as build
@@ -330,7 +340,12 @@ migrations. Explicit `null` survives detection.
 
 Replace `prisma migrate deploy && next build` with `next build`. Keep any
 `prisma generate` step. Recognised database changes in the install or build
-chain block `plan` and `deploy`. Check custom scripts yourself.
+chain block `plan` and `deploy`. Inspect the script path in the warning
+or `data.migrationRisks` from `init --json` or `plan --json`. A conditional
+wrapper can skip migrations and still exit successfully. Resolve unknown
+references, then move the reviewed command into `database.migrations`.
+Make it fail if the connection is missing. Epsylon never copies a custom
+command automatically. Review dynamic imports and shell expressions by hand.
 
 Disable existing Git deployment hooks before pushing. Run `epsylon plan`,
 commit and push the generated files, including
