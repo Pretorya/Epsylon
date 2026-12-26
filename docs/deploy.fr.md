@@ -89,6 +89,17 @@ dépendances. Ajoutez les chemins de schéma personnalisés et les modules impor
 par la configuration à `stack.installFiles`. Retirez les migrations des scripts
 d’installation et de build avant de lancer `plan`.
 
+### Clients Prisma partagés
+
+Dans un workspace pnpm, lancez `init --update` depuis l’application choisie.
+Vérifiez les paquets partagés dans `stack.prismaGenerators`. Epsylon suit
+les dépendances `workspace:` directes et transitives et lance la CLI Prisma
+locale dans chaque paquet détecté après l’installation. Versionnez le schéma,
+la configuration et les dépendances du générateur. La génération doit
+fonctionner sans connexion à la base ni secret de build. Si le schéma est
+ailleurs, ajoutez au paquet un script d’installation qui lance
+`prisma generate` avec les options adaptées.
+
 ### Arguments de build
 
 Les variables `NEXT_PUBLIC_*` non secrètes du manifeste sont passées comme
@@ -349,8 +360,14 @@ un choix explicite de `null`.
 
 Remplacez `prisma migrate deploy && next build` par `next build`. Conservez
 `prisma generate`. Les changements de schéma reconnus dans les scripts
-d’installation ou de build bloquent `plan` et `deploy`. Vérifiez aussi
-les scripts personnalisés.
+d’installation ou de build bloquent `plan` et `deploy`. Consultez le chemin
+du script dans l’avertissement ou dans `data.migrationRisks` avec
+`init --json` ou `plan --json`. Un script conditionnel peut ignorer les
+migrations et réussir quand même. Résolvez les références inconnues, puis
+placez la commande vérifiée dans `database.migrations`. Faites-la échouer
+si la connexion manque. Epsylon ne copie jamais automatiquement une commande
+personnalisée. Vérifiez manuellement les imports dynamiques et les commandes
+shell complexes.
 
 Désactivez les déclencheurs Git existants avant de pousser le code. Lancez
 `epsylon plan`, versionnez et poussez les fichiers générés, dont

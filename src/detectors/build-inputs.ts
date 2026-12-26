@@ -1,6 +1,6 @@
 import { parse } from "@babel/parser";
 import { isFunction, matchesPattern, type Node, traverse } from "@babel/types";
-import { packageScripts } from "./migrations.js";
+import { BUILD, scriptChain } from "./package-scripts.js";
 
 type Evidence = {
   source: string;
@@ -22,20 +22,9 @@ function record(inputs: BuildInputs, name: string, evidence: Evidence) {
 
 /** Match only files found by the normal source walk. Never open a path from a shell command. */
 export function buildScripts(cwd: string, inputs: BuildInputs) {
-  const scripts = packageScripts(cwd);
   const files = new Set<string>();
-  const pending = new Set(["prebuild", "build", "postbuild"]);
-  for (const script of pending) {
-    const command = scripts.get(script);
-    if (!command) continue;
+  for (const { name: script, command } of scriptChain(cwd, BUILD)) {
     for (const step of command.split(/&&|[;|]/)) {
-      const [runner, ...args] = step.trim().split(/\s+/);
-      if (runner && ["npm-run-all", "run-s", "run-p"].includes(runner)) {
-        for (const arg of args) if (scripts.has(arg)) pending.add(arg);
-      } else if (runner && ["pnpm", "yarn", "npm", "bun"].includes(runner)) {
-        const name = args[0] === "run" ? args[1] : args[0];
-        if (name) pending.add(name);
-      }
       for (const [, file] of step.matchAll(
         /(?:^|\s)(?:node|tsx|ts-node|bun)\s+(?:\.\/)?([\w./-]+\.[cm]?[jt]sx?)\b/g,
       )) {

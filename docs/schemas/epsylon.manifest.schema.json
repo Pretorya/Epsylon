@@ -71,6 +71,14 @@
             "type": "string",
             "pattern": "^(?!\\/)(?!(?:.*\\/)?\\.\\.(?:\\/|$))[\\w.@/-]+$"
           }
+        },
+        "prismaGenerators": {
+          "description": "Workspace package directories that need prisma generate after installation.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\w[\\w.@-]*(?:\\/[\\w@-][\\w.@-]*)*$"
+          }
         }
       },
       "required": [

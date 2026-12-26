@@ -1,10 +1,18 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { runInit } from "../src/commands/init.js";
 import { runPlan } from "../src/commands/plan.js";
+import { migrationRisks } from "../src/detectors/migrations.js";
 import {
   generateCompose,
   generateDockerfile,
@@ -30,6 +38,143 @@ function project(scripts: Record<string, string> = { build: "next build" }) {
 }
 
 describe("database migrations and build variables (ADR-0013)", () => {
+  it("reports the conditional Chatbot migration in both formats without promoting or running it", () => {
+    const { cwd, path, io, messages } = project({ build: "tsx lib/db/migrate && next build" });
+    mkdirSync(join(cwd, "lib/db"), { recursive: true });
+    writeFileSync(
+      join(cwd, "lib/db/migrate.ts"),
+      `
+      import { migrate as apply } from "drizzle-orm/postgres-js/migrator";
+      import { writeFileSync } from "node:fs";
+      writeFileSync("should-not-run","bad");
+      async function runMigrate(){
+        if(!process.env.POSTGRES_URL){console.log("do-not-log"); process.exit(0);}
+        await apply(db,{migrationsFolder:"./lib/db/migrations"});
+      }
+      runMigrate();
+    `,
+    );
+    expect(runInit({ cwd }, io)).toBe(0);
+    expect(messages()).toContain("scripts.build -> lib/db/migrate.ts");
+    expect(messages()).toContain("silently skip");
+    const manifest = readManifestFile(path);
+    expect(manifest.database.migrations).toBeUndefined();
+    expect(() => checkMigrationPlan(cwd, manifest)).toThrow(/lib\/db\/migrate.ts/);
+    let output = "";
+    const jsonIO = {
+      writeOut: (text: string) => {
+        output += text;
+      },
+      writeErr: () => {
+        throw Error("unexpected stderr");
+      },
+    };
+    for (const command of ["init", "update", "plan"]) {
+      output = "";
+      if (command === "plan") expect(runPlan({ cwd, json: true }, jsonIO)).toBe(1);
+      else
+        expect(
+          runInit(
+            { cwd, json: true, force: command === "init", update: command === "update" },
+            jsonIO,
+          ),
+        ).toBe(0);
+      expect(JSON.parse(output).data.migrationRisks).toMatchObject([
+        {
+          kind: "conditional",
+          path: "package.json scripts.build -> lib/db/migrate.ts",
+          action: expect.stringContaining("database.migrations"),
+        },
+      ]);
+      expect(output).not.toContain("do-not-log");
+    }
+    expect(existsSync(join(cwd, ".epsylon"))).toBe(false);
+    expect(existsSync(join(cwd, "should-not-run"))).toBe(false);
+    writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { build: "next build" } }));
+    expect(runPlan({ cwd }, io)).toBe(0);
+    expect(readFileSync(join(cwd, ".epsylon/MIGRATION.md"), "utf8")).toContain(
+      '["node", "scripts/migrate.mjs"]',
+    );
+  });
+
+  it("follows nested scripts, wrapper imports and child processes across cycles", () => {
+    const { cwd } = project({
+      postinstall: "npm run deps",
+      deps: "run-s prep schema",
+      prep: "npm run deps",
+      schema: "node --import tsx prepare.ts",
+      build: "pnpm run db && next build",
+      db: "yarn run drizzle",
+      drizzle: "drizzle-kit migrate",
+    });
+    writeFileSync(join(cwd, "prepare.ts"), 'import "./nested";');
+    writeFileSync(
+      join(cwd, "nested.ts"),
+      'require("./prepare"); spawnSync("pnpm",["exec","prisma","migrate","deploy"]);',
+    );
+    const risks = migrationRisks(cwd);
+    expect(risks).toHaveLength(2);
+    expect(risks).toContainEqual(
+      expect.objectContaining({
+        kind: "direct",
+        path: "package.json scripts.postinstall -> scripts.deps -> scripts.schema -> prepare.ts -> nested.ts",
+      }),
+    );
+    expect(risks).toContainEqual(
+      expect.objectContaining({
+        kind: "direct",
+        path: "package.json scripts.build -> scripts.db -> scripts.drizzle",
+      }),
+    );
+  });
+
+  it("recognises migrations reached through package commands in a JS wrapper", () => {
+    const { cwd } = project({ prepare: "node prep.cjs", apply: "prisma db push" });
+    writeFileSync(join(cwd, "prep.cjs"), 'if (process.env.ALLOW) execSync("npm run apply");');
+    expect(migrationRisks(cwd)).toMatchObject([
+      { kind: "conditional", path: "package.json scripts.prepare -> prep.cjs -> scripts.apply" },
+    ]);
+  });
+
+  it("keeps uninspectable migration references separate without following symlinks", () => {
+    const { cwd } = project({ build: "node migrate.mjs && pnpm run db:migrate && next build" });
+    writeFileSync(join(cwd, "other.js"), 'execSync("prisma migrate deploy")');
+    symlinkSync(join(cwd, "other.js"), join(cwd, "migrate.mjs"));
+    expect(migrationRisks(cwd)).toMatchObject([
+      { kind: "unresolved", path: expect.stringContaining("migrate.mjs") },
+      { kind: "unresolved", path: expect.stringContaining("db:migrate") },
+    ]);
+  });
+
+  it("reports analysis limits and opaque migration commands without exposing their contents", () => {
+    const scripts: Record<string, string> = {
+      build: "pnpm run stage0 && node scripts/migrate.mjs",
+    };
+    for (let i = 0; i < 40; i++) scripts[`stage${i}`] = `pnpm run stage${i + 1}`;
+    const { cwd } = project(scripts);
+    mkdirSync(join(cwd, "scripts"));
+    writeFileSync(join(cwd, "scripts/migrate.mjs"), "execSync(process.env.PRIVATE_COMMAND)");
+    const risks = migrationRisks(cwd);
+    expect(risks).toHaveLength(2);
+    expect(risks.every((risk) => risk.kind === "unresolved")).toBe(true);
+    expect(JSON.stringify(risks)).not.toContain("PRIVATE_COMMAND");
+  });
+
+  it("ignores harmless wrappers, unreachable scripts, log strings and script cycles", () => {
+    const { cwd, io } = project({
+      build: "node build.js && next build",
+      db: "prisma migrate reset",
+      prepare: "pnpm run a",
+      a: "pnpm run prepare",
+    });
+    writeFileSync(
+      join(cwd, "build.js"),
+      '// migrate(db)\nconsole.log("prisma db push"); execFileSync("prisma",["generate"]);',
+    );
+    expect(migrationRisks(cwd)).toEqual([]);
+    expect(runInit({ cwd }, io)).toBe(0);
+    expect(runPlan({ cwd }, io)).toBe(0);
+  });
   it("discovers an added Prisma migration and respects an explicit opt-out on refresh", () => {
     const { cwd, path, io } = project({ postinstall: "prisma generate" });
     mkdirSync(join(cwd, "prisma"));

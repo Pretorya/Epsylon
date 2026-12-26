@@ -135,6 +135,10 @@ describe("pnpm workspaces (#191)", () => {
     const dockerfile = generated("Dockerfile");
     expect(dockerfile).toContain("pnpm@10.33.0");
     expect(dockerfile).toContain("pnpm install --frozen-lockfile");
+    const generate = "RUN pnpm --dir ./packages/database exec prisma generate";
+    expect(manifest.stack.prismaGenerators).toEqual(["packages/database"]);
+    expect(dockerfile).toContain(`RUN pnpm install --frozen-lockfile\n${generate}\n`);
+    expect(dockerfile.indexOf(generate)).toBeLessThan(dockerfile.indexOf("FROM deps AS migrator"));
     expect(dockerfile).toContain("pnpm --filter '{./apps/web}...' run build");
     expect(dockerfile).toContain("FROM deps AS migrator\nWORKDIR /app/apps/web");
     expect(dockerfile).toContain("/app/apps/web/.next/static ./apps/web/.next/static");
@@ -148,6 +152,87 @@ describe("pnpm workspaces (#191)", () => {
     expect(generated("MIGRATION.md")).toContain(
       "-f apps/web/.epsylon/docker-compose.yml -f apps/web/.epsylon/docker-compose.local.yml",
     );
+  });
+
+  it("tracks transitive Prisma packages and removes stale generation when install takes over", async () => {
+    const root = workspace();
+    const cwd = join(root, "apps/web");
+    const file = join(cwd, "epsylon.yaml");
+    const db = join(root, "packages/database/package.json");
+    const shared = join(root, "packages/shared/package.json");
+    const web = join(cwd, "package.json");
+    const pkg = JSON.parse(readFileSync(web, "utf8"));
+    delete pkg.dependencies["@example/database"];
+    writeFileSync(web, JSON.stringify(pkg));
+    expect((await run("init", "--cwd", cwd)).exitCode).toBe(0);
+    expect(readManifestFile(file).stack.prismaGenerators).toBeUndefined();
+    expect((await run("plan", "--cwd", cwd)).exitCode).toBe(0);
+    const docker = () => readFileSync(join(cwd, ".epsylon/Dockerfile"), "utf8");
+    expect(docker()).not.toContain("prisma generate");
+
+    const sharedPkg = JSON.parse(readFileSync(shared, "utf8"));
+    sharedPkg.dependencies = { "@example/database": "workspace:*" };
+    writeFileSync(shared, JSON.stringify(sharedPkg));
+    const database = JSON.parse(readFileSync(db, "utf8"));
+    database.dependencies["@example/shared"] = "workspace:*";
+    writeFileSync(db, JSON.stringify(database));
+    const update = () => run("init", "--update", "--cwd", cwd);
+    expect((await update()).exitCode).toBe(0);
+    expect(readManifestFile(file).stack.prismaGenerators).toEqual(["packages/database"]);
+    database.scripts.postinstall = "pnpm run db:generate";
+    writeFileSync(db, JSON.stringify(database));
+    expect((await update()).exitCode).toBe(0);
+    expect(readManifestFile(file).stack.prismaGenerators).toBeUndefined();
+    expect((await run("plan", "--cwd", cwd)).exitCode).toBe(0);
+    expect(docker()).not.toContain("prisma generate");
+    database.scripts.postinstall = "prisma generate && prisma db push";
+    writeFileSync(db, JSON.stringify(database));
+    const unsafe = await run("plan", "--cwd", cwd);
+    expect(unsafe.exitCode).toBe(1);
+    expect(unsafe.stderr).toContain("packages/database/package.json scripts.postinstall");
+  });
+
+  it("respects filtered root generation hooks and checks migrations in the selected package", async () => {
+    const root = workspace();
+    const cwd = join(root, "apps/web");
+    const file = join(root, "package.json");
+    const pkg = JSON.parse(readFileSync(file, "utf8"));
+    pkg.scripts.postinstall = "pnpm --filter @example/database run db:generate";
+    writeFileSync(file, JSON.stringify(pkg));
+    expect((await run("init", "--cwd", cwd)).exitCode).toBe(0);
+    expect(readManifestFile(join(cwd, "epsylon.yaml")).stack.prismaGenerators).toBeUndefined();
+    pkg.scripts.postinstall = "pnpm --filter ./packages/database exec prisma generate";
+    writeFileSync(file, JSON.stringify(pkg));
+    expect((await run("init", "--update", "--cwd", cwd, "--json")).stdout).toContain(
+      '"updated":false',
+    );
+    const db = join(root, "packages/database/package.json");
+    const database = JSON.parse(readFileSync(db, "utf8"));
+    database.scripts["db:deploy"] = "prisma migrate deploy";
+    writeFileSync(db, JSON.stringify(database));
+    pkg.scripts.postinstall = "pnpm --filter @example/database run db:deploy";
+    writeFileSync(file, JSON.stringify(pkg));
+    const result = await run("plan", "--cwd", cwd);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("packages/database/package.json scripts.db:deploy");
+  });
+
+  it("rejects workspace generator paths that escape the repository or inject a command", async () => {
+    const cwd = join(workspace(), "apps/web");
+    expect((await run("init", "--cwd", cwd)).exitCode).toBe(0);
+    const file = join(cwd, "epsylon.yaml");
+    const manifest = readManifestFile(file);
+    for (const dir of [
+      "../out",
+      "packages/../db",
+      "/outside",
+      "db && whoami",
+      "-C",
+      "packages/db\nRUN echo",
+    ]) {
+      manifest.stack.prismaGenerators = [dir];
+      expect(() => writeManifestFile(file, manifest)).toThrow();
+    }
   });
 });
 

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import type { ManifestV1 } from "../manifest/schema.js";
+import { BUILD, INSTALL, scriptChain } from "./package-scripts.js";
 import { detectPackageManager, detectToolchain, type PackageJson } from "./toolchain.js";
 import { workspaceMembers, workspaceRoot } from "./workspace.js";
 
@@ -78,6 +79,7 @@ export function detectStack(cwd: string, tools = toolchainInput(cwd)): StackFrag
     );
   }
 
+  const prismaGenerators = workspaceGenerators(root, tools);
   return {
     project: {
       name: projectName(pkg, root),
@@ -88,8 +90,81 @@ export function detectStack(cwd: string, tools = toolchainInput(cwd)): StackFrag
       nextVersion: nextVersion ?? null,
       packageManager: detectPackageManager(tools.dir, tools.pkg),
       ...detectToolchain(tools.dir, tools.pkg),
+      ...(prismaGenerators.length ? { prismaGenerators } : {}),
     },
   };
+}
+
+/** Installation visits every member. The filtered build visits only the application and its dependencies. */
+export function workspacePackages(cwd: string, tools: ReturnType<typeof toolchainInput>) {
+  const members = new Map<
+    string,
+    { dir: string; pkg: PackageJson; build: boolean; tasks: string[] }
+  >();
+  const root = tools.dir;
+  if (!tools.app || resolve(cwd) === root) return [];
+  for (const dir of workspaceMembers(root)) {
+    const pkg = readPackageJson(join(root, dir));
+    if (typeof pkg?.name === "string" && resolve(root, dir) !== resolve(cwd))
+      members.set(pkg.name, { dir, pkg, build: false, tasks: [] });
+  }
+  const pending = new Set([tools.app]);
+  for (const pkg of pending) {
+    for (const [name, version] of Object.entries({ ...pkg.devDependencies, ...pkg.dependencies })) {
+      if (typeof version !== "string" || !version.startsWith("workspace:")) continue;
+      const dep = members.get(name);
+      if (!dep || dep.build) continue;
+      dep.build = true;
+      pending.add(dep.pkg);
+    }
+  }
+  // Existing root or app hooks may already invoke a package's generator by name.
+  const outerHooks = [...scriptChain(root, INSTALL), ...scriptChain(cwd, [...INSTALL, ...BUILD])];
+  for (const { command } of outerHooks) {
+    for (const [, target, task] of command.matchAll(
+      /\bpnpm\s+--filter\s+["']?([\w@./-]+)["']?\s+(?:(?:exec|run)\s+)?(prisma\s+generate\b|[\w:.-]+)/g,
+    )) {
+      if (!target || !task) continue;
+      const member =
+        members.get(target) ?? [...members.values()].find((m) => target === `./${m.dir}`);
+      member?.tasks.push(task);
+    }
+  }
+  return [...members.values()].map(({ dir, pkg, build, tasks }) => ({
+    dir,
+    pkg,
+    build,
+    hooks: [
+      ...INSTALL,
+      ...(build ? BUILD : []),
+      ...tasks.filter((task) => !task.startsWith("prisma ")),
+    ],
+    generated: tasks.some((task) => task.startsWith("prisma ")),
+  }));
+}
+
+function workspaceGenerators(cwd: string, tools: ReturnType<typeof toolchainInput>) {
+  const dirs: string[] = [];
+  for (const { dir, pkg, build, hooks, generated } of workspacePackages(cwd, tools)) {
+    if (
+      !build ||
+      generated ||
+      (!hasDependency(pkg, "prisma") && !hasDependency(tools.pkg, "prisma"))
+    )
+      continue;
+    const folder = join(tools.dir, dir);
+    const schema = ["prisma/schema.prisma", "schema.prisma"]
+      .map((file) => join(folder, file))
+      .find((file) => existsSync(file));
+    if (!schema || !/\bprovider\s*=\s*"prisma-client(?:-js)?"/.test(readFileSync(schema, "utf8")))
+      continue;
+    if (
+      [...scriptChain(folder, hooks)].some(({ command }) => /\bprisma\s+generate\b/.test(command))
+    )
+      continue;
+    dirs.push(dir);
+  }
+  return dirs.sort();
 }
 
 /** `package.json` of the repository; `undefined` when there is none. */
