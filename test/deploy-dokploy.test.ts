@@ -429,10 +429,11 @@ describe("Dokploy deployment server selection (#213)", () => {
   });
 });
 
-function remoteProject() {
-  const manifest = postgresManifest();
+function remoteProject(manifest = postgresManifest()) {
   manifest.database.migrations = "prisma";
-  manifest.target = { dokploy: { apiUrl: null, composeId: null, serverId: "srv_1" } };
+  manifest.target = {
+    dokploy: { ...manifest.target.dokploy, apiUrl: null, composeId: null, serverId: "srv_1" },
+  };
   dokploy.verifiedRemoteModes = [dokploy.cloud ? "cloud" : "self-hosted"];
   dokploy.publicIp = WORKLOAD_IP;
   return project(manifest);
@@ -1112,6 +1113,178 @@ describe("Postgres on Dokploy (#164)", () => {
     expect(dokploy.calls).toEqual([]);
     expect((await deploy(cwd, { createDatabase: true })).code).toBe(0);
   });
+});
+
+describe("remote Dokploy jobs (#216)", () => {
+  const options = { wait: true, json: true };
+  function jobs() {
+    const manifest = backupManifest();
+    manifest.vercel.crons = [{ path: "/api/tick", schedule: "0 5 * * *" }];
+    return remoteProject(manifest);
+  }
+  const writes = () => dokploy.procedures("POST").filter((p) => /^(schedule|backup)\./.test(p));
+
+  it.each([true, false])(
+    "keeps the original jobs on Postgres and web across edits and retries (cloud=%s)",
+    async (cloud) => {
+      dokploy.cloud = cloud;
+      const cwd = await jobs();
+      const first = await deploy(cwd, options);
+      expect(first.code, first.stdout).toBe(0);
+      expect(writes()).toEqual(["backup.create", "schedule.create"]);
+      expect(dokploy.sent("backup.create")).toMatchObject({
+        postgresId: POSTGRES,
+        destinationId: DESTINATION,
+      });
+      expect(dokploy.sent("schedule.create")).toMatchObject({
+        composeId: COMPOSE,
+        serviceName: "app",
+        timezone: "UTC",
+      });
+      expect(dokploy.calls.find((c) => c.procedure === "schedule.list")?.query).toEqual({
+        id: COMPOSE,
+        scheduleType: "compose",
+      });
+      expect(dokploy.migration).toMatchObject({ composeId: "worker", serverId: "srv_1" });
+      for (const resource of [dokploy.compose, dokploy.postgres])
+        expect(resource?.serverId).toBe("srv_1");
+      const path = join(cwd, "epsylon.yaml");
+      const manifest = readManifestFile(path);
+      const backup = manifest.target.dokploy?.backup;
+      if (!backup) throw new Error("Missing test backup");
+      backup.schedule = "0 1 * * *";
+      backup.keepLast = 4;
+      manifest.vercel.crons = [{ path: "/api/tick", schedule: "0 6 * * *" }];
+      writeManifestFile(path, manifest);
+      dokploy.calls = [];
+      const edited = await deploy(cwd, options);
+      expect(edited.code, edited.stdout).toBe(0);
+      expect(writes()).toEqual(["backup.update", "schedule.update"]);
+      expect(dokploy.sent("backup.update")).toMatchObject({
+        backupId: "backup-1",
+        destinationId: DESTINATION,
+        keepLatestCount: 4,
+        schedule: backup.schedule,
+      });
+      expect(dokploy.sent("schedule.update")).toMatchObject({
+        scheduleId: "schedule-1",
+        composeId: COMPOSE,
+        cronExpression: "0 6 * * *",
+      });
+      dokploy.calls = [];
+      const again = await deploy(cwd, options);
+      expect(again.code, again.stdout).toBe(0);
+      expect(writes()).toEqual([]);
+      expect(dokploy.backups).toMatchObject([{ postgresId: POSTGRES, backupId: "backup-1" }]);
+      expect(dokploy.schedules).toMatchObject([{ composeId: COMPOSE, scheduleId: "schedule-1" }]);
+      const run = {
+        deploymentId: "run",
+        status: "done",
+        title: SECRET,
+        createdAt: "2026-12-24T06:00:00Z",
+      };
+      dokploy.backupRuns = [run];
+      dokploy.schedules = dokploy.schedules.map((s) => ({ ...s, deployments: [run] }));
+      const report = await status(
+        cwd,
+        { drift: true, json: true, strict: true },
+        { DOKPLOY_DOMAIN: HOST },
+      );
+      expect(report.code, report.stdout).toBe(0);
+      expect(JSON.parse(report.stdout).data.backup.lastRun.status).toBe("success");
+      expect(report.stdout).not.toContain(SECRET);
+      expect(dokploy.procedures().some((p) => p.startsWith("destination."))).toBe(false);
+    },
+  );
+
+  it.each(["backup.update", "schedule.update"])(
+    "keeps duplicate cleanup pending when %s is denied",
+    async (procedure) => {
+      const cwd = await jobs();
+      expect((await deploy(cwd, options)).code).toBe(0);
+      if (procedure === "backup.update") {
+        const current = { ...dokploy.backups[0], keepLatestCount: 1 };
+        dokploy.backups = [current, { ...current, backupId: "second" }];
+      } else {
+        const current = { ...dokploy.schedules[0], cronExpression: "0 2 * * *" };
+        dokploy.schedules = [current, { ...current, scheduleId: "second" }];
+      }
+      dokploy.calls = [];
+      dokploy.failures.set(procedure, { status: 403, body: { message: SECRET } });
+      const result = await deploy(cwd, options);
+      expect(result.code).toBe(1);
+      expect(result.stdout).not.toContain(SECRET);
+      expect(writes()).toEqual([procedure]);
+      dokploy.failures.clear();
+      expect((await deploy(cwd, options)).code).toBe(0);
+      expect(dokploy.backups).toHaveLength(1);
+      expect(dokploy.schedules).toHaveLength(1);
+    },
+  );
+
+  it.each(["compose", "postgres"] as const)(
+    "refuses all writes after the saved %s moves",
+    async (resource) => {
+      const cwd = await jobs();
+      expect((await deploy(cwd, options)).code).toBe(0);
+      Object.assign(dokploy[resource] ?? {}, { serverId: "other" });
+      dokploy.calls = [];
+      expect((await deploy(cwd, options)).code).toBe(1);
+      expect(dokploy.procedures("POST")).toEqual([]);
+    },
+  );
+
+  it.each(["postgresId", "composeId", "scheduleType", "duplicate", "omitted", "incomplete"])(
+    "refuses ambiguous job lists (%s) before updating or pruning jobs",
+    async (field) => {
+      const cwd = await jobs();
+      expect((await deploy(cwd, options)).code).toBe(0);
+      dokploy.calls = [];
+      if (field === "postgresId")
+        dokploy.backups.push({ ...dokploy.backups[0], backupId: "foreign", postgresId: SECRET });
+      else if (field === "duplicate") dokploy.schedules.push({ ...dokploy.schedules[0] });
+      else if (field === "omitted")
+        dokploy.failures.set("postgres.one", { status: 200, body: dokploy.postgres });
+      else if (field === "incomplete") dokploy.schedules.push({ name: SECRET });
+      else
+        dokploy.schedules.push({ ...dokploy.schedules[0], scheduleId: "foreign", [field]: SECRET });
+      const result = await deploy(cwd, options);
+      expect(result.code, result.stdout).toBe(1);
+      expect(result.stdout).not.toContain(SECRET);
+      expect(writes()).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["backup.create", 403],
+    ["schedule.create", 401],
+    ["backup.create", 501],
+    ["schedule.list", 405],
+    ["schedule.create", 404],
+  ] as const)(
+    "explains %s HTTP %i without disclosing response values or replaying writes",
+    async (procedure, status) => {
+      const cwd = await jobs();
+      dokploy.failures.set(procedure, {
+        status,
+        body: { message: `${SECRET} ${KEY}`, command: SECRET },
+      });
+      const result = await deploy(cwd, options);
+      expect(result.code).toBe(1);
+      const out = result.stdout + result.stderr;
+      expect(out).toContain(procedure);
+      expect(out).toContain(status === 401 || status === 403 ? "permissions" : "supports");
+      for (const value of [SECRET, KEY, databasePassword()]) expect(out).not.toContain(value);
+      expect(dokploy.procedures().filter((p) => p === procedure)).toHaveLength(1);
+      if (procedure.startsWith("backup"))
+        expect(dokploy.procedures()).not.toContain("compose.create");
+      else expect(out).toContain("schedules for vercel.crons were not synced");
+      dokploy.failures.clear();
+      expect((await deploy(cwd, options)).code).toBe(0);
+      expect(dokploy.backups).toHaveLength(1);
+      expect(dokploy.schedules).toHaveLength(1);
+    },
+  );
 });
 
 describe("backups on Dokploy (#164)", () => {

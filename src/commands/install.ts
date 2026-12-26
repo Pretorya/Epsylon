@@ -28,12 +28,12 @@ export function installDiagnostics(cwd: string, manifest: ManifestV1, tools = to
     field,
     imageCommand: field === "installCommand" ? recipe.install : recipe.build,
   }));
-  const warnings = overrides.map(
+  const vercelWarnings = overrides.map(
     ({ field, imageCommand }) =>
       `vercel.json sets ${field}. The image runs ${imageCommand}. Compare the steps in .epsylon/MIGRATION.md before building.`,
   );
   if (config.unreadable)
-    warnings.push(
+    vercelWarnings.push(
       "Cannot read vercel.json as a JSON object. Check installCommand and buildCommand manually.",
     );
 
@@ -89,14 +89,17 @@ export function installDiagnostics(cwd: string, manifest: ManifestV1, tools = to
         : `Root dependency metadata differs between package.json and ${lockfile}${names}. Check whether npm ci accepts the resolution.`;
   }
   const commands = manager === "unknown" ? undefined : checks[manager];
-  if (problem && issues.length) warnings.push(issues.join(" "));
+  const installWarnings: string[] = [];
+  if (problem && issues.length) installWarnings.push(issues.join(" "));
   if (commands && (problem || issues.length))
-    warnings.push(
+    installWarnings.push(
       `${problem ?? issues.join(" ")} Check in a clean copy at the ${root} with ${commands.check}. If needed, run ${commands.repair}, review the diff and repeat the check before committing.`,
     );
   return {
     summary,
-    warnings,
+    warnings: [...vercelWarnings, ...installWarnings],
+    vercelWarnings,
+    installWarnings,
     overrides,
     data: {
       toolchain: { ...info, ...commands, install: recipe.install, root },

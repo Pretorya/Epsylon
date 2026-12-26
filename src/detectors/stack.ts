@@ -64,7 +64,11 @@ export function toolchainInput(cwd: string) {
 }
 
 /** All other detection stays local to the selected application. */
-export function detectStack(cwd: string, tools = toolchainInput(cwd)): StackFragment {
+export function detectStack(
+  cwd: string,
+  tools = toolchainInput(cwd),
+  git?: string | null,
+): StackFragment {
   const root = resolve(cwd);
   if (!existsSync(root)) {
     throw new Error(`directory not found: ${root}`);
@@ -95,7 +99,7 @@ export function detectStack(cwd: string, tools = toolchainInput(cwd)): StackFrag
       framework: "nextjs",
       nextVersion: nextVersion ?? null,
       packageManager: detectPackageManager(tools.dir, tools.pkg),
-      ...detectToolchain(tools.dir, tools.pkg),
+      ...detectToolchain(tools.dir, tools.pkg, git),
       ...(prismaGenerators.length ? { prismaGenerators } : {}),
     },
   };

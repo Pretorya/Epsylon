@@ -255,6 +255,37 @@ destination, leaves the others alone, and never resumes one you paused.
 Dokploy's API has no restore. `MIGRATION.md` ("Restore a backup") gives the
 screen and the command.
 
+### Checking remote jobs
+
+Remote writes remain gated pending the [0.7 rehearsal](dogfood/0.7-runbook.md).
+Before testing, verify the server and environment for Postgres, the web
+Compose service and any migration worker with `epsylon status --drift --strict`
+after the first deploy. The backup belongs to that Postgres ID and S3
+destination. Each cron belongs to the web Compose ID and runs in the app
+container. Do not attach jobs to the migration worker or control plane.
+
+1. Check read and write permissions for backups and schedules, including
+   cleanup of duplicates. Check the Dokploy version if an operation is
+   unavailable. Resolve conflicting ownership or incomplete lists in the
+   panel before retrying. Keep the saved resource IDs.
+2. A backup failure can leave a running database. A cron failure can leave a
+   deployment in progress. Inspect its state, then rerun `epsylon deploy`.
+   Confirm one job per cron path and one backup for the selected destination.
+   Check for paused jobs and verify the backup time zone separately from UTC crons.
+3. Wait for a scheduled run. Correlate the run time with an authenticated
+   request on the web service. Inspect the EU bucket for a fresh, non-empty
+   object under the configured prefix (initially `epsylon/`). A successful
+   job status alone proves neither delivery nor recoverability. Test a restore
+   separately. Do not log headers, connection strings or destination credentials.
+
+On Dokploy Cloud v0.32.0, pause a backup **before** changing its schedule.
+Keep the running expression when pausing, then check the next two expected
+run times in the job history and bucket. In the 0.7 rehearsal, changing
+the expression and disabling the backup in one request left the old job
+running despite `enabled: false`. If this happens, submit the pause again
+with the old expression. Verify that uploads stop before editing the schedule
+or removing test resources.
+
 ## `status`
 
 `status`, `--probe`, `--drift` and `--strict` work as in the

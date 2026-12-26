@@ -1,0 +1,236 @@
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { Command } from "commander";
+import { hasCompose, localExecutable } from "../detectors/local-tools.js";
+import { migrationMessage, migrationRisks } from "../detectors/migrations.js";
+import { UnsupportedStackError, workspaceApps } from "../detectors/stack.js";
+import { acceptsNodeVersion } from "../detectors/toolchain.js";
+import { workspaceRoot } from "../detectors/workspace.js";
+import type { ProgramIO } from "../io.js";
+import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
+import type { ManifestV1 } from "../manifest/schema.js";
+import { EXIT_ERROR, EXIT_SUCCESS, type JsonObject, writeJsonEnvelope } from "../output/json.js";
+import { buildDiagnostics, buildMessages } from "./build-inputs.js";
+import { buildManifest, detectionWarnings } from "./init.js";
+import { installDiagnostics } from "./install.js";
+import { stepByName } from "./steps.js";
+
+type Options = { cwd?: string; json?: boolean };
+type Check = {
+  id: string;
+  status: "pass" | "error" | "warning" | "skipped";
+  operation: string;
+  message: string;
+};
+
+export function registerDoctor(program: Command, io: ProgramIO): void {
+  const step = stepByName("doctor");
+  program
+    .command(step.name)
+    .description(step.description)
+    .option("--json", "print machine-readable JSON output")
+    .option("--cwd <path>", "inspect another application directory", process.cwd())
+    .action((options: Options) => {
+      process.exitCode = runDoctor(options, io);
+    });
+}
+
+export function runDoctor(options: Options, io: ProgramIO): number {
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const checks: Check[] = [];
+  const data: JsonObject = { checks };
+  const add = (id: string, status: Check["status"], operation: string, message: string) => {
+    checks.push({ id, status, operation, message });
+  };
+  const node = process.versions.node;
+  const supported = Number.parseInt(node, 10) >= 24;
+  add(
+    "node",
+    supported ? "pass" : "error",
+    "CLI",
+    `Node.js ${node}.${supported ? "" : " Install Node.js 24 or later."}`,
+  );
+
+  try {
+    const root = workspaceRoot(cwd);
+    const git = localExecutable("git", root);
+    add(
+      "git",
+      git ? "pass" : "warning",
+      "deploy",
+      git
+        ? "Git found."
+        : "Git unavailable. Install Git for repository and branch detection, or set EPSYLON_GIT_REPOSITORY and EPSYLON_GIT_BRANCH.",
+    );
+    const docker = localExecutable("docker", root);
+    add(
+      "docker",
+      docker ? "pass" : "warning",
+      "local build",
+      docker
+        ? "Docker CLI found."
+        : "Install Docker to build images locally. Remote deploys use the host's builder.",
+    );
+    if (!docker) {
+      add(
+        "compose",
+        "skipped",
+        "local preview",
+        "Install Docker and retry docker compose version.",
+      );
+    } else {
+      const compose = hasCompose(docker);
+      add(
+        "compose",
+        compose ? "pass" : "warning",
+        "local preview",
+        compose
+          ? "Docker Compose found."
+          : "Docker Compose unavailable. Install the Compose plugin and retry docker compose version.",
+      );
+    }
+    const apps = workspaceApps(cwd);
+    if (apps.length) {
+      data.apps = apps;
+      add(
+        "workspace",
+        "error",
+        "init",
+        `Choose a Next.js app: ${apps.map((app) => `epsylon doctor --cwd ${app}`).join(" or ")}.`,
+      );
+    } else {
+      inspectProject(cwd, git, data, add);
+    }
+  } catch (error) {
+    const reason =
+      error instanceof UnsupportedStackError
+        ? error.message
+        : "Cannot inspect this project. Check directory access, package.json and workspace configuration.";
+    add("project", "error", "init", `${reason} Run epsylon doctor --cwd <Next.js app>.`);
+  }
+  for (const id of ["package-manager", "lockfile", "build-inputs", "migrations"]) {
+    if (!checks.some((check) => check.id === id))
+      add(id, "skipped", "project analysis", "Resolve the project error and rerun epsylon doctor.");
+  }
+  const errors = checks
+    .filter((check) => check.status === "error")
+    .map((check) => ({
+      code: `DOCTOR_${check.id.replaceAll("-", "_").toUpperCase()}`,
+      message: check.message,
+    }));
+  if (options.json) {
+    writeJsonEnvelope(io, {
+      command: "doctor",
+      status: errors.length ? "error" : "success",
+      data,
+      ...(errors.length ? { errors } : {}),
+    });
+  } else {
+    for (const check of checks)
+      io.writeOut(`[${check.status}] ${check.id} (${check.operation}): ${check.message}\n`);
+  }
+  return errors.length ? EXIT_ERROR : EXIT_SUCCESS;
+}
+
+function inspectProject(
+  cwd: string,
+  git: string | null,
+  data: JsonObject,
+  add: (id: string, status: Check["status"], operation: string, message: string) => void,
+) {
+  const detected = buildManifest(cwd, "coolify", git);
+  const { tools, buildInputs } = detected;
+  let manifest: ManifestV1 = detected.manifest;
+  const path = join(cwd, MANIFEST_FILENAME);
+  if (existsSync(path)) {
+    try {
+      manifest = readManifestFile(path);
+    } catch {
+      add(
+        "manifest",
+        "error",
+        "plan",
+        "Fix invalid epsylon.yaml. Remaining checks use repository detection only.",
+      );
+    }
+  }
+  const root = detected.manifest.project.root;
+  data.root = root;
+  if (
+    root !== manifest.project.root ||
+    (root !== "." && manifest.stack.packageManager !== "pnpm")
+  ) {
+    add(
+      "workspace",
+      "error",
+      "plan",
+      `Detected project.root ${root}. Align epsylon.yaml with the workspace and use pnpm for nested apps. Review epsylon init --update --dry-run.`,
+    );
+  } else {
+    add(
+      "workspace",
+      "pass",
+      "init",
+      root === "." ? "Next.js app at the project root." : `Next.js app at ${root}.`,
+    );
+  }
+  if (!acceptsNodeVersion(tools.pkg, process.versions.node))
+    add(
+      "engines",
+      "warning",
+      "local build",
+      "Local Node.js does not match engines.node. Use a compatible runtime for the project.",
+    );
+  for (const warning of detectionWarnings(cwd, manifest, detected.unsupported))
+    add("detection", "warning", "init", warning);
+
+  const install = installDiagnostics(cwd, manifest, tools);
+  if (typeof tools.app?.scripts?.build !== "string" || !tools.app.scripts.build.trim())
+    add(
+      "build-script",
+      "warning",
+      "image build",
+      "No build script found. Define scripts.build in the app's package.json, for example next build.",
+    );
+  Object.assign(data, install.data);
+  const tool = install.data.toolchain;
+  const name = tool.manager === "unknown" ? "npm" : tool.manager;
+  const available = localExecutable(name, tools.dir);
+  add(
+    "package-manager",
+    available ? "pass" : "warning",
+    "local install",
+    available
+      ? `${name} found on PATH.`
+      : `Install ${name} for local dependency checks. The image provides its own package manager.`,
+  );
+  const blocked =
+    (tool.manager !== "unknown" && !tool.lockfile) ||
+    ["stale", "unreadable"].includes(tool.metadata.status);
+  const issues = install.installWarnings;
+  add(
+    "lockfile",
+    blocked ? "error" : issues.length ? "warning" : "pass",
+    "image install",
+    [install.summary, ...issues].join(" "),
+  );
+  for (const warning of install.vercelWarnings) add("vercel", "warning", "image build", warning);
+  if (tool.lockfile && tool.metadata.status === "unchecked")
+    add(
+      "lockfile-metadata",
+      "skipped",
+      "image install",
+      `Cannot verify resolutions statically. In a clean copy run ${tool.check} at the ${tool.root}.`,
+    );
+
+  const inputs = buildDiagnostics(buildInputs, manifest);
+  if (inputs.length) data.buildInputs = inputs;
+  for (const message of buildMessages(inputs))
+    add("build-inputs", "warning", "image build", message);
+  if (!inputs.length) add("build-inputs", "pass", "image build", "No build inputs detected.");
+  const risks = migrationRisks(cwd);
+  if (risks.length) data.migrationRisks = risks;
+  for (const risk of risks) add("migrations", "error", "plan", migrationMessage(risk));
+  if (!risks.length)
+    add("migrations", "pass", "plan", "No migration risks detected in install or build scripts.");
+}

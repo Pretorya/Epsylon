@@ -22,6 +22,7 @@ Pour lancer `check` sur chaque pull request, copiez le workflow de
 
 | Commande         | Ce qu'elle fait                                                                   |
 | ---------------- | --------------------------------------------------------------------------------- |
+| `epsylon doctor` | Vérifie les outils et la compatibilité du projet sans écrire de fichier (0.7)     |
 | `epsylon init`   | Analyse votre dépôt et écrit `epsylon.yaml`                                       |
 | `epsylon plan`   | Génère un `Dockerfile`, un `docker-compose.yml` et un runbook de migration        |
 | `epsylon check`  | Lance des contrôles de conformité techniques (région, secrets, TLS, sauvegardes…) |
@@ -37,6 +38,15 @@ personne qui suit la protection des données. Voir
 
 `epsylon check` aide à repérer des manques techniques. Il ne certifie pas la
 conformité au RGPD.
+
+## Diagnostic local
+
+Lancez `epsylon doctor` avant `init` ou `epsylon doctor --cwd apps/web --json`
+depuis la racine d’un monorepo. En attendant la 0.7, utilisez
+`pnpm dev doctor --cwd /chemin/vers/app` depuis ce dépôt. Le code de sortie
+vaut 1 en cas d’erreur bloquante et 0 si le rapport ne contient que des
+succès, des avertissements ou des contrôles ignorés.
+Voir [comment lire le rapport](docs/deploy.fr.md#diagnostic-local).
 
 ## Espaces de travail pnpm
 
