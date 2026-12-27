@@ -45,6 +45,59 @@ The generated Compose file belongs to one host: Dokploy resolves
 `build.context` from `.epsylon/`, Coolify from the root of the repository.
 After a change of host, run `epsylon plan` again and commit.
 
+## Preview a deployment
+
+After `epsylon plan`, run `epsylon deploy --dry-run` or
+`epsylon deploy --dry-run --env-file .env.production --json`. Supply the
+usual deployment inputs, including `DOKPLOY_URL` and `DOKPLOY_API_KEY`.
+Epsylon authenticates reads of the instance settings, selected server,
+projects, saved Compose applications and environments, domains, Postgres,
+backups and schedules as needed. Invalid inputs, authentication failures
+and unverifiable placement stop the preview with exit 1.
+
+`--cwd` and `--take-over-domain` work as for a real deployment.
+`--create-database` only affects Coolify. Combining `--wait` or `--timeout`
+with `--dry-run` is an error. The preview never edits files, uploads app
+values, starts a build, runs migrations or probes the site.
+
+Example excerpts from an update, first in the terminal and then one entry
+from `data.changes`. JSON includes `data.dryRun: true` and `data.serverId`
+(`null` for local placement).
+
+```text
+Dry run — Dokploy, server local, environment env-1
+  unchanged database: Postgres pg-1
+  update application: shop (web-1) and deploy
+  update environment: Application variables [API_SECRET]
+  unchanged domain: https://shop.example.com
+  create cron: /sync (0 1 * * *)
+```
+
+```json
+{"resource":"environment","action":"update","detail":"Application variables","variables":["API_SECRET"]}
+```
+
+`delete` indicates a stale managed task or duplicate schedule. `unknown`
+can mean missing backup information, an unverified S3 destination or
+pending SQL migrations. Epsylon never requests destination credentials.
+The preview cannot guarantee write access or a successful build. Read
+`data.warnings` before deploying. A validated remote selection can still
+be blocked by the release's remote deployment restrictions.
+
+### Diagnose a failed deployment
+
+`epsylon deploy --wait` follows the web deployment. Epsylon also follows
+migrations without `--wait`. After a failure it requests the last 100 lines
+of that deployment with `deployment.readLogs`. It returns fixed guidance
+only, including in `errors[].message` (`DEPLOY_FAILED`, exit 1).
+
+For example, `EADDRINUSE` points to startup. Check the start command and
+which process binds port 3000. For a Prisma `P3018` error, inspect the failed
+SQL and migration history before retrying. When logs are unavailable or
+ambiguous, open **Deployments** on the web or migration Compose application
+and match the reported deployment ID. See also the [Coolify guide](deploy.md#diagnose-a-failed-deployment)
+for lockfile, Prisma Client and missing variable examples.
+
 ## Server selection
 
 Omit `serverId` or leave it `null` to deploy locally when the instance allows

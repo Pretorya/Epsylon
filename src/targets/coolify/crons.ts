@@ -1,5 +1,5 @@
 import type { ManifestV1 } from "../../manifest/schema.js";
-import { CRON_TASK_PREFIX, cronJobs } from "../crons.js";
+import { CRON_TASK_PREFIX, cronJobs, planCrons } from "../crons.js";
 import { DeployPrerequisiteError } from "../errors.js";
 import type { CronSyncResult, CronTaskChange, CronTaskStatus } from "../target.js";
 import type { CoolifyClient, CoolifyScheduledTask, CoolifyScheduledTaskBody } from "./client.js";
@@ -38,6 +38,14 @@ export function cronTaskSpecs(manifest: ManifestV1, serviceName: string): CronTa
   });
 }
 
+export function cronPlan(specs: readonly CronTaskSpec[], tasks: readonly CoolifyScheduledTask[]) {
+  return planCrons(
+    specs,
+    tasks,
+    (task, spec) => Object.keys(differences(task, spec.task)).length > 0,
+  );
+}
+
 /**
  * Create, update and delete Epsylon's tasks so they match `specs`. `enabled` is never changed:
  * a task paused by the user or disabled by Coolify stays that way.
@@ -47,41 +55,30 @@ export async function syncCronTasks(
   applicationUuid: string,
   specs: readonly CronTaskSpec[],
 ): Promise<CronTaskChange[]> {
-  const existing = (await client.listScheduledTasks(applicationUuid)).filter((task) =>
-    task.name.startsWith(CRON_TASK_PREFIX),
-  );
-  const byName = new Map<string, CoolifyScheduledTask>();
-  const extras: CoolifyScheduledTask[] = [];
-  for (const task of existing) {
-    if (byName.has(task.name)) {
-      extras.push(task);
-    } else {
-      byName.set(task.name, task);
-    }
-  }
-
+  const { wanted, stale } = cronPlan(specs, await client.listScheduledTasks(applicationUuid));
   const changes: CronTaskChange[] = [];
-  for (const spec of specs) {
-    const current = byName.get(spec.task.name);
-    byName.delete(spec.task.name);
+  for (const { spec, current, action } of wanted) {
     if (current === undefined) {
       const created = await client.createScheduledTask(applicationUuid, spec.task);
       changes.push(change(spec.path, spec.schedule, created.uuid, "created"));
       continue;
     }
-    const patch = differences(current, spec.task);
-    if (Object.keys(patch).length === 0) {
+    if (action === "unchanged") {
       changes.push(change(spec.path, spec.schedule, current.uuid, "unchanged"));
       continue;
     }
-    await client.updateScheduledTask(applicationUuid, current.uuid, patch);
+    await client.updateScheduledTask(
+      applicationUuid,
+      current.uuid,
+      differences(current, spec.task),
+    );
     changes.push(change(spec.path, spec.schedule, current.uuid, "updated"));
   }
 
-  for (const stale of [...byName.values(), ...extras]) {
-    await client.deleteScheduledTask(applicationUuid, stale.uuid);
+  for (const task of stale) {
+    await client.deleteScheduledTask(applicationUuid, task.uuid);
     changes.push(
-      change(stale.name.slice(CRON_TASK_PREFIX.length), stale.frequency, stale.uuid, "deleted"),
+      change(task.name.slice(CRON_TASK_PREFIX.length), task.frequency, task.uuid, "deleted"),
     );
   }
   return changes;

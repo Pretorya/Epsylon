@@ -6,6 +6,7 @@ import {
   generateDockerFiles,
   LOCAL_COMPOSE_RELATIVE_PATH,
 } from "../generators/docker.js";
+import { manifestHost } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { realClock } from "./clock.js";
 import { DeployFailedError, DeployPrerequisiteError } from "./errors.js";
@@ -39,25 +40,34 @@ export async function runMigrations(
   const clock = input.migration?.clock ?? realClock;
   const deadline = input.migration?.deadline ?? clock.now() + 900_000;
   let outcome = "failed";
+  let hint = "";
+  let deployment = "";
   try {
     const id = await start();
     if (id !== null) {
+      deployment = ` for deployment ${id}`;
+      outcome = "timed out and may still be running";
       while (clock.now() < deadline) {
-        const status = await target.deploymentStatus(input, id);
+        const state = await target.deploymentStatus(input, id);
+        const { status } = state;
+        hint = state.hint ?? "";
         if (status === "finished") return;
-        if (status !== "queued" && status !== "in_progress") break;
+        if (status !== "queued" && status !== "in_progress") {
+          outcome = "failed";
+          break;
+        }
         await clock.sleep(Math.min(5000, deadline - clock.now()));
       }
-      if (clock.now() >= deadline) outcome = "timed out and may still be running";
     }
   } catch (error) {
     // Host error bodies and migration diagnostics may include the full connection string.
     if (error instanceof MigrationSetupError) throw error;
+    outcome = "failed";
   }
   throw new DeployFailedError(
     "Database migration " +
       outcome +
-      ". Web deployment was not started. Check the migrations application on the host before retrying.",
+      `. Web deployment was not started. Check the migrations application logs${deployment} in ${manifestHost(input.manifest).label} and verify the database migration history before retrying.${hint ? ` ${hint}` : ""}`,
   );
 }
 

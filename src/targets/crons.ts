@@ -3,6 +3,22 @@ import { DeployPrerequisiteError } from "./errors.js";
 
 /** Scheduled tasks whose name starts with this belong to Epsylon (ADR-0009). Others are never touched. */
 export const CRON_TASK_PREFIX = "epsylon cron ";
+
+/** Match by managed name once. Leftovers include removed crons and duplicates. */
+export function planCrons<Spec extends { path: string }, Task extends { name: string }>(
+  specs: readonly Spec[],
+  tasks: readonly Task[],
+  differs: (task: Task, spec: Spec) => boolean,
+) {
+  const stale = tasks.filter((task) => task.name.startsWith(CRON_TASK_PREFIX));
+  const wanted = specs.map((spec) => {
+    const index = stale.findIndex((task) => task.name === CRON_TASK_PREFIX + spec.path);
+    const current = index < 0 ? undefined : stale.splice(index, 1)[0];
+    const action = !current ? "create" : differs(current, spec) ? "update" : "unchanged";
+    return { spec, current, action } as const;
+  });
+  return { wanted, stale };
+}
 /** The port of the generated image (`.epsylon/Dockerfile`). */
 const APP_PORT = 3000;
 

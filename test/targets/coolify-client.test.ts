@@ -76,7 +76,7 @@ describe("CoolifyClient errors", () => {
     expect(error.message).toBe(`Could not reach the Coolify API at ${API}/api/v1: ECONNREFUSED`);
   });
 
-  it("uses the JSON message, the raw body, or a fallback for API errors", async () => {
+  it("never quotes raw bodies or untrusted validation fields in API errors", async () => {
     const json = await failure(
       clientWith({ status: 422, body: '{"message":"Validation failed."}' }).listServers(),
     );
@@ -94,20 +94,19 @@ describe("CoolifyClient errors", () => {
         }),
       }).listServers(),
     );
-    expect(fields.message).toBe(
-      "Coolify API 422: Validation failed. git_repository: The git repository must start with https://.; name: Too long. Bad characters.",
-    );
+    expect(fields.message).toBe("Coolify API 422: Validation failed.");
 
     const raw = await failure(
       clientWith({ status: 502, body: "<html>Bad gateway</html>" }).listServers(),
     );
-    expect(raw.message).toBe("Coolify API 502: <html>Bad gateway</html>");
+    expect(raw.message).toContain("Coolify API 502: Request failed");
+    expect(raw.message).not.toContain("<html>");
 
     const empty = await failure(clientWith({ status: 503, body: "  " }).listServers());
-    expect(empty.message).toBe("Coolify API 503: request failed");
+    expect(empty.message).toContain("Coolify API 503: Request failed");
 
     const long = await failure(clientWith({ status: 500, body: "y".repeat(800) }).listServers());
-    expect(long.message).toBe(`Coolify API 500: ${"y".repeat(500)}…`);
+    expect(long.message).not.toContain("yy");
   });
 
   it("rejects a 2xx response that is not JSON", async () => {
@@ -145,7 +144,8 @@ describe("CoolifyClient errors", () => {
   it("returns null for a 404 application and rethrows other errors", async () => {
     expect(await clientWith({ status: 404, body: "" }).findApplication("abc")).toBeNull();
     const error = await failure(clientWith({ status: 500, body: "boom" }).findApplication("abc"));
-    expect(error.message).toBe("Coolify API 500: boom");
+    expect(error.message).toContain("Coolify API 500: Request failed");
+    expect(error.message).not.toContain("boom");
   });
 });
 
@@ -289,7 +289,7 @@ describe("CoolifyClient read retries", () => {
     const error = await failure(client.listServers());
     expect(error).toBeInstanceOf(DeployFailedError);
     expect(error.message).toBe(
-      `Could not reach the Coolify API at ${API}/api/v1: connect failed Bearer [redacted] (after 2 attempts)`,
+      `Could not reach the Coolify API at ${API}/api/v1: request failed (after 2 attempts)`,
     );
   });
 

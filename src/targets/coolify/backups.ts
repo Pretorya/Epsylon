@@ -66,6 +66,29 @@ export async function resolveStorage(
   return storage;
 }
 
+export async function backupPlan(
+  client: CoolifyClient,
+  databaseUuid: string | null,
+  spec: BackupSpec,
+  storage: CoolifyS3Storage,
+) {
+  const ours =
+    databaseUuid === null
+      ? []
+      : (await client.listDatabaseBackups(databaseUuid)).filter(
+          (schedule) => schedule.saveS3 && schedule.storageUuids.includes(storage.uuid),
+        );
+  const [kept, ...duplicates] = ours;
+  const changes: Partial<CoolifyBackupBody> = {};
+  if (kept && kept.frequency !== spec.schedule) {
+    changes.frequency = spec.schedule;
+  }
+  if (kept && kept.retentionDaysS3 !== spec.retentionDays) {
+    changes.database_backup_retention_days_s3 = spec.retentionDays;
+  }
+  return { kept, duplicates, changes, changed: Object.keys(changes).length > 0 };
+}
+
 /**
  * Create, update or keep the schedule that uploads to `storage`, and delete any second one to the
  * same storage. `enabled` is sent only on create: a schedule the user paused stays paused.
@@ -76,10 +99,12 @@ export async function syncBackup(
   spec: BackupSpec,
   storage: CoolifyS3Storage,
 ): Promise<BackupChange> {
-  const ours = (await client.listDatabaseBackups(databaseUuid)).filter(
-    (schedule) => schedule.saveS3 && schedule.storageUuids.includes(storage.uuid),
+  const { kept, duplicates, changes, changed } = await backupPlan(
+    client,
+    databaseUuid,
+    spec,
+    storage,
   );
-  const [kept, ...duplicates] = ours;
   const deleted: string[] = [];
   for (const duplicate of duplicates) {
     await client.deleteDatabaseBackup(databaseUuid, duplicate.uuid);
@@ -99,14 +124,7 @@ export async function syncBackup(
     const created = await client.createDatabaseBackup(databaseUuid, body);
     return { uuid: created.uuid, action: "created", ...base };
   }
-  const changes: Partial<CoolifyBackupBody> = {};
-  if (kept.frequency !== spec.schedule) {
-    changes.frequency = spec.schedule;
-  }
-  if (kept.retentionDaysS3 !== spec.retentionDays) {
-    changes.database_backup_retention_days_s3 = spec.retentionDays;
-  }
-  if (Object.keys(changes).length === 0) {
+  if (!changed) {
     return { uuid: kept.uuid, action: "unchanged", ...base };
   }
   await client.updateDatabaseBackup(databaseUuid, kept.uuid, changes);

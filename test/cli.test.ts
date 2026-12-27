@@ -50,6 +50,7 @@ describe("epsylon", () => {
     expect(flags("deploy")).toEqual([
       "--json",
       "--cwd",
+      "--dry-run",
       "--wait",
       "--take-over-domain",
       "--env-file",

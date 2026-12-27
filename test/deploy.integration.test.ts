@@ -234,7 +234,7 @@ describe.skipIf(!(optedIn && hasApi && hasSource))("Coolify deploy lifecycle", (
     deploymentUuid: string | null,
   ): Promise<void> {
     expect(deploymentUuid).not.toBeNull();
-    const status = await target.deploymentStatus(
+    const { status } = await target.deploymentStatus(
       { cwd, manifest, env: deployEnv },
       deploymentUuid ?? "",
     );

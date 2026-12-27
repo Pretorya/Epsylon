@@ -1,6 +1,7 @@
 import { imageMajor } from "../../manifest/postgres.js";
 import { dokployIdSchema } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
+import { failureHint, networkReason } from "../failures.js";
 import { dokployApiRoot } from "./inputs.js";
 
 /** An environment of a project: where an application is created. */
@@ -381,6 +382,18 @@ export class DokployClient {
     return parseDeployments(await this.get("deployment.allByCompose", { composeId }));
   }
 
+  async deploymentHint(deploymentId: string): Promise<string> {
+    try {
+      // One bounded, optional read. Never retry diagnostics or recheck authentication.
+      const procedure = "deployment.readLogs";
+      const query = new URLSearchParams({ deploymentId, tail: "100" });
+      return failureHint(await this.sendOnce("GET", procedure, `${procedure}?${query}`));
+    } catch {
+      // Older versions or restricted keys may not expose deployment logs.
+      return "";
+    }
+  }
+
   async listSchedules(composeId: string): Promise<DokploySchedule[]> {
     const body = await this.get("schedule.list", { id: composeId, scheduleType: "compose" });
     return jobList(body, "scheduleId", { composeId, scheduleType: "compose" }).map(
@@ -482,9 +495,11 @@ export class DokployClient {
     body?: Record<string, unknown>,
   ): Promise<unknown> {
     let response: Response;
+    let answer: string;
     try {
       response = await this.fetchImpl(`${this.apiRoot}/${path}`, {
         method,
+        ...(procedure === "deployment.readLogs" ? { signal: AbortSignal.timeout(5000) } : {}),
         headers: {
           Accept: "application/json",
           "x-api-key": this.apiKey,
@@ -492,18 +507,18 @@ export class DokployClient {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
+      answer = await response.text();
     } catch (error) {
-      const message = error instanceof Error ? error.message : "request failed";
       throw new TransientApiError(
-        `Could not reach the Dokploy API at ${this.apiRoot}: ${this.redact(message)}`,
+        `Could not reach the Dokploy API at ${new URL(this.apiRoot).origin}: ${networkReason(error)}`,
       );
     }
-    const answer = await response.text();
     if (response.status < 200 || response.status >= 300) {
       // Some Dokploy versions also return a bare 401 for a permission or placement
       // failure. Check authentication with a read only. Never replay a create.
       if (
         response.status === 401 &&
+        procedure !== "deployment.readLogs" &&
         procedure !== "settings.isCloud" &&
         procedure !== "project.all"
       ) {
@@ -514,11 +529,13 @@ export class DokployClient {
     if (answer.trim() === "") {
       return null;
     }
+    // The classifier accepts both plain log text and JSON-encoded lines.
+    if (procedure === "deployment.readLogs") return answer;
     try {
       return JSON.parse(answer) as unknown;
     } catch {
       throw new DeployFailedError(
-        `${this.apiRoot}/${procedure} did not answer JSON. Check that the URL is a Dokploy instance.`,
+        `Dokploy ${procedure} did not answer JSON. Check that the URL is a Dokploy instance.`,
       );
     }
   }
@@ -558,12 +575,11 @@ export class DokployClient {
       procedure === "backup.create" && message && /destination not found/i.test(message)
         ? " Destination not found."
         : "";
-    const full = `Dokploy API ${status} on ${procedure}${invalid.length ? ` (${invalid.join(", ")})` : ""}.${detail}`;
+    const hint =
+      failureHint(answer) ||
+      "Check the operation in Dokploy and inspect the deployment logs if it started.";
+    const full = `Dokploy API ${status} on ${procedure}${invalid.length ? ` (${invalid.join(", ")})` : ""}.${detail} ${hint}`;
     return status >= 500 ? new TransientApiError(full) : new DokployApiError(status, full);
-  }
-
-  private redact(message: string): string {
-    return this.apiKey === "" ? message : message.replaceAll(this.apiKey, "[redacted]");
   }
 }
 

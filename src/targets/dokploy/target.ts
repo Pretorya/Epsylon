@@ -21,13 +21,20 @@ import {
   resolveApiUrl,
 } from "../inputs.js";
 import { MigrationSetupError, runMigrations } from "../migrations.js";
-import { connectionValues, generateDatabasePassword, withSecretHidden } from "../postgres.js";
+import {
+  connectionValues,
+  connectionVariableNames,
+  generateDatabasePassword,
+  withSecretHidden,
+} from "../postgres.js";
+import { applicationChanges, backupChanges, cronChanges, type DeployPreview } from "../preview.js";
 import type {
   BackupStatus,
   CronTaskChange,
   CronTaskStatus,
   DatabaseChange,
   DatabaseStatus,
+  DeploymentState,
   DeploymentStatus,
   DeploymentSummary,
   DriftReport,
@@ -36,14 +43,20 @@ import type {
   TargetDeployInput,
   TargetDeployResult,
 } from "../target.js";
-import { type BackupSpec, backupSpec, backupStatus, syncBackup } from "./backups.js";
+import { type BackupSpec, backupPlan, backupSpec, backupStatus, syncBackup } from "./backups.js";
 import {
   DokployClient,
   type DokployCompose,
   type DokployDeployment,
   type DokployPostgres,
 } from "./client.js";
-import { type ScheduleSpec, scheduleSpecs, scheduleStatuses, syncSchedules } from "./crons.js";
+import {
+  cronPlan,
+  type ScheduleSpec,
+  scheduleSpecs,
+  scheduleStatuses,
+  syncSchedules,
+} from "./crons.js";
 import { createDatabase, startDatabase, verifyDatabase } from "./database.js";
 import { computeDrift } from "./drift.js";
 import { EnvTextError, mergeEnvText, readEnvText } from "./env-text.js";
@@ -141,12 +154,72 @@ export class DokployTarget implements Target {
     await this.prepare(input);
   }
 
-  async deploy(input: TargetDeployInput): Promise<TargetDeployResult> {
-    const plan = await this.prepare(input);
-    if (
+  private remoteBlocked(plan: DeployPlan) {
+    return (
       plan.serverId !== null &&
       !this.verifiedRemoteModes.includes(plan.cloud ? "cloud" : "self-hosted")
-    )
+    );
+  }
+
+  async preview(input: TargetDeployInput): Promise<DeployPreview> {
+    const plan = await this.prepare(input);
+    const { manifest } = input;
+    const { database, existing, backup, serverId, environmentId } = plan;
+    const warnings: string[] = [];
+    if (this.remoteBlocked(plan))
+      warnings.push(
+        "Remote deployment is not enabled in this release. A real deploy would stop before writing.",
+      );
+    if (plan.domainConflicts.length)
+      warnings.push(`Domain takeover requested. ${this.sharedDomainNote}`);
+    const values = new Map(plan.values);
+    const postgres = manifest.database.postgres.detected;
+    if (database && postgres) addConnection(manifest, existing, values, database, false);
+    const variables = [...values.keys()];
+    if (postgres && !database) variables.push(...connectionVariableNames(manifest));
+    const changes = applicationChanges(manifest, {
+      applicationId: existing?.id ?? null,
+      workerId: plan.worker?.id ?? null,
+      domain: plan.publicUrl,
+      attachDomain: plan.attachDomain,
+      variables,
+      writeEnvironment: (postgres && !database) || mergedVariables(existing, values) !== null,
+    });
+    if (postgres) {
+      const start = database?.status === "idle" || database?.status === "error";
+      changes.unshift({
+        resource: "database",
+        action: !database ? "create" : start ? "update" : "unchanged",
+        detail: `Postgres ${database?.id ?? "(new, empty)"}${start ? " (start)" : ""}`,
+      });
+    }
+    if (backup && database?.backups === null) {
+      changes.push({
+        resource: "backup",
+        action: "unknown",
+        detail: "Dokploy omitted the backup list. Check backup read permissions before deploying.",
+      });
+    } else if (backup) {
+      changes.push(
+        ...backupChanges(
+          backupPlan(database, backup),
+          `${backup.destinationId} (${backup.schedule}, keep ${backup.keepLast})`,
+        ),
+        {
+          resource: "backup",
+          action: "unknown",
+          detail: "Destination access is not verified by this preview.",
+        },
+      );
+    }
+    const tasks = existing ? await plan.client.listSchedules(existing.id) : [];
+    changes.push(...cronChanges(cronPlan(plan.schedules, tasks)));
+    return { serverId, environment: environmentId, changes, warnings };
+  }
+
+  async deploy(input: TargetDeployInput): Promise<TargetDeployResult> {
+    const plan = await this.prepare(input);
+    if (this.remoteBlocked(plan))
       throw new DeployPrerequisiteError(
         "Dokploy validated target.dokploy.serverId. Remote deployment is not enabled in this release. Use a release with verified remote placement. No resources were changed.",
       );
@@ -206,19 +279,19 @@ export class DokployTarget implements Target {
       : { deploymentUuid: latest.id, status: knownStatus(latest), createdAt: latest.createdAt };
   }
 
-  async deploymentStatus(
-    input: TargetDeployInput,
-    deploymentId: string,
-  ): Promise<DeploymentStatus> {
+  async deploymentStatus(input: TargetDeployInput, deploymentId: string): Promise<DeploymentState> {
     const applicationId = this.started.get(deploymentId) ?? requireComposeId(input.manifest);
-    const deployments = await this.clientFor(input).listDeployments(applicationId);
+    const client = this.clientFor(input);
+    const deployments = await client.listDeployments(applicationId);
     const deployment = deployments.find(({ id }) => id === deploymentId);
     if (deployment === undefined) {
       throw new DeployFailedError(
         `Dokploy deployment ${deploymentId} is no longer listed: Dokploy keeps the last ten.`,
       );
     }
-    return knownStatus(deployment);
+    const status = knownStatus(deployment);
+    if (status !== "failed") return { status };
+    return { status, hint: await client.deploymentHint(deploymentId) };
   }
 
   async serverHost(input: TargetDeployInput): Promise<ServerHost> {
@@ -693,10 +766,12 @@ async function syncCrons(
 }
 
 function knownStatus(deployment: DokployDeployment): DeploymentStatus {
-  const status = STATUSES[deployment.status];
+  const status = Object.hasOwn(STATUSES, deployment.status)
+    ? STATUSES[deployment.status]
+    : undefined;
   if (status === undefined) {
     throw new DeployFailedError(
-      `Dokploy deployment ${deployment.id} has an unknown status: ${deployment.status}.`,
+      `Dokploy deployment ${deployment.id} has an unknown status. Check its logs in Dokploy.`,
     );
   }
   return status;

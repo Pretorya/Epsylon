@@ -20,14 +20,14 @@ Coolify complet, avec les variables d'environnement et
 Pour lancer `check` sur chaque pull request, copiez le workflow de
 [docs/ci/github-actions.md](docs/ci/github-actions.md) (en anglais).
 
-| Commande         | Ce qu'elle fait                                                                   |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `epsylon doctor` | Vérifie les outils et la compatibilité du projet sans écrire de fichier (0.7)     |
-| `epsylon init`   | Analyse votre dépôt et écrit `epsylon.yaml`                                       |
-| `epsylon plan`   | Génère un `Dockerfile`, un `docker-compose.yml` et un runbook de migration        |
-| `epsylon check`  | Lance des contrôles de conformité techniques (région, secrets, TLS, sauvegardes…) |
-| `epsylon deploy` | Crée ou met à jour l'application ; `--wait` attend qu'elle soit en ligne          |
-| `epsylon status` | Affiche l'application, ses domaines et son dernier déploiement                    |
+| Commande         | Ce qu'elle fait                                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `epsylon doctor` | Vérifie les outils et la compatibilité du projet sans écrire de fichier (0.7)                                  |
+| `epsylon init`   | Analyse votre dépôt et écrit `epsylon.yaml`                                                                    |
+| `epsylon plan`   | Génère un `Dockerfile`, un `docker-compose.yml` et un runbook de migration                                     |
+| `epsylon check`  | Lance des contrôles de conformité techniques (région, secrets, TLS, sauvegardes…)                              |
+| `epsylon deploy` | Prévisualisez les changements avec `--dry-run`. En déploiement réel, `--wait` aide à diagnostiquer les échecs. |
+| `epsylon status` | Affiche l'application, ses domaines et son dernier déploiement                                                 |
 
 Chaque commande accepte `--json` pour la CI ou d'autres outils. Dans un pipeline
 de release, lancez `epsylon check --strict` pour qu'une règle de gravité `error`

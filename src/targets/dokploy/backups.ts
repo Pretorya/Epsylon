@@ -50,6 +50,13 @@ export function backupSpec(manifest: ManifestV1): BackupSpec | null {
   return { destinationId: backup.destinationId, schedule, keepLast: backup.keepLast };
 }
 
+export function backupPlan(database: DokployPostgres | null, spec: BackupSpec) {
+  const [kept, ...duplicates] = database ? ownBackups(database, spec.destinationId) : [];
+  const changed =
+    !!kept && (kept.schedule !== spec.schedule || kept.keepLatestCount !== spec.keepLast);
+  return { kept, duplicates, changed };
+}
+
 /**
  * Create, update or keep the schedule that uploads to the destination, and delete any second one
  * to the same destination. `enabled` is set only on create: a schedule the user paused stays
@@ -60,14 +67,13 @@ export async function syncBackup(
   database: DokployPostgres,
   spec: BackupSpec,
 ): Promise<BackupChange> {
-  const [kept, ...duplicates] = ownBackups(database, spec.destinationId);
+  const { kept, duplicates, changed } = backupPlan(database, spec);
   const deleted: string[] = [];
   const base = { storage: spec.destinationId, schedule: spec.schedule, deleted };
   if (kept === undefined) {
     const id = await createBackup(client, database, spec);
     return { uuid: id, action: "created", ...base };
   }
-  const changed = kept.schedule !== spec.schedule || kept.keepLatestCount !== spec.keepLast;
   if (changed) {
     await client.updateBackup({ ...kept, schedule: spec.schedule, keepLatestCount: spec.keepLast });
   }
