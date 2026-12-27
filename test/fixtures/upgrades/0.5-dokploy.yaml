@@ -1,0 +1,53 @@
+schemaVersion: 1
+project:
+  name: existing-shop
+  root: .
+stack:
+  framework: nextjs
+  nextVersion: 15.1.0
+  packageManager: pnpm
+database:
+  postgres:
+    detected: true
+    hints:
+      envVarNames:
+        - DATABASE_URL
+        - POSTGRES_URL
+environment:
+  variables:
+    - name: DATABASE_URL
+      required: true
+      secret: true
+    - name: NEXT_PUBLIC_APP_URL
+      required: false
+      secret: false
+    - name: POSTGRES_URL
+      required: false
+      secret: true
+    - name: OWNER_SETTING
+      required: true
+      secret: true
+compliance:
+  hosting:
+    region: FR
+vercel:
+  projectDetected: true
+  crons: []
+  edge:
+    edgeRoutes: []
+    middleware: false
+  images:
+    usesNextImage: false
+  cache:
+    isrSignals: []
+    unstableCache: false
+  vendorServices: []
+  routing:
+    redirects: []
+    headers: []
+    rewrites: []
+target:
+  dokploy:
+    apiUrl: https://dokploy.example.com
+    composeId: "12e5"
+    postgresId: -pg_1
