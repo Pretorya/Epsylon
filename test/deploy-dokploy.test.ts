@@ -12,6 +12,7 @@ import { readEnvText } from "../src/targets/dokploy/env-text.js";
 import { DokployTarget, type DokployTargetOptions } from "../src/targets/dokploy/index.js";
 import { projectFiles } from "./deploy-files.js";
 import { dokployFailure, nestedFailure } from "./fixtures/deployment-failures.js";
+import { upgrades, verifyUpgrade } from "./manifest-upgrade.js";
 
 const KEY = "dokploy-api-key";
 const SECRET = "hunter2";
@@ -297,6 +298,34 @@ class FakeDokploy {
 let dokploy: FakeDokploy;
 beforeEach(() => {
   dokploy = new FakeDokploy();
+});
+
+describe("local Dokploy upgrades", () => {
+  it.each(upgrades)(
+    "reuses $version resources without a server selection before and after init --update",
+    async (sample) => {
+      const local = { serverId: null, environmentId: "env-1" };
+      dokploy.compose = { ...local, composeId: COMPOSE, appName: "shop", env: "" };
+      if (sample.worker)
+        dokploy.migration = { ...local, composeId: "worker", appName: "shop-migrations", env: "" };
+      dokploy.postgres = {
+        ...local,
+        postgresId: POSTGRES,
+        appName: "shop-db",
+        dockerImage: `postgres:${sample.major}-alpine`,
+        databasePassword: "fixture-only",
+        applicationStatus: "done",
+      };
+      dokploy.domains = [{ host: HOST, https: true, enabled: true, serviceName: "app" }];
+      await verifyUpgrade(sample, "dokploy", dokploy.fetch, deployEnv());
+      expect(dokploy.procedures()).not.toContain("server.one");
+      expect(dokploy.procedures("POST").filter((p) => p.endsWith(".create"))).toEqual([]);
+      const ids = sample.worker ? ["worker", COMPOSE] : [COMPOSE];
+      expect(
+        dokploy.calls.filter((c) => c.procedure === "compose.deploy").map((c) => c.body.composeId),
+      ).toEqual([...ids, ...ids]);
+    },
+  );
 });
 
 describe("Dokploy deployment server selection (#213)", () => {

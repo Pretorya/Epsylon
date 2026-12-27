@@ -15,6 +15,7 @@ import { coolifyBlock } from "../src/manifest/host.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { DEPLOY_FAILED, DEPLOY_PREREQUISITE } from "../src/targets/errors.js";
 import { projectFiles } from "./deploy-files.js";
+import { upgrades, verifyUpgrade } from "./manifest-upgrade.js";
 
 /** Standalone Postgres kept by deploy (ADR-0011, #147). */
 
@@ -74,6 +75,24 @@ afterEach(() => {
 });
 
 describe("deploy with a standalone Coolify Postgres", () => {
+  it.each(upgrades)(
+    "reuses the Coolify resources from $version before and after init --update",
+    async (sample) => {
+      const host = fakeCoolify({ database: { image: `postgres:${sample.major}-alpine` } });
+      await verifyUpgrade(sample, "coolify", host.fetch, {
+        COOLIFY_TOKEN: TOKEN,
+        COOLIFY_DOMAIN: "app.example.com",
+        EPSYLON_GIT_REPOSITORY: "https://github.com/example/demo.git",
+        EPSYLON_GIT_BRANCH: "main",
+      });
+      const starts = host.calls
+        .filter((c) => c.method === "POST")
+        .map((c) => new URL(c.url).searchParams.get("uuid"));
+      const ids = sample.worker ? ["worker0001", APP] : [APP];
+      expect(starts).toEqual([...ids, ...ids]);
+    },
+  );
+
   it("compares the default major when the host reports an image on an older manifest", async () => {
     const manifest = postgresManifest();
     coolifyBlock(manifest).applicationUuid = APP;
