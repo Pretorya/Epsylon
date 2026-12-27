@@ -1,5 +1,6 @@
 import { imageMajor } from "../../manifest/postgres.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
+import { failureHint, networkReason } from "../failures.js";
 import { directUrlFallbacks } from "../inputs.js";
 import { coolifyApiRoot } from "./inputs.js";
 
@@ -232,7 +233,13 @@ export class CoolifyClient {
       typeof entry.deployment_uuid !== "string" ||
       entry.deployment_uuid === ""
     ) {
-      throw new DeployFailedError(`Coolify did not start a deployment for ${uuid}: ${message}`);
+      const detail =
+        message === "Unauthorized to deploy this application."
+          ? message
+          : failureHint(entry ?? body) || "no message";
+      throw new DeployFailedError(
+        `Coolify did not start a deployment for ${uuid}: ${detail} Check the application permissions and deployment logs in Coolify.`,
+      );
     }
     return { deploymentUuid: entry.deployment_uuid, message };
   }
@@ -429,12 +436,15 @@ export class CoolifyClient {
   }
 
   /** `GET /api/v1/deployments/{uuid}`: the deployment's `status`. */
-  async deploymentStatus(deploymentUuid: string): Promise<string> {
+  async deploymentStatus(deploymentUuid: string) {
     const body = await this.send("GET", `/deployments/${encodeURIComponent(deploymentUuid)}`);
     if (!isRecord(body) || typeof body.status !== "string" || body.status === "") {
       throw new DeployFailedError(`Coolify returned no status for deployment ${deploymentUuid}.`);
     }
-    return body.status;
+    return {
+      status: body.status,
+      hint: body.status === "failed" ? failureHint([body.error, body.message, body.logs]) : "",
+    };
   }
 
   /**
@@ -569,21 +579,21 @@ export class CoolifyClient {
       headers["Content-Type"] = "application/json";
     }
     let response: Response;
+    let text: string;
     try {
       response = await this.fetchImpl(`${this.apiRoot}${path}`, {
         method,
         headers,
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
+      text = await response.text();
     } catch (error) {
-      const message = error instanceof Error ? error.message : "request failed";
       throw new TransientApiError(
-        `Could not reach the Coolify API at ${this.apiRoot}: ${redact(message, this.token)}`,
+        `Could not reach the Coolify API at ${new URL(this.apiRoot).origin}/api/v1: ${networkReason(error)}`,
       );
     }
-    const text = await response.text();
     if (response.status < 200 || response.status >= 300) {
-      const message = formatApiError(response.status, text, this.token);
+      const message = formatApiError(response.status, text, body);
       if (response.status === 409) {
         throw new CoolifyDomainConflictError(message, domainConflictMessages(text, this.token));
       }
@@ -771,49 +781,25 @@ function parseJson(value: string): unknown | undefined {
   }
 }
 
-function formatApiError(status: number, text: string, token: string): string {
-  let detail = text.trim();
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    if (isRecord(parsed) && typeof parsed.message === "string" && parsed.message !== "") {
-      detail = parsed.message;
-      const fields = validationErrors(parsed.errors);
-      if (fields !== "") {
-        detail = `${detail} ${fields}`;
-      }
-    }
-  } catch {
-    // Keep the raw body when Coolify did not return JSON.
+function formatApiError(status: number, text: string, request: unknown): string {
+  const prefix = `Coolify API ${status}: `;
+  if (status === 401 || status === 403)
+    return `${prefix}Check COOLIFY_TOKEN and its permissions. Provider details [redacted].`;
+  // Preserve the specific retry signal for a Compose file Coolify has not loaded.
+  if (status === 422 && text.includes("without docker_compose_raw"))
+    return `${prefix}Cannot set docker_compose_domains without docker_compose_raw.`;
+  const hint = failureHint(text);
+  if (hint) return `${prefix}${hint}`;
+  const parsed = parseJson(text);
+  if (status === 422 && isRecord(parsed)) {
+    const errors = parsed.errors;
+    const fields =
+      isRecord(errors) && isRecord(request)
+        ? Object.keys(request).filter((key) => Object.hasOwn(errors, key))
+        : [];
+    return `${prefix}Validation failed.${fields.length ? ` Check ${fields.join(", ")}.` : ""}`;
   }
-  // Redact before truncating: a cut through the token would leave a prefix the redaction misses.
-  detail = redact(detail, token);
-  if (detail.length > 500) {
-    detail = `${detail.slice(0, 500)}…`;
-  }
-  if (detail === "") {
-    detail = "request failed";
-  }
-  return `Coolify API ${status}: ${detail}`;
-}
-
-/** Laravel validation errors, `{ field: ["reason", …] }`, as `field: reason; …`. */
-function validationErrors(errors: unknown): string {
-  if (!isRecord(errors)) {
-    return "";
-  }
-  return Object.entries(errors)
-    .map(([field, reasons]) => {
-      const list = Array.isArray(reasons) ? reasons : [reasons];
-      const text = list.filter((reason) => typeof reason === "string").join(" ");
-      return text === "" ? "" : `${field}: ${text}`;
-    })
-    .filter((item) => item !== "")
-    .join("; ");
-}
-
-function redact(detail: string, token: string): string {
-  const hidden = token === "" ? detail : detail.replaceAll(token, "[redacted]");
-  return hidden.replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
+  return `${prefix}Request failed. Check the Coolify API logs and the application's deployment logs if it started.`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -825,7 +811,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * with `force_domain_override`, and then routes the hostname to both resources.
  */
 export class CoolifyDomainConflictError extends DeployFailedError {
-  /** One line per conflicting resource, as Coolify words it. */
+  /** One line per conflicting resource, reconstructed from domain and resource names. */
   readonly conflicts: readonly string[];
 
   constructor(message: string, conflicts: readonly string[]) {
@@ -844,11 +830,17 @@ function domainConflictMessages(text: string, token: string): string[] {
     if (!isRecord(conflict)) {
       return [];
     }
-    if (typeof conflict.message === "string" && conflict.message !== "") {
-      return [redact(conflict.message, token)];
-    }
-    const name = typeof conflict.resource_name === "string" ? conflict.resource_name : "a resource";
-    const domain = typeof conflict.domain === "string" ? conflict.domain : "the domain";
-    return [`${domain} is already in use by ${name}`];
+    const { domain, resource_name: name, resource_type: type } = conflict;
+    if (
+      typeof name !== "string" ||
+      typeof domain !== "string" ||
+      !/^[\w.-]+$/.test(domain) ||
+      !/^[\w .-]+$/.test(name) ||
+      name.includes(token) ||
+      domain.includes(token)
+    )
+      return [];
+    const kind = type === "application" || type === "service" ? type : "resource";
+    return [`Domain ${domain} is already in use by ${kind} '${name}'`];
   });
 }

@@ -85,6 +85,65 @@ réels au manifeste avec `--drift`. La sonde `--probe` vérifie l’adresse du
 serveur web réel et conserve le domaine public pour HTTPS. Vérifiez le point
 d’entrée si le DNS diffère.
 
+## Prévisualiser un déploiement
+
+Après `epsylon plan`, utilisez les mêmes identifiants, paramètres Git,
+domaine et variables applicatives que pour un déploiement réel.
+
+```sh
+epsylon deploy --dry-run --env-file .env.production
+epsylon deploy --dry-run --env-file .env.production --json
+```
+
+Coolify authentifie les lectures avec `COOLIFY_TOKEN`. Epsylon consulte les
+projets, les serveurs et, selon le cas, les applications enregistrées, leurs
+variables, la base, le stockage S3, les sauvegardes et les tâches planifiées.
+Une entrée obligatoire absente, un refus d’authentification ou une ressource
+invalide arrête la simulation avec le code 1. `--cwd`, `--take-over-domain`
+et `--create-database` simulent les mêmes choix que lors du déploiement.
+`--wait` et `--timeout` sont incompatibles avec `--dry-run`.
+
+Extraits du terminal et de `data.changes` dans l’enveloppe JSON version 1
+(`data.dryRun` vaut `true`).
+
+```text
+Dry run — Coolify, server srv-1, environment production
+  create application: shop and deploy
+  create build: .epsylon/docker-compose.yml [NEXT_PUBLIC_SITE, BUILD_KEY, EPSYLON_BUILD_ID]
+  create environment: Application variables [NEXT_PUBLIC_SITE, BUILD_KEY, EPSYLON_BUILD_ID]
+  create domain: https://shop.example.com
+```
+
+```json
+{"resource":"build","action":"create","detail":".epsylon/docker-compose.yml","variables":["NEXT_PUBLIC_SITE","BUILD_KEY","EPSYLON_BUILD_ID"]}
+```
+
+`create` et `update` indiquent les écritures prévues. Une application existante
+sera reconstruite même si son domaine reste inchangé (`unchanged`). `delete`
+signale une tâche gérée devenue inutile ou un doublon de sauvegarde.
+`unknown` indique ce qui reste à vérifier, comme un conflit de domaine ou
+les migrations SQL en attente. Le serveur choisi concerne les créations.
+La simulation ne modifie aucun fichier, n’envoie aucune valeur applicative,
+ne lance ni build ni migration et ne sonde pas le site. Elle ne garantit
+ni les droits d’écriture, ni le clonage Git, ni l’état futur du serveur.
+
+### Diagnostiquer un échec
+
+Utilisez `epsylon deploy --wait` pour suivre le build web. Un échec de
+migration bloque aussi un déploiement sans `--wait`. Epsylon recherche des
+erreurs précises dans les journaux disponibles et affiche un conseil dans le
+terminal ou dans `errors[].message` (`DEPLOY_FAILED`, code de sortie 1).
+Les lignes des journaux restent privées. Pour `ERR_PNPM_OUTDATED_LOCKFILE`,
+régénérez le fichier de verrouillage et commitez-le avec `package.json`.
+Si Prisma Client ne s’initialise pas, vérifiez que le schéma est versionné
+et exécutez `prisma generate` avant le build.
+
+Si une variable manque, comparez les noms dans `epsylon.yaml` et le fichier
+d’environnement, puis vérifiez les besoins du build. Si les indices manquent
+ou se contredisent, retrouvez l’identifiant indiqué dans **Deployments** sur
+l’application Coolify. Pour une migration, ouvrez l’application de migration
+et vérifiez le SQL et l’historique de la base avant toute nouvelle tentative.
+
 ## Ce que Coolify construit
 
 `deploy` n'envoie pas le fichier Compose. Il crée une application Coolify avec

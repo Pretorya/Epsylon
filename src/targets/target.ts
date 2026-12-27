@@ -1,5 +1,6 @@
 import type { ManifestV1 } from "../manifest/schema.js";
 import type { Clock } from "./clock.js";
+import type { DeployPreview } from "./preview.js";
 
 export interface TargetDeployInput {
   /** Persist a new resource before the host starts configuring it. */
@@ -172,6 +173,12 @@ export type DeploymentStatus =
   | "cancelled-by-user"
   | "skipped";
 
+export interface DeploymentState {
+  status: DeploymentStatus;
+  /** Fixed guidance only, never provider text. */
+  hint?: string;
+}
+
 export interface DeploymentSummary {
   deploymentUuid: string;
   status: DeploymentStatus;
@@ -193,6 +200,7 @@ export interface Target {
   warnings(input: TargetDeployInput): string[];
   /** Check local inputs and that the token can see a project and a server. Does not deploy. */
   validate(input: TargetDeployInput): Promise<void>;
+  preview(input: TargetDeployInput): Promise<DeployPreview>;
   deploy(input: TargetDeployInput): Promise<TargetDeployResult>;
   /** Read the application saved in the manifest. */
   status(input: TargetDeployInput, options?: { drift?: boolean }): Promise<TargetDeployResult>;
@@ -215,5 +223,5 @@ export interface Target {
   /** Differences between the manifest and the application, read only (#143). */
   drift(input: TargetDeployInput): Promise<DriftReport>;
   /** Read the state of one deployment started by `deploy`. */
-  deploymentStatus(input: TargetDeployInput, deploymentUuid: string): Promise<DeploymentStatus>;
+  deploymentStatus(input: TargetDeployInput, deploymentUuid: string): Promise<DeploymentState>;
 }

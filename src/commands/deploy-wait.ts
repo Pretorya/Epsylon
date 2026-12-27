@@ -1,6 +1,7 @@
 import type { Clock } from "../targets/clock.js";
 import { DeployFailedError } from "../targets/errors.js";
-import type { DeploymentStatus } from "../targets/target.js";
+import { networkReason } from "../targets/failures.js";
+import type { DeploymentState, DeploymentStatus } from "../targets/target.js";
 
 /** Default for `deploy --timeout`, in seconds. A first Next.js build on a small server can take minutes. */
 export const DEFAULT_WAIT_TIMEOUT_SECONDS = 900;
@@ -25,26 +26,27 @@ export async function waitForDeployment(options: {
   deploymentUuid: string;
   url: string;
   timeoutSeconds: number;
-  readStatus: (deploymentUuid: string) => Promise<DeploymentStatus>;
+  readStatus: (deploymentUuid: string) => Promise<DeploymentState>;
   fetch: typeof fetch;
   clock: Clock;
 }): Promise<WaitResult> {
   const { hostLabel, deploymentUuid, url, clock } = options;
   const deadline = clock.now() + options.timeoutSeconds * 1000;
 
-  let status = await options.readStatus(deploymentUuid);
-  while (status === "queued" || status === "in_progress") {
+  let state = await options.readStatus(deploymentUuid);
+  while (state.status === "queued" || state.status === "in_progress") {
     if (clock.now() >= deadline) {
       throw new DeployFailedError(
-        `${hostLabel} deployment ${deploymentUuid} did not finish within ${options.timeoutSeconds} s (still ${status}). It keeps running in ${hostLabel}.`,
+        `${hostLabel} deployment ${deploymentUuid} did not finish within ${options.timeoutSeconds} s (still ${state.status}). It keeps running in ${hostLabel}.`,
       );
     }
     await clock.sleep(DEPLOYMENT_POLL_MS);
-    status = await options.readStatus(deploymentUuid);
+    state = await options.readStatus(deploymentUuid);
   }
+  const { status, hint } = state;
   if (status === "failed" || status === "cancelled-by-user") {
     throw new DeployFailedError(
-      `${hostLabel} deployment ${deploymentUuid} ended as ${status}. Read its logs in ${hostLabel}.`,
+      `${hostLabel} deployment ${deploymentUuid} ended as ${status}.${hint ? ` ${hint}` : ""} Open the application's Deployments tab in ${hostLabel} and read the logs for this deployment.`,
     );
   }
 
@@ -57,7 +59,7 @@ export async function waitForDeployment(options: {
     last = typeof answer === "number" ? `HTTP ${answer}` : answer;
     if (clock.now() >= deadline) {
       throw new DeployFailedError(
-        `${hostLabel} deployment ${deploymentUuid} ${status}, but ${url} did not answer within ${options.timeoutSeconds} s (last: ${last}).`,
+        `${hostLabel} deployment ${deploymentUuid} ${status}, but ${url} did not answer within ${options.timeoutSeconds} s (last: ${last}). Check DNS, proxy routing and the application's startup logs in ${hostLabel}.`,
       );
     }
     await clock.sleep(PROBE_POLL_MS);
@@ -75,10 +77,6 @@ async function probe(fetchImpl: typeof fetch, url: string): Promise<number | str
     await response.body?.cancel();
     return response.status;
   } catch (error) {
-    if (error instanceof Error) {
-      const cause = (error as Error & { cause?: unknown }).cause;
-      return cause instanceof Error ? cause.message : error.message;
-    }
-    return "request failed";
+    return networkReason(error);
   }
 }

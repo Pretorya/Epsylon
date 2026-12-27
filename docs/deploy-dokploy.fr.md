@@ -46,6 +46,59 @@ Le fichier Compose généré est propre à un hébergeur : Dokploy résout
 `build.context` depuis `.epsylon/`, Coolify depuis la racine du dépôt. Après un
 changement d'hébergeur, relancez `epsylon plan` et commitez.
 
+## Prévisualiser un déploiement
+
+Après `epsylon plan`, lancez `epsylon deploy --dry-run` ou
+`epsylon deploy --dry-run --env-file .env.production --json`. Fournissez
+les paramètres habituels, dont `DOKPLOY_URL` et `DOKPLOY_API_KEY`.
+Epsylon authentifie les lectures nécessaires des réglages de l’instance,
+du serveur choisi, des projets, des applications Compose enregistrées,
+de leurs environnements, des domaines, de Postgres, des sauvegardes et des
+tâches. Une entrée invalide, un refus d’authentification ou un placement
+invérifiable arrête la simulation avec le code 1.
+
+`--cwd` et `--take-over-domain` gardent leur effet habituel.
+`--create-database` concerne uniquement Coolify. `--wait` et `--timeout`
+sont incompatibles avec `--dry-run`. La simulation ne modifie aucun fichier,
+n’envoie aucune valeur applicative, ne lance ni build ni migration et ne
+sonde pas le site.
+
+Extraits d’une mise à jour dans le terminal, puis dans `data.changes`.
+La sortie JSON contient `data.dryRun: true` et `data.serverId` (`null` pour
+un placement local).
+
+```text
+Dry run — Dokploy, server local, environment env-1
+  unchanged database: Postgres pg-1
+  update application: shop (web-1) and deploy
+  update environment: Application variables [API_SECRET]
+  unchanged domain: https://shop.example.com
+  create cron: /sync (0 1 * * *)
+```
+
+`delete` indique une tâche gérée devenue inutile ou un doublon de planification.
+`unknown` peut signaler une liste de sauvegardes absente, une destination S3
+non vérifiée ou des migrations SQL en attente. Epsylon ne demande jamais les
+identifiants de la destination. La simulation ne garantit ni les droits
+d’écriture ni le succès du build. Consultez `data.warnings` avant le déploiement.
+Même si le serveur distant est valide, cette version peut bloquer le déploiement.
+
+### Diagnostiquer un échec
+
+`epsylon deploy --wait` suit le déploiement web. Même sans `--wait`, Epsylon
+suit les migrations. Après un échec, il demande les 100 dernières lignes
+du journal du déploiement concerné avec `deployment.readLogs`. Il affiche
+uniquement des conseils prédéfinis, y compris dans `errors[].message`
+(`DEPLOY_FAILED`, code de sortie 1).
+
+Par exemple, `EADDRINUSE` indique un problème de démarrage. Vérifiez la
+commande de démarrage et le processus qui occupe le port 3000. Pour l’erreur
+Prisma `P3018`, vérifiez le SQL en échec et l’historique des migrations avant
+de réessayer. Si les journaux sont inaccessibles ou ambigus, retrouvez
+l’identifiant indiqué dans **Deployments** sur l’application Compose web ou
+de migration. Le [guide Coolify](deploy.fr.md#diagnostiquer-un-échec) couvre
+aussi le fichier de verrouillage, Prisma Client et les variables manquantes.
+
 ## Choix du serveur
 
 Omettez `serverId` ou laissez-le à `null` pour déployer en local si l’instance

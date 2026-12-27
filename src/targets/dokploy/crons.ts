@@ -1,5 +1,5 @@
 import type { ManifestV1 } from "../../manifest/schema.js";
-import { CRON_TASK_PREFIX, cronJobs } from "../crons.js";
+import { CRON_TASK_PREFIX, cronJobs, planCrons } from "../crons.js";
 import { DeployPrerequisiteError } from "../errors.js";
 import type { CronTaskChange, CronTaskStatus } from "../target.js";
 import { type DokployClient, type DokploySchedule, runStatus } from "./client.js";
@@ -40,22 +40,28 @@ export function scheduleSpecs(manifest: ManifestV1, serviceName: string): Schedu
   });
 }
 
+export function cronPlan(specs: readonly ScheduleSpec[], tasks: readonly DokploySchedule[]) {
+  return planCrons(specs, tasks, (task, spec) => scheduleDifferences(task, spec).length > 0);
+}
+
 /** Create, update and delete Epsylon's schedules so they match `specs`. */
 export async function syncSchedules(
   client: DokployClient,
   composeId: string,
   specs: readonly ScheduleSpec[],
 ): Promise<CronTaskChange[]> {
-  const stale = ownSchedules(await client.listSchedules(composeId));
+  const { wanted, stale } = cronPlan(specs, await client.listSchedules(composeId));
   const changes: CronTaskChange[] = [];
-  for (const { path, ...spec } of specs) {
+  for (const {
+    spec: { path, ...spec },
+    current,
+    action,
+  } of wanted) {
     const base = { path, schedule: spec.cronExpression };
-    const index = stale.findIndex(({ name }) => name === spec.name);
-    const [current] = index === -1 ? [] : stale.splice(index, 1);
     if (current === undefined) {
       const id = await client.createSchedule(composeId, spec);
       changes.push({ ...base, taskUuid: id, action: "created" });
-    } else if (scheduleDifferences(current, spec).length === 0) {
+    } else if (action === "unchanged") {
       changes.push({ ...base, taskUuid: current.id, action: "unchanged" });
     } else {
       await client.updateSchedule(composeId, current.id, { ...spec, enabled: current.enabled });

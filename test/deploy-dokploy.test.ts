@@ -10,6 +10,8 @@ import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { createTarget } from "../src/targets/create.js";
 import { readEnvText } from "../src/targets/dokploy/env-text.js";
 import { DokployTarget, type DokployTargetOptions } from "../src/targets/dokploy/index.js";
+import { projectFiles } from "./deploy-files.js";
+import { dokployFailure, nestedFailure } from "./fixtures/deployment-failures.js";
 
 const KEY = "dokploy-api-key";
 const SECRET = "hunter2";
@@ -78,6 +80,7 @@ class FakeDokploy {
   deployments: Deployment[] = [];
   postgres: Record<string, unknown> | null = null;
   backups: Record<string, unknown>[] = [];
+  hideBackups = false;
   backupRuns: Deployment[] = [];
   schedules: Record<string, unknown>[] = [];
   /** Lists of deployments answered before the new one appears. */
@@ -191,10 +194,12 @@ class FakeDokploy {
           ? Response.json({ message: "Postgres not found", code: "NOT_FOUND" }, { status: 404 })
           : Response.json({
               ...this.postgres,
-              backups: this.backups.map((backup) => ({
-                ...backup,
-                destination: { destinationId: backup.destinationId, region: "fr-par" },
-              })),
+              backups: this.hideBackups
+                ? undefined
+                : this.backups.map((backup) => ({
+                    ...backup,
+                    destination: { destinationId: backup.destinationId, region: "fr-par" },
+                  })),
             });
       case "postgres.deploy":
         this.postgres = { ...this.postgres, applicationStatus: "done" };
@@ -273,6 +278,8 @@ class FakeDokploy {
         }));
         return Response.json({ success: true, message: "Deployment queued" });
       }
+      case "deployment.readLogs":
+        return Response.json(dokployFailure);
       case "deployment.allByCompose":
         if (this.queued.length > 0 && this.queueReads === 0) {
           this.deployments = [...this.queued, ...this.deployments];
@@ -438,6 +445,128 @@ function remoteProject(manifest = postgresManifest()) {
   dokploy.publicIp = WORKLOAD_IP;
   return project(manifest);
 }
+
+describe("Dokploy deployment preview and failure guidance", () => {
+  it.each(["first", "update", "invalid"])("reads only during a %s preview", async (phase) => {
+    const manifest = backupManifest();
+    manifest.vercel.crons = [{ path: "/sync", schedule: "0 1 * * *" }];
+    dokploy.cloud = true;
+    const cwd = await remoteProject(manifest);
+    if (phase === "update") {
+      expect((await deploy(cwd, {})).code).toBe(0);
+      dokploy.schedules.push({
+        ...dokploy.schedules[0],
+        name: "epsylon cron /old?token=synthetic-secret",
+        scheduleId: "stale",
+      });
+    }
+    if (phase === "invalid") dokploy.server.serverStatus = "inactive";
+    dokploy.verifiedRemoteModes = [];
+    dokploy.calls = [];
+    const before = projectFiles(cwd);
+    const result = await deploy(cwd, { dryRun: true, json: true });
+    expect(dokploy.calls.every((c) => c.method === "GET" && Object.keys(c.body).length === 0)).toBe(
+      true,
+    );
+    expect(dokploy.procedures()).not.toContain("compose.deploy");
+    expect(projectFiles(cwd)).toEqual(before);
+    const text = result.stdout + result.stderr + JSON.stringify(dokploy.calls);
+    expect(text).not.toMatch(/synthetic-|hunter2|hello world|dokploy-api-key|postgres(ql)?:\/\//);
+    if (phase === "invalid") {
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).errors[0].code).toBe("DEPLOY_PREREQUISITE");
+      return;
+    }
+    expect(result.code).toBe(0);
+    const { data } = JSON.parse(result.stdout);
+    expect(data).toMatchObject({
+      dryRun: true,
+      host: "dokploy",
+      serverId: "srv_1",
+      environment: "env-1",
+    });
+    expect(data.warnings.join(" ")).toContain("Remote deployment is not enabled");
+    for (const resource of ["application", "migration", "build"])
+      expect(data.changes).toContainEqual(
+        expect.objectContaining({ resource, action: phase === "first" ? "create" : "update" }),
+      );
+    for (const resource of ["domain", "database", "cron", "backup", "environment"])
+      expect(data.changes).toContainEqual(
+        expect.objectContaining({ resource, action: phase === "first" ? "create" : "unchanged" }),
+      );
+    expect(data.changes).toContainEqual(
+      expect.objectContaining({ resource: "migration", action: "unknown" }),
+    );
+    if (phase === "update") {
+      expect(data.changes).toContainEqual({ resource: "cron", action: "delete", detail: "/old" });
+      expect(text).not.toContain(databasePassword());
+    }
+  });
+
+  it("reports the local server and variable names without values", async () => {
+    const result = await deploy(await project(), { dryRun: true });
+    expect(result.stdout).toContain("server local");
+    expect(result.stdout).toContain("API_SECRET");
+    expect(result.stdout).not.toContain(SECRET);
+    expect(dokploy.procedures("POST")).toEqual([]);
+  });
+
+  it("requires authentication and all required inputs even in a preview", async () => {
+    const cwd = await project();
+    for (const env of [
+      { API_SECRET: "" },
+      { DOKPLOY_API_KEY: "" },
+      { DOKPLOY_API_KEY: "invalid-key" },
+    ]) {
+      const result = await deploy(cwd, { dryRun: true, json: true }, env);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).errors[0].code).toBe("DEPLOY_PREREQUISITE");
+      expect(result.stdout + result.stderr).not.toContain("invalid-key");
+    }
+    expect(dokploy.procedures("POST")).toEqual([]);
+  });
+
+  it("reports an omitted backup list as unknown instead of planning a duplicate", async () => {
+    const cwd = await project(backupManifest());
+    expect((await deploy(cwd, {})).code).toBe(0);
+    dokploy.calls = [];
+    dokploy.hideBackups = true;
+    const result = await deploy(cwd, { dryRun: true, json: true });
+    expect(result.code).toBe(0);
+    const changes = JSON.parse(result.stdout).data.changes;
+    expect(changes.filter((change: { resource: string }) => change.resource === "backup")).toEqual([
+      expect.objectContaining({ action: "unknown" }),
+    ]);
+    expect(dokploy.procedures("POST")).toEqual([]);
+  });
+
+  it.each([true, false])(
+    "uses only the failed deployment's logs or a safe fallback (json=%s)",
+    async (json) => {
+      const cwd = await project();
+      dokploy.finalStatus = "error";
+      for (const stage of ["startup", "denied", "nested"]) {
+        if (stage === "denied")
+          dokploy.failures.set("deployment.readLogs", { status: 403, body: nestedFailure });
+        if (stage === "nested")
+          dokploy.failures.set("compose.update", { status: 400, body: nestedFailure });
+        const result = await deploy(cwd, { wait: true, json });
+        expect(result.code).toBe(1);
+        if (json) expect(JSON.parse(result.stdout).errors[0].code).toBe("DEPLOY_FAILED");
+        const message = result.stdout + result.stderr;
+        expect(message).not.toMatch(/synthetic-|hunter2|postgres(ql)?:\/\//);
+        if (stage === "nested") expect(message).toContain("prisma generate");
+        else {
+          expect(message).toContain("Deployments tab in Dokploy");
+          expect(message.includes("Startup failed")).toBe(stage === "startup");
+          expect(dokploy.calls.at(-1)?.query.deploymentId).toBe(
+            dokploy.deployments[0]?.deploymentId,
+          );
+        }
+      }
+    },
+  );
+});
 
 describe("Dokploy workload placement (#214)", () => {
   it.each([

@@ -20,14 +20,14 @@ run `epsylon init --target dokploy` and follow
 To run `check` on every pull request, copy the workflow in
 [docs/ci/github-actions.md](docs/ci/github-actions.md).
 
-| Command          | What it does                                                              |
-| ---------------- | ------------------------------------------------------------------------- |
-| `epsylon doctor` | Checks local tools and project compatibility without writing files (0.7)  |
-| `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                        |
-| `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook  |
-| `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…) |
-| `epsylon deploy` | Creates or updates the application; `--wait` waits until it is live       |
-| `epsylon status` | Shows the application, its domains and its last deployment                |
+| Command          | What it does                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------- |
+| `epsylon doctor` | Checks local tools and project compatibility without writing files (0.7)                 |
+| `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                                       |
+| `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook                 |
+| `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…)                |
+| `epsylon deploy` | Preview changes with `--dry-run`. Use `--wait` on a real deploy for failure diagnostics. |
+| `epsylon status` | Shows the application, its domains and its last deployment                               |
 
 Every command accepts `--json` for CI or other tools. In a release pipeline,
 run `epsylon check --strict` so an unverifiable error-severity rule fails the

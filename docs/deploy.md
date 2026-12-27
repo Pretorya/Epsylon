@@ -79,6 +79,63 @@ Dokploy [status](deploy-dokploy.md#status) compares live server IDs with the
 manifest using `--drift`. Its `--probe` checks the live web server address
 and keeps HTTPS on the public hostname. Check the ingress if DNS differs.
 
+## Preview a deployment
+
+After `epsylon plan`, use the same credentials, Git settings, domain and
+application inputs as for a real deployment.
+
+```sh
+epsylon deploy --dry-run --env-file .env.production
+epsylon deploy --dry-run --env-file .env.production --json
+```
+
+Coolify authenticates reads with `COOLIFY_TOKEN`. Epsylon reads projects,
+servers and, as applicable, the saved applications, environment, database,
+S3 storage, backup schedules and scheduled tasks. Missing required inputs,
+failed authentication or invalid resources stop the preview with exit 1.
+`--cwd`, `--take-over-domain` and `--create-database` model the same choices
+as a real deployment. Omit `--wait` and `--timeout`, which are incompatible
+with `--dry-run`.
+
+Example excerpts from the terminal and from `data.changes` in the version 1
+JSON envelope (`data.dryRun` is `true`).
+
+```text
+Dry run — Coolify, server srv-1, environment production
+  create application: shop and deploy
+  create build: .epsylon/docker-compose.yml [NEXT_PUBLIC_SITE, BUILD_KEY, EPSYLON_BUILD_ID]
+  create environment: Application variables [NEXT_PUBLIC_SITE, BUILD_KEY, EPSYLON_BUILD_ID]
+  create domain: https://shop.example.com
+```
+
+```json
+{"resource":"build","action":"create","detail":".epsylon/docker-compose.yml","variables":["NEXT_PUBLIC_SITE","BUILD_KEY","EPSYLON_BUILD_ID"]}
+```
+
+`create` and `update` describe intended writes. An existing app gets a new
+build even when its domain is `unchanged`. `delete` covers stale managed
+tasks and duplicate backup schedules. `unknown` marks checks such as domain
+ownership and pending SQL migrations. Server selection applies to creates.
+The preview writes no files, uploads no application values, runs no build
+or migration and never probes the site. A successful preview cannot verify
+write permissions, the remote Git checkout or changes made after the reads.
+
+### Diagnose a failed deployment
+
+Use `epsylon deploy --wait` to follow the web build. Migration failures
+also stop a deploy without `--wait`. Epsylon checks the failed deployment's
+available logs for specific errors and prints fixed guidance in the terminal
+or `errors[].message` (`DEPLOY_FAILED`, exit 1). It never prints log lines.
+For example, `ERR_PNPM_OUTDATED_LOCKFILE` calls for regenerating and committing
+the lockfile with `package.json`. If Prisma Client did not initialize, check
+the committed schema and run `prisma generate` before building.
+
+For missing variables, compare the names in `epsylon.yaml` with the environment
+file and check which ones the build needs. If evidence conflicts or is missing,
+open **Deployments** on the Coolify application and find the reported ID.
+Use the migrations application for a failed migration. Check its SQL and
+database history before retrying.
+
 ## What Coolify builds
 
 `deploy` does not upload the Compose file. It creates a Coolify application
