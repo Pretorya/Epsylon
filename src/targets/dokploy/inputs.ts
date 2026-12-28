@@ -100,7 +100,7 @@ export async function selectServer(client: DokployClient, id: string | null | un
         `${mode} requires a server. Set target.dokploy.serverId in epsylon.yaml to the quoted ID of an existing active deployment server.`,
       );
     }
-    return { serverId: null, cloud };
+    return null;
   }
   const server = await client.deploymentServer(id);
   if (server?.id !== id)
@@ -115,7 +115,7 @@ export async function selectServer(client: DokployClient, id: string | null | un
     throw new DeployPrerequisiteError(
       "The deployment server must be active. Check its status in Dokploy and target.dokploy.serverId before retrying.",
     );
-  return { serverId: id, cloud };
+  return id;
 }
 
 /** The environment to create the application in: the one asked for, or the only project's default. */

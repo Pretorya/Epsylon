@@ -76,9 +76,11 @@ sans texte autour) et `--cwd <chemin>`.
 
 Avec Dokploy, `target.dokploy.serverId: null` sélectionne la machine locale
 si l’instance auto-hébergée le permet. Un identifiant entre guillemets comme
-`"srv_eu_1"` permet de vérifier un serveur existant. Les déploiements distants
-restent désactivés. L’application, la base et le service de migration doivent
-partager le même serveur et le même environnement. En cas d’écart, rétablissez
+`"srv_eu_1"` sélectionne un serveur de déploiement actif dans la version
+candidate 0.7. Sur Dokploy Cloud ou une instance qui exige un serveur distant,
+renseignez-le avant `deploy --dry-run`. L’application, la base et le service de
+migration doivent partager le même serveur et le même environnement.
+En cas d’écart, rétablissez
 la sélection d’origine avant de réessayer. Voir [placement et reprise](deploy-dokploy.fr.md#placement-et-reprise).
 Sur Dokploy, [status](deploy-dokploy.fr.md#status) compare les identifiants
 réels au manifeste avec `--drift`. La sonde `--probe` vérifie l’adresse du

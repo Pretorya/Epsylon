@@ -1,5 +1,9 @@
 # Dokploy API for remote placement
 
+The [0.7 deployment matrix](../dogfood/0.7-runbook.md#live-deployment-matrix)
+records the subsequent SSH and Cloud tests and resolves the release
+condition below.
+
 | | |
 | --- | --- |
 | Date | 2026-12-26 |

@@ -75,8 +75,6 @@ import { creationFields, resolvePlacement, verifyPlacement } from "./placement.j
 export interface DokployTargetOptions {
   fetch?: typeof fetch;
   clock?: Clock;
-  /** ADR-0015 release gate. Only the isolated verification harness opts in until #222. */
-  verifiedRemoteModes?: readonly ("cloud" | "self-hosted")[];
 }
 
 /** The port of the generated image (`.epsylon/Dockerfile`). */
@@ -96,7 +94,6 @@ const STATUSES: Readonly<Record<string, DeploymentStatus>> = {
 interface DeployPlan {
   client: DokployClient;
   serverId: string | null;
-  cloud: boolean;
   worker: DokployCompose | null;
   serviceName: string;
   publicUrl: string;
@@ -130,7 +127,6 @@ export class DokployTarget implements Target {
     "On Dokploy, the application deployed last can receive all the traffic: remove the hostname from the other one.";
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly clock: Clock;
-  private readonly verifiedRemoteModes: NonNullable<DokployTargetOptions["verifiedRemoteModes"]>;
   /** Application of the deployments this instance started: their ids do not name it. */
   private readonly started = new Map<string, string>();
   /** Reuse one live observation for the parts of a single status command. */
@@ -142,7 +138,6 @@ export class DokployTarget implements Target {
   constructor(options: DokployTargetOptions = {}) {
     this.fetchImpl = options.fetch;
     this.clock = options.clock ?? realClock;
-    this.verifiedRemoteModes = options.verifiedRemoteModes ?? [];
   }
 
   warnings(input: TargetDeployInput): string[] {
@@ -154,22 +149,11 @@ export class DokployTarget implements Target {
     await this.prepare(input);
   }
 
-  private remoteBlocked(plan: DeployPlan) {
-    return (
-      plan.serverId !== null &&
-      !this.verifiedRemoteModes.includes(plan.cloud ? "cloud" : "self-hosted")
-    );
-  }
-
   async preview(input: TargetDeployInput): Promise<DeployPreview> {
     const plan = await this.prepare(input);
     const { manifest } = input;
     const { database, existing, backup, serverId, environmentId } = plan;
     const warnings: string[] = [];
-    if (this.remoteBlocked(plan))
-      warnings.push(
-        "Remote deployment is not enabled in this release. A real deploy would stop before writing.",
-      );
     if (plan.domainConflicts.length)
       warnings.push(`Domain takeover requested. ${this.sharedDomainNote}`);
     const values = new Map(plan.values);
@@ -219,10 +203,6 @@ export class DokployTarget implements Target {
 
   async deploy(input: TargetDeployInput): Promise<TargetDeployResult> {
     const plan = await this.prepare(input);
-    if (this.remoteBlocked(plan))
-      throw new DeployPrerequisiteError(
-        "Dokploy validated target.dokploy.serverId. Remote deployment is not enabled in this release. Use a release with verified remote placement. No resources were changed.",
-      );
     const run = () => this.apply(input, plan);
     return plan.secret === null ? await run() : await withSecretHidden(plan.secret, run);
   }

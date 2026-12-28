@@ -2,10 +2,10 @@
 
 | | |
 | --- | --- |
-| **Status** | Accepted for implementation. Remote release conditional on live verification |
+| **Status** | Accepted after the 2026-12-27 rehearsal |
 | **Date** | 2026-12-26 |
 | **Amends** | [ADR-0012](0012-dokploy-as-a-second-host.md), [ADR-0013](0013-database-migrations-and-build-secrets.md) |
-| **Evidence** | [Remote placement spike](../spikes/dokploy-remote-servers.md) |
+| **Evidence** | [Remote placement spike](../spikes/dokploy-remote-servers.md), [0.7 deployment matrix](../dogfood/0.7-runbook.md#live-deployment-matrix) |
 | **Issues** | #175, #212 through #216, #222 |
 
 ## Context
@@ -20,8 +20,8 @@ ID. It says nothing about reachability.
 ### Selection and compatibility
 
 Keep schema version 1. Add an optional nullable `target.dokploy.serverId`
-using the existing Dokploy ID syntax. Quote string IDs in YAML. This is a
-design for #213, not a field supported by Epsylon 0.6.
+using the existing Dokploy ID syntax. Quote string IDs in YAML. Epsylon
+0.7 reads this field. Omit it in manifests that must still work with 0.6.
 
 - An explicit ID selects exactly that existing deployment server. No flag,
   environment variable, list order or saved resource may override it.
@@ -72,16 +72,18 @@ application hostname for HTTP and TLS. Use the API host only for verified
 local placement. A private address, proxy or separate ingress can make DNS
 comparison inconclusive. Explain that limit without substituting the API host.
 
-## Consequences and release gate
+## Consequences and verification
 
-Proceed with #213–#216 behind the existing support boundary. Keep deployment
-guarded for unverified modes. For #222 use a dedicated server running no
-other workloads. Verify first deployment and update, data survival, failed
-migration isolation, actual placement of all three services, DNS, drift,
-one scheduled invocation and a restorable backup in an isolated EU destination.
-Record versions, permissions, cleanup and results per mode. Test Cloud
-separately before claiming Cloud support. Without this evidence defer the
-affected scope of #175 and keep local releases independent.
+The [0.7 rehearsal](../dogfood/0.7-runbook.md#live-deployment-matrix)
+verified Cloud on a dedicated VPS and self-hosted Dokploy over SSH to a
+separate Docker daemon. Both passed placement, update, row preservation,
+failed migration isolation, DNS, drift, scheduled invocation and backup
+restore checks. The self-hosted control plane allowed local deployments
+too. The remote-only setting is covered by the fake API.
+
+The CLI now uses the same validated deployment path for all three modes.
+The temporary per-mode test override is removed. Keep testing each mode
+separately when changing server selection or deployment behavior.
 
 No server provisioning, SSH setup, cluster management, Swarm stacks or
 automatic relocation. A user changing machines must plan a separate migration.

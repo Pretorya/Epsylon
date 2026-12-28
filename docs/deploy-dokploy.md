@@ -9,10 +9,11 @@ reports technical gaps only.
 
 ## What is supported
 
-Epsylon deploys to the local machine of a **self-hosted** Dokploy instance,
-tested on v0.31.12. On Dokploy Cloud or a remote server, Epsylon checks the
-selection and stops before creating or updating any resources. Remote placement
-still needs live verification.
+The 0.7 candidate supports local deployment on self-hosted Dokploy and
+deployment to an existing server on self-hosted Dokploy or Dokploy Cloud.
+We tested v0.31.12 locally and over SSH, and Cloud v0.32.0 on a dedicated
+VPS. The [release rehearsal](dogfood/0.7-runbook.md) records each mode
+separately. The published 0.6 CLI supports local Dokploy only.
 
 Swarm stacks are not supported. Epsylon does not move an application from
 Coolify to Dokploy.
@@ -21,9 +22,11 @@ Coolify to Dokploy.
 
 ```bash
 epsylon init --target dokploy
+# For a remote server, set target.dokploy.serverId in epsylon.yaml
 epsylon plan
 epsylon check
 # commit and push .epsylon/ before deploy
+epsylon deploy --dry-run
 epsylon deploy --wait
 ```
 
@@ -81,8 +84,7 @@ Dry run — Dokploy, server local, environment env-1
 can mean missing backup information, an unverified S3 destination or
 pending SQL migrations. Epsylon never requests destination credentials.
 The preview cannot guarantee write access or a successful build. Read
-`data.warnings` before deploying. A validated remote selection can still
-be blocked by the release's remote deployment restrictions.
+`data.warnings` before deploying.
 
 ### Diagnose a failed deployment
 
@@ -104,7 +106,7 @@ Omit `serverId` or leave it `null` to deploy locally when the instance allows
 it. Existing local manifests keep working. Dokploy Cloud and instances with
 `remoteServersOnly` enabled require an explicit ID, even with one visible
 server. Copy the ID of an existing deployment server from Dokploy and quote it
-in `epsylon.yaml`. This example validates a remote selection.
+in `epsylon.yaml`. The following example selects a remote server.
 
 ```yaml
 target:
@@ -135,8 +137,8 @@ environment, a deployment server and the private `dokploy-network`. The key
 needs read access to the project and each saved resource, and permission to
 create or update the services. On a local deployment the create requests omit
 `serverId`. The remote path sends the same explicit ID for all three resources.
-Only the isolated test harness exercises remote writes. Cloud and self-hosted
-remote deployment each require separate live verification before release.
+Provision the server and configure SSH in Dokploy before deploying.
+Epsylon does not set up servers or require your server's SSH private key.
 
 On each attempt, `deploy` checks `composeId`, `postgresId` and `migrationId`
 before the first write, including a retry after partial creation. Keep these
@@ -310,10 +312,9 @@ screen and the command.
 
 ### Checking remote jobs
 
-Remote writes remain gated pending the [0.7 rehearsal](dogfood/0.7-runbook.md).
-Before testing, verify the server and environment for Postgres, the web
-Compose service and any migration worker with `epsylon status --drift --strict`
-after the first deploy. The backup belongs to that Postgres ID and S3
+After the first deploy, run `epsylon status --probe --drift --strict`.
+Verify the server and environment of Postgres, the web Compose service
+and any migration worker in Dokploy. The backup belongs to that Postgres ID and S3
 destination. Each cron belongs to the web Compose ID and runs in the app
 container. Do not attach jobs to the migration worker or control plane.
 
