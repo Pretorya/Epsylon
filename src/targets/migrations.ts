@@ -10,6 +10,7 @@ import { manifestHost } from "../manifest/host.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { realClock } from "./clock.js";
 import { DeployFailedError, DeployPrerequisiteError } from "./errors.js";
+import { type Diagnostic, readOptionalDiagnostic } from "./failures.js";
 import type { Target, TargetDeployInput } from "./target.js";
 
 export function checkMigrationPlan(cwd: string, manifest: ManifestV1): void {
@@ -40,7 +41,7 @@ export async function runMigrations(
   const clock = input.migration?.clock ?? realClock;
   const deadline = input.migration?.deadline ?? clock.now() + 900_000;
   let outcome = "failed";
-  let hint = "";
+  let diagnostic: Diagnostic | undefined;
   let deployment = "";
   try {
     const id = await start();
@@ -50,10 +51,14 @@ export async function runMigrations(
       while (clock.now() < deadline) {
         const state = await target.deploymentStatus(input, id);
         const { status } = state;
-        hint = state.hint ?? "";
         if (status === "finished") return;
         if (status !== "queued" && status !== "in_progress") {
           outcome = "failed";
+          diagnostic = state.diagnostic;
+          if (state.readDiagnostic)
+            diagnostic =
+              (await readOptionalDiagnostic(state.readDiagnostic, deadline - clock.now())) ??
+              diagnostic;
           break;
         }
         await clock.sleep(Math.min(5000, deadline - clock.now()));
@@ -64,11 +69,19 @@ export async function runMigrations(
     if (error instanceof MigrationSetupError) throw error;
     outcome = "failed";
   }
-  throw new DeployFailedError(
+  const hint = diagnostic?.logs === "matched" ? diagnostic.nextStep : "";
+  const failure = new DeployFailedError(
     "Database migration " +
       outcome +
       `. Web deployment was not started. Check the migrations application logs${deployment} in ${manifestHost(input.manifest).label} and verify the database migration history before retrying.${hint ? ` ${hint}` : ""}`,
   );
+  failure.diagnostic = {
+    stage: "migration",
+    evidence: `The migration job ${outcome}. Web deployment was not started.${diagnostic ? ` ${diagnostic.evidence}` : ""}`,
+    nextStep: hint || "Inspect the migration job and SQL history before retrying.",
+    ...(diagnostic?.logs ? { logs: diagnostic.logs } : {}),
+  };
+  throw failure;
 }
 
 export class MigrationSetupError extends DeployPrerequisiteError {}

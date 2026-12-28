@@ -9,7 +9,9 @@ import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { createTarget } from "../targets/create.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
+import { type Diagnostic, describeDiagnostic } from "../targets/failures.js";
 import type { BackupStatus, CronTaskStatus, DeploymentSummary } from "../targets/target.js";
+import { healthDiagnostic, probeOutcome } from "./deploy-health.js";
 import { MANIFEST_MISSING } from "./plan.js";
 import {
   describeProbe,
@@ -151,6 +153,18 @@ export async function runStatus(
       probe = await probeHostname(hostname, server, deps.probe, settings);
     }
     const probeFailed = probe !== undefined && !probe.ok;
+    let diagnostic: Diagnostic | undefined;
+    if (probe && !probe.ok) {
+      // A custom hostname can refer to an entirely different deployment.
+      const current = application.domains.some((domain) => hostnameOf(domain) === probe?.hostname);
+      diagnostic = await healthDiagnostic(
+        { outcome: probeOutcome(probe), attempts: 1, probe },
+        current && last?.status === "finished"
+          ? (ms) =>
+              target.startupDiagnostic(input, application.serviceUuid, last.deploymentUuid, ms)
+          : undefined,
+      );
+    }
     const domains = probing ? application.domains.map(displayDomain) : [...application.domains];
 
     if (json) {
@@ -171,6 +185,7 @@ export async function runStatus(
         backup: backup === null ? null : (JSON.parse(JSON.stringify(backup)) as JsonObject),
       };
       if (application.placements) data.placements = application.placements.map((p) => ({ ...p }));
+      if (diagnostic) data.diagnostic = diagnostic;
       if (probe !== undefined) {
         data.probe = JSON.parse(JSON.stringify(probe)) as JsonObject;
       }
@@ -222,6 +237,7 @@ export async function runStatus(
         io.writeOut(`${describeProbe(probe, host.label).join("\n")}\n`);
         if (probeFailed) {
           io.writeErr(`${probeMessage(probe)}\n`);
+          if (diagnostic) io.writeErr(`${describeDiagnostic(diagnostic)}\n`);
         }
       }
       if (drift !== undefined) {

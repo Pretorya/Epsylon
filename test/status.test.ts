@@ -374,6 +374,22 @@ describe("epsylon status", () => {
       }
     });
 
+    it("keeps the HTTP diagnosis on a 500 without matching deployment logs", async () => {
+      const { fetch, urls } = fetchWith(coolify);
+      const result = await status(project(APP), fetch, true, ENV, {
+        probe: "other.example.com",
+        deps: {
+          resolve: async () => ["203.0.113.7"],
+          https: async () => ({ ...READY, status: 500 }),
+        },
+      });
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        data: { diagnostic: { stage: "http", evidence: expect.stringContaining("500") } },
+        errors: [{ code: PROBE_FAILED }],
+      });
+      expect(urls.some((url) => url.includes("/logs"))).toBe(false);
+    });
+
     it("reports a timed out probe without inventing an HTTP status", async () => {
       const { fetch } = fetchWith(coolify);
       const result = await status(project(APP), fetch, true, ENV, {

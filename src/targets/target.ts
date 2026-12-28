@@ -1,5 +1,6 @@
 import type { ManifestV1 } from "../manifest/schema.js";
 import type { Clock } from "./clock.js";
+import type { Diagnostic, ReadDiagnostic } from "./failures.js";
 import type { DeployPreview } from "./preview.js";
 
 export interface TargetDeployInput {
@@ -24,6 +25,8 @@ export interface TargetDeployInput {
    * return it (ADR-0012). 30 seconds by default; `--wait` raises it.
    */
   deploymentIdTimeoutSeconds?: number;
+  /** Check that the selected public URL can be verified with the HTTPS probe. */
+  verifyHealth?: boolean;
 }
 
 export interface DatabaseChange {
@@ -176,7 +179,9 @@ export type DeploymentStatus =
 export interface DeploymentState {
   status: DeploymentStatus;
   /** Fixed guidance only, never provider text. */
-  hint?: string;
+  diagnostic?: Diagnostic;
+  /** Optional log read, deferred until the caller has recorded the deployment status. */
+  readDiagnostic?: ReadDiagnostic;
 }
 
 export interface DeploymentSummary {
@@ -222,6 +227,13 @@ export interface Target {
   backup(input: TargetDeployInput): Promise<BackupStatus | null>;
   /** Differences between the manifest and the application, read only (#143). */
   drift(input: TargetDeployInput): Promise<DriftReport>;
+  /** A single optional log read. Only fixed diagnostic descriptions may leave the target. */
+  startupDiagnostic(
+    input: TargetDeployInput,
+    applicationId: string,
+    deploymentId: string,
+    timeoutMs: number,
+  ): Promise<Diagnostic | undefined>;
   /** Read the state of one deployment started by `deploy`. */
   deploymentStatus(input: TargetDeployInput, deploymentUuid: string): Promise<DeploymentState>;
 }

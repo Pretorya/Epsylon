@@ -192,6 +192,7 @@ describe("deploy with a standalone Coolify Postgres", () => {
     const failed = await deploy(cwd, host.fetch, { wait: true, json: true });
     expect(failed.code).not.toBe(0);
     expect(failed.stdout).toContain("Database migration failed");
+    expect(JSON.parse(failed.stdout).data.diagnostic.stage).toBe("migration");
     expect(coolifyBlock(readManifestFile(join(cwd, "epsylon.yaml")))).toMatchObject({
       migrationUuid: "worker0001",
       applicationUuid: APP,
