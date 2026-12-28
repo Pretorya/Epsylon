@@ -58,6 +58,55 @@ Tout résultat `error` entraîne le code de sortie **1** et figure dans
 contrôles ignorés. Un diagnostic réussi ne garantit pas la réussite du build
 ou du déploiement.
 
+### Mode standalone de Next.js
+
+Le Dockerfile copie `.next/standalone`. Le contrôle `next-config` analyse
+`next.config.js`, `.mjs`, `.ts` ou `.mts` dans l’application choisie sans importer le
+fichier. Dans `doctor --json`, `data.nextConfig.file` et `findings` indiquent
+le réglage, son état, les indices et la correction proposée. Un réglage
+compatible passe le contrôle. Une option absente ou indéterminée produit
+un avertissement. Une incompatibilité avérée, par exemple un export statique ou un `distDir` personnalisé,
+produit une erreur. Vérifiez que vous souhaitez utiliser un serveur Node
+avant de renoncer à l’export statique.
+
+Pour un serveur Node, utilisez `output: "standalone"`. Pour une application
+d’un monorepo pnpm, donnez aussi à `outputFileTracingRoot` le chemin absolu
+de la racine du monorepo. Depuis `apps/web`, utilisez
+`resolve(import.meta.dirname, "../..")` avec `resolve` importé de `node:path`
+en module ES ou `require("node:path").resolve(__dirname, "../..")` en
+CommonJS. Les paquets partagés restent ainsi dans l’image et le serveur
+se trouve dans `.next/standalone/apps/web/server.js`. Une variable
+d’environnement ou `process.cwd()` ne suffit pas à confirmer cette racine
+par analyse statique.
+
+Enregistrez vos modifications locales. Lancez ces commandes dans le dossier
+de l’application ou ajoutez le même `--cwd apps/web` à chacune.
+
+```bash
+epsylon doctor
+epsylon init --fix-next
+# Remplacez PREVIEW_ID par l’identifiant du diff que vous avez vérifié
+epsylon init --fix-next --apply PREVIEW_ID
+epsylon doctor
+```
+
+`--fix-next` seul ou avec `--dry-run` affiche un diff unifié sans écrire.
+Sur les lignes scindées, `[unchanged]` masque le contenu conservé pour
+protéger les valeurs sensibles. Avec `--json`, consultez `data.action`,
+`data.diff` et `data.previewId`. La commande revérifie la proposition avant
+d’écrire. Si elle a changé, relancez la prévisualisation. Une fois la
+correction appliquée, les exécutions suivantes indiquent `unchanged`.
+Lancez `init` séparément pour le manifeste.
+
+L’outil ajoute les options manquantes à un objet exporté directement ou
+via une constante simple, ou crée `next.config.mjs`. Traitez manuellement
+les fonctions d’enrobage, les décompositions d’objets, les clés calculées,
+les choix contradictoires, les fichiers multiples et les liens. Pour annuler,
+retirez uniquement les lignes et l’import ajoutés ou supprimez le nouveau
+fichier si vous ne l’avez pas modifié depuis. Vérifiez le démarrage avec
+le build généré. Dans les comparatifs, comptez ces corrections parmi les
+changements de configuration.
+
 ## Ordre
 
 ```bash

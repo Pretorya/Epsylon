@@ -68,6 +68,12 @@ case "$1" in
     ;;
   *) echo "Unknown app: $1" >&2; exit 1 ;;
 esac
+# Prove the reviewed standalone edit builds a runnable image in both layouts.
+if [[ "$1" = next-postgres-app || "$1" = pnpm-turbo ]]; then
+  sed -i '/^  output:/d; /^  outputFileTracingRoot:/d; /^import { resolve }/d' "$app_dir/next.config.mjs"
+  preview="$(node "$cli" init --cwd "$app_dir" --fix-next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).data.previewId')"
+  node "$cli" init --cwd "$app_dir" --fix-next --apply "$preview"
+fi
 node "$cli" init --cwd "$app_dir" --target "$target"
 if [ "$1" = prisma-npm ]; then
   sed -i '/name: E2E_BUILD_TOKEN/a\      build: true' "$work/epsylon.yaml"

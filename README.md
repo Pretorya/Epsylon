@@ -45,6 +45,10 @@ Run `epsylon doctor` before `init` or `epsylon doctor --cwd apps/web --json`
 from a workspace. Exit 1 means a blocking error. Warnings and skipped
 checks alone return 0. See [how to read the report](docs/deploy.md#local-diagnostics).
 
+If the standalone settings are missing, run `epsylon init --fix-next`
+in the app directory. [Review the diff](docs/deploy.md#nextjs-standalone-output)
+before applying it. This mode leaves `epsylon.yaml` alone.
+
 When upgrading, keep your saved service IDs and review
 `epsylon init --update --dry-run`. A migration hidden in an install or
 build script can now stop `plan`. Follow the [upgrade steps](docs/release/0.7.0.md#upgrade-from-05-or-06)

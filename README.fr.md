@@ -51,6 +51,10 @@ vaut 1 en cas d’erreur bloquante et 0 si le rapport ne contient que des
 succès, des avertissements ou des contrôles ignorés.
 Voir [comment lire le rapport](docs/deploy.fr.md#diagnostic-local).
 
+Si les réglages du mode standalone manquent, lancez `epsylon init --fix-next`
+dans le dossier de l’application. [Examinez le diff](docs/deploy.fr.md#mode-standalone-de-nextjs)
+avant de l’appliquer. Ce mode laisse `epsylon.yaml` intact.
+
 Lors de la mise à niveau, conservez vos identifiants de services et vérifiez
 le résultat de `epsylon init --update --dry-run`. Une migration dans un
 script d’installation ou de build peut désormais bloquer `plan`. Consultez

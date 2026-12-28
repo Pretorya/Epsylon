@@ -42,6 +42,8 @@ describe("epsylon", () => {
       "--force",
       "--update",
       "--dry-run",
+      "--fix-next",
+      "--apply",
       "--target",
       "--cwd",
     ]);
