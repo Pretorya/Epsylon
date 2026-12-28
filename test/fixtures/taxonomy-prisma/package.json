@@ -1,0 +1,7 @@
+{
+  "name": "taxonomy-prisma",
+  "private": true,
+  "scripts": { "build": "next build", "postinstall": "prisma generate" },
+  "dependencies": { "next": "13.3.0", "@prisma/client": "^4.13.0" },
+  "devDependencies": { "prisma": "^4.13.0" }
+}

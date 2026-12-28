@@ -107,6 +107,58 @@ fichier si vous ne l’avez pas modifié depuis. Vérifiez le démarrage avec
 le build généré. Dans les comparatifs, comptez ces corrections parmi les
 changements de configuration.
 
+### Moteurs Prisma et Docker
+
+Si Prisma est détecté, `doctor --json` fournit `data.prisma.images` et
+`data.prisma.findings`. Vérifiez les chemins du paquet et du schéma, les
+versions résolues, le générateur et `binaryTargets`. Le diagnostic utilise
+les fichiers de verrouillage npm et pnpm, y compris pour les dépendances
+compilées du monorepo, puis les versions exactes déclarées. Une version
+absente, une expression calculée ou une image non reconnue reste indéterminée.
+
+Le contrôle suit les étapes de build et d’exécution de `.epsylon/Dockerfile`
+si ce fichier existe. Un nouveau `plan` utilise la version de Node du
+manifeste sur Alpine aux deux étapes et écrase les retouches du Dockerfile.
+Vérifiez l’architecture, les bibliothèques et les fichiers générés dans les
+images réellement utilisées.
+
+| Famille d’image | Exemple de moteur natif pour x86-64 |
+| --- | --- |
+| Alpine 3.17+ avec musl et OpenSSL 3 | `linux-musl-openssl-3.0.x` |
+| Debian Bookworm avec glibc et OpenSSL 3 | `debian-openssl-3.0.x` |
+
+Consultez la [matrice Prisma](https://www.prisma.io/docs/orm/v6/reference/prisma-schema-reference#binarytargets-options)
+pour les autres architectures. Avec Alpine et OpenSSL 3, la cible x86-64
+exige au minimum la CLI Prisma 4.8.0 et la cible ARM64 la version 4.10.0.
+Une cible exclusive pour la mauvaise
+bibliothèque C ou un conflit avéré de version OpenSSL produit une erreur.
+`native` dépend du milieu de génération. [Taxonomy](spikes/public-apps-0.7.md)
+a échoué avec Prisma 4.13 faute de `libssl.so.1.1`. Sur Alpine récent,
+[la détection d’OpenSSL peut se rabattre sur la version 1.1](https://www.prisma.io/docs/orm/reference/system-requirements).
+Mettez à niveau la CLI et le client ensemble, actualisez le verrouillage et
+régénérez le client sur la plateforme cible. Évitez les bibliothèques
+obsolètes. Sans moteur natif, vérifiez séparément l’adaptateur et les outils
+de migration. MySQL et SQLite restent à gérer en dehors d’Epsylon.
+Le diagnostic ne modifie ni le fournisseur ni les dépendances.
+
+### Accès à la base pendant le build
+
+Lisez `data.databaseAccess` avec `data.buildInputs` et `data.migrationRisks`.
+Chaque entrée indique l’emplacement, la phase, le degré de certitude,
+les indices et la suite à donner. Une validation confirmée identifie une
+exigence du code. Le diagnostic ne l’exécute pas et ne teste pas le réseau.
+
+| Phase | Vérification |
+| --- | --- |
+| `validation` / `build-input` | Vérifiez le nom de la variable et le script qui l’utilise. Une URL valide peut pointer vers une base inaccessible. |
+| `build-query` / `prerender` | Examinez le script, le module ou la route indiquée. Déplacez les lectures de données actualisées au moment de la requête, par exemple avec [connection()](https://nextjs.org/docs/app/api-reference/functions/connection) avant la lecture. Si la génération statique exige des données, utilisez une base isolée accessible depuis le conteneur de build. Réservez les secrets aux builds de confiance. |
+| `runtime` | Vérifiez la connexion depuis l’application démarrée. Gardez les identifiants à l’exécution. |
+| `uncertain` | Examinez les fonctions intermédiaires, les paramètres dynamiques et le cache. L’analyse reconnaît les appels directs courants et ne suit pas tous les imports. |
+| `migration` | Retirez les mutations de l’installation et du build. Vérifiez la commande de migration avant de déployer. `plan` continue de bloquer les scripts à risque. |
+
+Le rapport peut indiquer à la fois une validation et une requête pour
+la même URL. Aucun de ces indices n’active les secrets de build.
+
 ## Ordre
 
 ```bash

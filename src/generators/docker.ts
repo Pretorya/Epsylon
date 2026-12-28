@@ -103,6 +103,10 @@ interface PackageManagerRecipe {
   toolLines: string[];
 }
 
+export function nodeImage(stack: ManifestV1["stack"]) {
+  return `node:${stack.nodeVersion ?? DEFAULT_NODE_MAJOR}-alpine`;
+}
+
 /**
  * Dockerfile and Compose for a Next.js app. On Coolify, Postgres is a standalone database that
  * `deploy` keeps (ADR-0011), so the main Compose file has the app only; when Postgres was
@@ -201,7 +205,7 @@ CMD ${JSON.stringify(command)}
 # Requires output: "standalone" in next.config.
 ${version}
 # packageManager: ${packageManagerLabel(stack)}
-FROM node:${stack.nodeVersion ?? DEFAULT_NODE_MAJOR}-alpine AS base
+FROM ${nodeImage(stack)} AS base
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 

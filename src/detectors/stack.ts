@@ -212,7 +212,7 @@ function projectName(pkg: PackageJson, cwd: string): string {
   return basename(cwd);
 }
 
-function dependencyVersion(pkg: PackageJson, name: string): string | undefined {
+export function dependencyVersion(pkg: PackageJson, name: string): string | undefined {
   for (const field of [pkg.dependencies, pkg.devDependencies]) {
     const version = field?.[name];
     if (typeof version === "string" && version.length > 0) {

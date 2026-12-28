@@ -95,6 +95,54 @@ only the added lines and import, or delete the newly created file if it
 has no later edits. Run the generated build to confirm the server starts.
 Report applied fixes as configuration changes in benchmarks.
 
+### Prisma engines and Docker
+
+`doctor --json` reports `data.prisma.images` and `data.prisma.findings` when
+it finds Prisma. Check the package and schema paths, resolved versions,
+generator and `binaryTargets`. Doctor reads npm and pnpm locks, including
+built pnpm workspace dependencies, and falls back to exact package pins.
+Missing versions, computed settings and unrecognised image names stay unknown.
+
+The check follows the builder and runner in `.epsylon/Dockerfile` when
+available. A fresh `plan` uses the manifest's Node version on Alpine in
+both stages and overwrites local Dockerfile edits. Verify the CPU, installed
+libraries and generated files in the actual images before deploying.
+
+| Image family | Example native query engine for x86-64 |
+| --- | --- |
+| Alpine 3.17+ with musl and OpenSSL 3 | `linux-musl-openssl-3.0.x` |
+| Debian Bookworm with glibc and OpenSSL 3 | `debian-openssl-3.0.x` |
+
+See the [Prisma target matrix](https://www.prisma.io/docs/orm/v6/reference/prisma-schema-reference#binarytargets-options)
+for other architectures. The Alpine OpenSSL 3 target requires Prisma CLI
+4.8.0 or later on x86-64 and 4.10.0 or later on ARM64. An exclusive target for the wrong C library or a
+known conflicting OpenSSL version is an error. `native` depends on the
+generation environment. [Taxonomy](spikes/public-apps-0.7.md) hit a missing
+`libssl.so.1.1` with Prisma 4.13. This is a risk on current Alpine because
+[OpenSSL detection can fall back to 1.1](https://www.prisma.io/docs/orm/reference/system-requirements).
+Upgrade the CLI and client together, refresh the lock and regenerate on the
+target platform. Avoid adding obsolete libraries. With an engine-free client,
+check the driver adapter and migration tooling separately. MySQL and SQLite
+still require external management. Doctor changes no provider or package.
+
+### Database access during a build
+
+Read `data.databaseAccess` alongside `data.buildInputs` and
+`data.migrationRisks`. Each entry gives a source location, phase, confidence,
+evidence and next step. A confirmed guard identifies a requirement. Doctor
+never runs it, reads secret values from your environment or tests connectivity.
+
+| Phase | What to check |
+| --- | --- |
+| `validation` / `build-input` | Check the named variable and the guard or script that consumes it. A valid URL can still point to an unreachable server. |
+| `build-query` / `prerender` | Inspect the indicated script, module import or route. Move live reads to request time, for example with [connection()](https://nextjs.org/docs/app/api-reference/functions/connection) before the query. If static generation needs rows, provide an isolated database reachable from the builder and opt into secrets only for trusted builds. |
+| `runtime` | Verify the running app's connection. Keep credentials at runtime. |
+| `uncertain` | Inspect wrappers, dynamic parameters and route caching. Static analysis recognises common direct calls and cannot follow arbitrary imports. |
+| `migration` | Remove database mutations from install and build hooks. Review the migration command before deploying. `plan` still blocks risky hooks. |
+
+A route can appear alongside a validation for the same URL. Neither a
+possible query nor a runtime finding automatically enables build secrets.
+
 ## Order
 
 ```bash
