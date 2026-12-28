@@ -705,17 +705,27 @@ function parsePostgres(
           : null
         : jobList(body.backups, "backupId", { postgresId: id }).map(({ id: backupId, entry }) => {
             const destinationId = text(entry.destinationId);
-            if (!destinationId)
-              throw new DeployFailedError("Dokploy returned an incomplete backup list.");
+            const schedule = text(entry.schedule);
+            const database = text(entry.database);
+            if (
+              !destinationId ||
+              typeof entry.enabled !== "boolean" ||
+              !schedule ||
+              typeof entry.prefix !== "string" ||
+              !database
+            )
+              throw new DeployFailedError(
+                "Dokploy returned an incomplete backup list. Check backup read permissions and the schedule in Dokploy before retrying.",
+              );
             return {
               id: backupId,
               destinationId,
-              schedule: text(entry.schedule) ?? "",
-              enabled: entry.enabled === true,
+              schedule,
+              enabled: entry.enabled,
               keepLatestCount:
                 typeof entry.keepLatestCount === "number" ? entry.keepLatestCount : null,
-              database: text(entry.database) ?? "",
-              prefix: text(entry.prefix) ?? "",
+              database,
+              prefix: entry.prefix,
               serviceName: text(entry.serviceName),
               metadata: entry.metadata ?? null,
             };

@@ -374,13 +374,38 @@ Ne rattachez aucune tâche au service de migration ni au panneau de contrôle.
    possibilité de restaurer les données. Testez la restauration séparément.
    Ne journalisez ni en-têtes, ni URL de connexion, ni identifiants de stockage.
 
-Avec Dokploy Cloud v0.32.0, suspendez une sauvegarde **avant** de modifier
-son horaire. Gardez l’expression en cours lors de la mise en pause, puis
-surveillez les deux échéances suivantes dans l’historique et le bucket.
-Lors de l’essai de la 0.7, une modification simultanée de l’horaire et de
-l’état a laissé la tâche active malgré `enabled: false`. Dans ce cas,
-répétez la mise en pause avec l’ancienne expression. Vérifiez l’arrêt des
-envois avant de changer l’horaire ou de supprimer les ressources de test.
+### Modifier l’horaire d’une sauvegarde en sécurité
+
+Sur Dokploy Cloud v0.32.0, une modification simultanée de l’horaire et de
+l’état a laissé l’ancienne tâche active malgré `enabled: false`. Sur Cloud
+comme en auto-hébergement, cet état décrit la configuration déclarée.
+`status` affiche séparément la dernière exécution, qui peut avoir réussi
+avant la suspension.
+
+1. Notez les identifiants de la base, de la tâche et de la destination,
+   la rétention, le fuseau et l’expression en cours. Dans Dokploy,
+   **suspendez la tâche sans modifier l’expression**. Évitez les modifications
+   concurrentes. Laissez les transferts en cours se terminer.
+2. Comparez l’historique des exécutions et les clés, tailles et dates des
+   objets S3 avant et après **deux échéances complètes de l’ancien horaire**.
+   Prévoyez le délai de transfert. La rétention peut masquer une nouvelle
+   sauvegarde si vous comptez seulement les objets. Si l’ancienne tâche tourne
+   encore, répétez la suspension avec son expression initiale et recommencez
+   le contrôle.
+3. Modifiez `schedule` dans le manifeste, vérifiez `deploy --dry-run` puis
+   déployez. Pour une tâche suspendue, Epsylon réapplique la pause avec
+   l’ancienne expression et relit son état avant de modifier l’horaire.
+   Il vérifie la configuration obtenue avant de supprimer les doublons.
+   Observez à nouveau deux échéances. Réactivez séparément la tâche dans
+   Dokploy avec la nouvelle expression et vérifiez le prochain envoi planifié.
+4. En cas d’échec, vérifiez les droits de lecture et de modification ainsi
+   que la tâche dans Dokploy avant de réessayer. Gardez l’identifiant
+   enregistré de la base. Évitez de recréer une tâche en cas de réponse ambiguë.
+
+`data.backup.executionWarning` dans `deploy --json` et `status --json` signale
+une suspension déclarée. Un changement d’horaire produit aussi un avertissement
+au déploiement. Epsylon ne peut observer directement ni le planificateur ni
+le bucket. Voir le [test de la 0.8](dogfood/0.8-runbook.md#backup-timers).
 
 ## `status`
 

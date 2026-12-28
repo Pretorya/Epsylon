@@ -232,6 +232,7 @@ export async function runStatus(
       }
       if (backup !== null) {
         io.writeOut(`${describeBackup(backup, host.label)}\n`);
+        if (backup.executionWarning) io.writeErr(`Warning: ${backup.executionWarning}\n`);
       }
       if (probe !== undefined) {
         io.writeOut(`${describeProbe(probe, host.label).join("\n")}\n`);
