@@ -2,6 +2,33 @@
 
 All notable changes to the published npm package are documented here.
 
+## [0.7.0] - 2026-12-28
+
+Use `epsylon doctor` to check an app locally and `epsylon deploy --dry-run`
+to preview changes on the host. Dokploy deployments now support existing
+remote servers. Read the [upgrade notes](docs/release/0.7.0.md) before
+regenerating files for an existing project.
+
+### Added
+
+- Check local prerequisites, lockfiles, build inputs and migration risks with `doctor`. It works without a manifest or provider credentials (#217).
+- Preview authenticated provider changes on Coolify and Dokploy without writing. Use `deploy --wait` for guidance on common install, build, migration and startup failures (#218, #219).
+- Select an existing Dokploy deployment server with `target.dokploy.serverId`. The web service, migration worker and private Postgres share one placement. `status --probe --drift` checks live placement and the workload address. Remote schedules and backups follow the selected services (#175, #212–#216).
+
+### Changed
+
+- `init` and `plan` explain possible and confirmed build inputs. Secrets still require explicit opt-in. Review Vercel command overrides, conflicting lockfiles and package manager mismatches before building (#206, #209, #210).
+- **Upgrade impact.** `plan` can now stop on database changes hidden behind chained scripts or conditional migration wrappers. Move reviewed migrations to the separate job before retrying (#207).
+
+### Fixed
+
+- Generate shared Prisma clients in the owning pnpm workspace packages before building the selected app (#208).
+- Reduce false ISR warnings from client-side revalidation and generated assets (#211).
+
+The [public benchmark](docs/spikes/public-apps-0.7.md) reached seven configured
+images out of ten. The [deployment matrix](docs/dogfood/0.7-runbook.md)
+records legacy manifest reuse, failed rollouts and backup restores (#220–#222).
+
 ## [0.6.0] - 2026-12-25
 
 This release adds database migrations and private build inputs on both hosts.
@@ -167,6 +194,8 @@ First usable release for migrating a Vercel-style Next.js app to Coolify on sove
 - Normalize duplicated `EPSYLON_GIT_REPOSITORY` values.
 - Send GitHub `owner/repo` slug to Coolify to avoid doubled clone URLs.
 
+[0.7.0]: docs/release/0.7.0.md
+[0.6.0]: docs/release/0.6.0.md
 [0.5.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.3.0

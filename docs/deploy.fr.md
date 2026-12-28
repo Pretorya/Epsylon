@@ -17,6 +17,11 @@ epsylon --help
 Depuis ce dépôt, `pnpm install && pnpm build` puis `node dist/cli.js`, ou
 `pnpm dev`, lancent les mêmes commandes.
 
+Si vous passez de la 0.5 ou de la 0.6 à la 0.7, conservez les identifiants
+de l’application et de la base. Suivez les [étapes de mise à niveau](release/0.7.0.md#upgrade-from-05-or-06)
+avant de régénérer les fichiers. Même si le build précédent a réussi, `plan`
+peut désormais bloquer une migration appelée indirectement par un script.
+
 ## Diagnostic local
 
 Lancez `epsylon doctor` avant `init` ou après une modification des dépendances.
@@ -76,8 +81,8 @@ sans texte autour) et `--cwd <chemin>`.
 
 Avec Dokploy, `target.dokploy.serverId: null` sélectionne la machine locale
 si l’instance auto-hébergée le permet. Un identifiant entre guillemets comme
-`"srv_eu_1"` sélectionne un serveur de déploiement actif dans la version
-candidate 0.7. Sur Dokploy Cloud ou une instance qui exige un serveur distant,
+`"srv_eu_1"` sélectionne un serveur de déploiement actif avec Epsylon 0.7.
+Sur Dokploy Cloud ou une instance qui exige un serveur distant,
 renseignez-le avant `deploy --dry-run`. L’application, la base et le service de
 migration doivent partager le même serveur et le même environnement.
 En cas d’écart, rétablissez

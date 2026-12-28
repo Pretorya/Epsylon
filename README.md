@@ -4,16 +4,15 @@ English · [Français](README.fr.md)
 
 Migrate a Vercel-hosted Next.js app to sovereign European infrastructure with
 [Coolify](https://coolify.io) or [Dokploy](https://dokploy.com), with
-technical GDPR checks along the way. The 0.7 candidate supports local
-Dokploy and [existing deployment servers](docs/deploy-dokploy.md#server-selection)
-on self-hosted Dokploy and Dokploy Cloud. The published 0.6 CLI supports
-local Dokploy only.
+technical GDPR checks along the way. Deploy locally with self-hosted
+Dokploy or select an [existing server](docs/deploy-dokploy.md#server-selection)
+on self-hosted Dokploy or Dokploy Cloud.
 
-`init`, `plan`, `check`, `deploy`, and `status` are implemented. Since the
-[0.1.0 release](docs/release/0.1.0.md) (latest: [0.6.0](docs/release/0.6.0.md)), install with `npm install -g epsylon`
-(or run from this repository with `pnpm dev`). The Coolify path, including the
-environment variables and `target.coolify.applicationUuid`, is
-[docs/deploy.md](docs/deploy.md) ([français](docs/deploy.fr.md)). For Dokploy,
+Install [Epsylon 0.7.0](docs/release/0.7.0.md) with `npm install -g epsylon`
+on Node.js 24 or later. Run `epsylon doctor` before generating files and
+`epsylon deploy --dry-run` to preview changes using authenticated reads.
+See the [Coolify guide](docs/deploy.md) ([français](docs/deploy.fr.md))
+for environment variables and `target.coolify.applicationUuid`. For Dokploy,
 run `epsylon init --target dokploy` and follow
 [docs/deploy-dokploy.md](docs/deploy-dokploy.md)
 ([français](docs/deploy-dokploy.fr.md)).
@@ -25,7 +24,7 @@ To run `check` on every pull request, copy the workflow in
 
 | Command          | What it does                                                                             |
 | ---------------- | ---------------------------------------------------------------------------------------- |
-| `epsylon doctor` | Checks local tools and project compatibility without writing files (0.7)                 |
+| `epsylon doctor` | Checks local tools and project compatibility without writing files                       |
 | `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                                       |
 | `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook                 |
 | `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…)                |
@@ -43,9 +42,13 @@ summary of every rule you can hand to whoever reviews data protection. See
 ## Local diagnostics
 
 Run `epsylon doctor` before `init` or `epsylon doctor --cwd apps/web --json`
-from a workspace. Until 0.7 ships, run `pnpm dev doctor --cwd /path/to/app`
-from this checkout. Exit 1 means a blocking error. Warnings and skipped
+from a workspace. Exit 1 means a blocking error. Warnings and skipped
 checks alone return 0. See [how to read the report](docs/deploy.md#local-diagnostics).
+
+When upgrading, keep your saved service IDs and review
+`epsylon init --update --dry-run`. A migration hidden in an install or
+build script can now stop `plan`. Follow the [upgrade steps](docs/release/0.7.0.md#upgrade-from-05-or-06)
+before deploying.
 
 ## pnpm workspaces
 

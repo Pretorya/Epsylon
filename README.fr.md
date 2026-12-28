@@ -5,13 +5,14 @@
 Migrer une application Next.js hébergée sur Vercel vers une infrastructure
 européenne souveraine avec [Coolify](https://coolify.io) ou
 [Dokploy](https://dokploy.com), avec des contrôles techniques liés au RGPD.
-La version candidate 0.7 prend en charge Dokploy en local et les
-[serveurs de déploiement existants](docs/deploy-dokploy.fr.md)
-sur Dokploy auto-hébergé et Dokploy Cloud. La version publiée 0.6 prend
-uniquement en charge Dokploy en local.
+Déployez en local avec Dokploy auto-hébergé ou choisissez un
+[serveur existant](docs/deploy-dokploy.fr.md) sur Dokploy auto-hébergé
+ou Dokploy Cloud.
 
-Installez [Epsylon 0.6.0](docs/release/0.6.0.md) avec `npm install -g epsylon`
-(Node.js 24 ou plus). Le parcours
+Installez [Epsylon 0.7.0](docs/release/0.7.0.md) avec `npm install -g epsylon`
+(Node.js 24 ou plus). Lancez `epsylon doctor` avant de générer les fichiers.
+Pour prévisualiser les changements, `epsylon deploy --dry-run` interroge
+l’hébergeur en lecture seule avec vos identifiants. Le parcours
 Coolify complet, avec les variables d'environnement et
 `target.coolify.applicationUuid`, est dans
 [docs/deploy.fr.md](docs/deploy.fr.md). Pour Dokploy, lancez
@@ -25,7 +26,7 @@ Pour lancer `check` sur chaque pull request, copiez le workflow de
 
 | Commande         | Ce qu'elle fait                                                                                                |
 | ---------------- | -------------------------------------------------------------------------------------------------------------- |
-| `epsylon doctor` | Vérifie les outils et la compatibilité du projet sans écrire de fichier (0.7)                                  |
+| `epsylon doctor` | Vérifie les outils et la compatibilité du projet sans écrire de fichier                                        |
 | `epsylon init`   | Analyse votre dépôt et écrit `epsylon.yaml`                                                                    |
 | `epsylon plan`   | Génère un `Dockerfile`, un `docker-compose.yml` et un runbook de migration                                     |
 | `epsylon check`  | Lance des contrôles de conformité techniques (région, secrets, TLS, sauvegardes…)                              |
@@ -45,11 +46,16 @@ conformité au RGPD.
 ## Diagnostic local
 
 Lancez `epsylon doctor` avant `init` ou `epsylon doctor --cwd apps/web --json`
-depuis la racine d’un monorepo. En attendant la 0.7, utilisez
-`pnpm dev doctor --cwd /chemin/vers/app` depuis ce dépôt. Le code de sortie
+depuis la racine d’un monorepo. Le code de sortie
 vaut 1 en cas d’erreur bloquante et 0 si le rapport ne contient que des
 succès, des avertissements ou des contrôles ignorés.
 Voir [comment lire le rapport](docs/deploy.fr.md#diagnostic-local).
+
+Lors de la mise à niveau, conservez vos identifiants de services et vérifiez
+le résultat de `epsylon init --update --dry-run`. Une migration dans un
+script d’installation ou de build peut désormais bloquer `plan`. Consultez
+les [étapes de mise à niveau](docs/release/0.7.0.md#upgrade-from-05-or-06)
+avant de déployer.
 
 ## Espaces de travail pnpm
 
