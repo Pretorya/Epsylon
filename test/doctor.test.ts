@@ -80,6 +80,7 @@ describe("epsylon doctor (#217)", () => {
     const cwd = app({
       scripts: { build: "touch executed && next build", postinstall: "touch executed" },
     });
+    writeFileSync(join(cwd, "next.config.js"), 'module.exports = { output: "standalone" };');
     const bin = directory();
     executable(bin, "npm", `echo started > '${cwd}/started'`);
     executable(bin, "git", "exit 0");
@@ -98,6 +99,7 @@ describe("epsylon doctor (#217)", () => {
       "workspace",
       "package-manager",
       "lockfile",
+      "next-config",
       "build-inputs",
       "migrations",
     ]);

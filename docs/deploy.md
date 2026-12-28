@@ -53,6 +53,48 @@ Any `error` sets exit code **1** and adds the blockers to `errors`. Otherwise
 the exit code is **0**, even with warnings or skipped checks. A successful
 diagnostic does not guarantee a successful build or deployment.
 
+### Next.js standalone output
+
+The Dockerfile copies `.next/standalone`. The `next-config` check inspects
+`next.config.js`, `.mjs`, `.ts` or `.mts` in the selected app without importing it.
+In `doctor --json`, `data.nextConfig.file` and `findings` describe each
+setting, its state, evidence and remedy. A compatible setting passes.
+A missing or indeterminate setting raises a warning. A known incompatible
+setting, including static export or a custom `distDir`, is an error. Decide whether the app should
+run as a Node server before switching away from static export.
+
+For a Node server, set `output: "standalone"`. For a pnpm member also resolve
+`outputFileTracingRoot` to the absolute workspace root. In `apps/web`,
+use `resolve(import.meta.dirname, "../..")` with `resolve` from `node:path`
+in an ES module or `require("node:path").resolve(__dirname, "../..")` in
+CommonJS. This keeps shared files in the image and places the server at
+`.next/standalone/apps/web/server.js`. An environment variable or
+`process.cwd()` alone cannot establish that root during static analysis.
+
+Run these commands in the app directory or pass the same `--cwd apps/web`
+to each. Save any local edits first.
+
+```bash
+epsylon doctor
+epsylon init --fix-next
+# Replace PREVIEW_ID with the identifier from the reviewed diff
+epsylon init --fix-next --apply PREVIEW_ID
+epsylon doctor
+```
+
+`--fix-next` alone or with `--dry-run` previews a unified diff without writing.
+Unchanged fragments on a split line may appear as `[unchanged]` to hide
+literals. With `--json` read `data.action`, `data.diff` and `data.previewId`.
+Apply rechecks the proposal before writing. If it changed, preview again.
+Repeat runs report `unchanged`. Run ordinary `init` separately for the manifest.
+
+The edit only adds missing options to a direct object or a single exported
+`const`, or creates `next.config.mjs`. Resolve wrappers, spreads, computed
+keys, conflicting choices, multiple files or links manually. To undo, remove
+only the added lines and import, or delete the newly created file if it
+has no later edits. Run the generated build to confirm the server starts.
+Report applied fixes as configuration changes in benchmarks.
+
 ## Order
 
 ```bash

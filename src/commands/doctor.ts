@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import { hasCompose, localExecutable } from "../detectors/local-tools.js";
 import { migrationMessage, migrationRisks } from "../detectors/migrations.js";
+import { inspectNextConfig } from "../detectors/next-config.js";
 import { UnsupportedStackError, workspaceApps } from "../detectors/stack.js";
 import { acceptsNodeVersion } from "../detectors/toolchain.js";
 import { workspaceRoot } from "../detectors/workspace.js";
@@ -13,6 +14,7 @@ import { EXIT_ERROR, EXIT_SUCCESS, type JsonObject, writeJsonEnvelope } from "..
 import { buildDiagnostics, buildMessages } from "./build-inputs.js";
 import { buildManifest, detectionWarnings } from "./init.js";
 import { installDiagnostics } from "./install.js";
+import { nextConfigMessage } from "./next-config.js";
 import { stepByName } from "./steps.js";
 
 type Options = { cwd?: string; json?: boolean };
@@ -108,7 +110,7 @@ export function runDoctor(options: Options, io: ProgramIO): number {
         : "Cannot inspect this project. Check directory access, package.json and workspace configuration.";
     add("project", "error", "init", `${reason} Run epsylon doctor --cwd <Next.js app>.`);
   }
-  for (const id of ["package-manager", "lockfile", "build-inputs", "migrations"]) {
+  for (const id of ["package-manager", "lockfile", "build-inputs", "migrations", "next-config"]) {
     if (!checks.some((check) => check.id === id))
       add(id, "skipped", "project analysis", "Resolve the project error and rerun epsylon doctor.");
   }
@@ -222,6 +224,19 @@ function inspectProject(
       "image install",
       `Cannot verify resolutions statically. In a clean copy run ${tool.check} at the ${tool.root}.`,
     );
+
+  const { config, findings } = inspectNextConfig(cwd);
+  data.nextConfig = { file: config.file, findings };
+  const safe = findings.every((f) => f.state === "compatible" || f.state === "missing");
+  for (const finding of findings) {
+    const { state } = finding;
+    const status = state === "compatible" ? "pass" : state === "incompatible" ? "error" : "warning";
+    const hint =
+      safe && state === "missing"
+        ? " Preview with epsylon init --fix-next in the app directory."
+        : "";
+    add("next-config", status, "image build", nextConfigMessage(config.file, finding) + hint);
+  }
 
   const inputs = buildDiagnostics(buildInputs, manifest);
   if (inputs.length) data.buildInputs = inputs;

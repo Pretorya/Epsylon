@@ -27,6 +27,7 @@ the French docs when behaviour is implemented.
 | [0013](./0013-database-migrations-and-build-secrets.md) | Database migrations and build secrets | Accepted |
 | [0014](./0014-pnpm-workspaces.md) | One Next.js app per pnpm workspace manifest | Accepted |
 | [0015](./0015-dokploy-server-selection.md) | Select an existing Dokploy deployment server | Accepted |
+| [0016](./0016-next-config-edits.md) | Reviewed Next.js configuration edits | Accepted |
 
 ## Implementation tracking
 
@@ -66,5 +67,5 @@ Each ADR uses:
 - **Consequences** — Trade-offs and follow-ups
 
 ```bash
-# Next number: 0016
+# Next number: 0017
 ```
