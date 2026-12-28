@@ -15,8 +15,9 @@ export function migrationSkipped(log) {
 }
 
 /** The reviewed command must be present in the generated migration stage.
- * The benchmark never runs migrations or takes an HTTP response as evidence of one. */
+ * The offline score never treats an HTTP response as evidence of migration. */
 export function eligible(app, run) {
+  if (!["original", "configured"].includes(run.mode)) return false;
   if (
     run.init !== 0 ||
     run.plan !== 0 ||
