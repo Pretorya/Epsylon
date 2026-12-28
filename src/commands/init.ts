@@ -5,7 +5,7 @@ import { inspectDatabase } from "../detectors/database.js";
 import { scanEnv } from "../detectors/env-scan.js";
 import { detectEnvironment } from "../detectors/environment.js";
 import { mergeFragments } from "../detectors/merge.js";
-import { buildScriptWarning, migrationTools } from "../detectors/migrations.js";
+import { migrationMessage, migrationRisks, migrationTools } from "../detectors/migrations.js";
 import {
   detectStack,
   toolchainInput,
@@ -13,11 +13,7 @@ import {
   UnsupportedStackError,
   workspaceApps,
 } from "../detectors/stack.js";
-import {
-  acceptsNodeVersion,
-  acceptsPackageManagerVersion,
-  detectLockfiles,
-} from "../detectors/toolchain.js";
+import { acceptsNodeVersion, acceptsPackageManagerVersion } from "../detectors/toolchain.js";
 import { detectVercel, hasVercelTs, vercelConfigReadable } from "../detectors/vercel.js";
 import type { ProgramIO } from "../io.js";
 import {
@@ -32,6 +28,8 @@ import { MANIFEST_SCHEMA_VERSION, type ManifestV1, manifestV1Schema } from "../m
 import { type ManifestChange, type ManifestKept, updateManifest } from "../manifest/update.js";
 import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
+import { buildDiagnostics, buildMessages } from "./build-inputs.js";
+import { installDiagnostics } from "./install.js";
 import { MANIFEST_MISSING } from "./plan.js";
 import { stepByName } from "./steps.js";
 
@@ -119,20 +117,29 @@ export function runInit(options: InitOptions, io: ProgramIO): number {
       }
       return EXIT_SUCCESS;
     }
-    const { manifest, unsupported, tools } = buildManifest(
+    const { manifest, unsupported, tools, buildInputs } = buildManifest(
       cwd,
       requested ?? existingHost(filePath),
     );
     writeManifestFile(filePath, manifest);
-    const warnings = detectionWarnings(cwd, manifest, unsupported, tools);
+    const install = installDiagnostics(cwd, manifest, tools);
+    const warnings = detectionWarnings(cwd, manifest, unsupported);
+    warnings.push(...install.warnings);
+    const risks = migrationRisks(cwd);
+    warnings.push(...risks.map(migrationMessage));
+    const diagnostics = buildDiagnostics(buildInputs, manifest);
+    warnings.push(...buildMessages(diagnostics));
     if (json) {
-      const data: JsonObject = { manifestPath };
+      const data: JsonObject = { manifestPath, ...install.data };
+      if (risks.length) data.migrationRisks = risks;
+      if (diagnostics.length) data.buildInputs = diagnostics;
       if (warnings.length > 0) {
         data.warnings = warnings;
       }
       writeJsonEnvelope(io, { command: "init", status: "success", data });
     } else {
       io.writeOut(`Wrote ${manifestPath}\n`);
+      io.writeOut(`${install.summary}\n`);
       for (const warning of warnings) {
         io.writeErr(`warning: ${warning}\n`);
       }
@@ -166,6 +173,7 @@ function runUpdate(
       tools,
       unsupported,
       urlOnly,
+      buildInputs,
     } = buildManifest(cwd, manifestHost(existing).id);
     if (unsupported.length && existing.database.migrations) {
       return fail(
@@ -200,7 +208,13 @@ function runUpdate(
       writeManifestFields(filePath, source, parsed.data, update.changedPaths);
     }
 
-    const warnings = detectionWarnings(cwd, parsed.data, unsupported, tools);
+    const install = installDiagnostics(cwd, parsed.data, tools);
+    const warnings = detectionWarnings(cwd, parsed.data, unsupported);
+    warnings.push(...install.warnings);
+    const risks = migrationRisks(cwd);
+    warnings.push(...risks.map(migrationMessage));
+    const diagnostics = buildDiagnostics(buildInputs, parsed.data);
+    warnings.push(...buildMessages(diagnostics));
     if (!previous.detected && parsed.data.database.postgres.detected) {
       warnings.push(
         "Postgres was detected. If this is wrong, set database.postgres.detected to false and database.migrations to null before running epsylon plan.",
@@ -219,7 +233,10 @@ function runUpdate(
       const data: JsonObject = {
         manifestPath,
         updated: pending && !dryRun,
+        ...install.data,
         dryRun,
+        ...(diagnostics.length ? { buildInputs: diagnostics } : {}),
+        ...(risks.length ? { migrationRisks: risks } : {}),
         changes: update.changes.map(changeToJson),
         kept: update.kept.map((item: ManifestKept) => ({ path: item.path, item: item.item })),
       };
@@ -234,6 +251,7 @@ function runUpdate(
           ? `Would update ${manifestPath}`
           : `Updated ${manifestPath}`;
       io.writeOut(`${heading}\n`);
+      io.writeOut(`${install.summary}\n`);
       for (const change of update.changes) {
         io.writeOut(`  ${formatChange(change)}\n`);
       }
@@ -316,9 +334,9 @@ const EMPTY_TARGETS: Readonly<Record<HostId, ManifestV1["target"]>> = {
   dokploy: { dokploy: { apiUrl: null, composeId: null } },
 };
 
-function buildManifest(cwd: string, host: HostId) {
+export function buildManifest(cwd: string, host: HostId, git?: string | null) {
   const tools = toolchainInput(cwd);
-  const stack = detectStack(cwd, tools);
+  const stack = detectStack(cwd, tools, git);
   const usage = scanEnv(cwd);
   const { database, unsupported, urlOnly } = inspectDatabase(cwd, usage);
   const draft = mergeFragments(
@@ -336,7 +354,13 @@ function buildManifest(cwd: string, host: HostId) {
   if (!parsed.success) {
     throw new ManifestValidationError(manifestIssuesToErrors(parsed.error.issues));
   }
-  return { manifest: withObjectStorage(withCronSecret(parsed.data)), tools, unsupported, urlOnly };
+  return {
+    manifest: withObjectStorage(withCronSecret(parsed.data)),
+    tools,
+    unsupported,
+    urlOnly,
+    buildInputs: usage.buildInputs,
+  };
 }
 
 /**
@@ -392,11 +416,10 @@ function withObjectStorage(manifest: ManifestV1): ManifestV1 {
   };
 }
 
-function detectionWarnings(
+export function detectionWarnings(
   cwd: string,
   manifest: ManifestV1,
   unsupported: string[],
-  tools: ReturnType<typeof toolchainInput>,
 ): string[] {
   const { stack } = manifest;
   const warnings: string[] = [];
@@ -409,8 +432,6 @@ function detectionWarnings(
     warnings.push(
       `${unsupported.join(" and ")} detected. This database is not supported by Epsylon. Managed Postgres and automatic migrations are disabled. Keep database.postgres.detected false and configure the database separately.`,
     );
-  const unsafe = buildScriptWarning(cwd);
-  if (unsafe) warnings.push(unsafe);
   if (
     manifest.database.postgres.detected &&
     manifest.database.migrations === undefined &&
@@ -426,13 +447,6 @@ function detectionWarnings(
   }
   if (stack.packageManager === "unknown") {
     warnings.push("Package manager was not detected; set stack.packageManager in epsylon.yaml.");
-  }
-  const { dir, pkg } = tools;
-  const [chosen, ...others] = detectLockfiles(dir, pkg);
-  if (chosen !== undefined && others.length > 0) {
-    warnings.push(
-      `Several lockfiles were found: ${chosen.file} is used (${chosen.manager}), not ${others.map(({ file }) => file).join(", ")}. If that is wrong, delete the ones the project no longer uses, or set packageManager in package.json, then run epsylon init --update.`,
-    );
   }
   if (stack.nextVersion === null) {
     warnings.push("Next.js version was not detected; set stack.nextVersion in epsylon.yaml.");

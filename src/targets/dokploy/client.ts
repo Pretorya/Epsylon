@@ -1,5 +1,7 @@
 import { imageMajor } from "../../manifest/postgres.js";
+import { dokployIdSchema } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
+import { failureHint, networkReason } from "../failures.js";
 import { dokployApiRoot } from "./inputs.js";
 
 /** An environment of a project: where an application is created. */
@@ -17,8 +19,8 @@ export interface DokployCompose {
   env: string;
   createEnvFile: boolean;
   environmentId: string | null;
-  /** Set when the application runs on a remote server. */
-  serverId: string | null;
+  /** null is an explicit local placement. undefined is unverifiable. */
+  serverId: string | null | undefined;
 }
 
 /** A backup schedule of a database. Its destination comes without keys there. */
@@ -61,8 +63,10 @@ export interface DokployPostgres {
   /** `idle`, `running`, `done` or `error`. */
   status: string | null;
   externalPort: number | null;
-  serverId: string | null;
-  backups: DokployBackup[];
+  environmentId: string | null;
+  serverId: string | null | undefined;
+  /** null means postgres.one did not expose a list. Never infer that no job exists. */
+  backups: DokployBackup[] | null;
 }
 
 export interface DokployDomain {
@@ -97,7 +101,7 @@ export interface DokployClientOptions {
 
 const DEFAULT_READ_RETRY = { attempts: 3, delayMs: 1000 };
 
-/** An error answer. The message keeps Dokploy's own text, without the API key. */
+/** Keep operation and status. Response bodies may contain environment values or keys. */
 export class DokployApiError extends DeployFailedError {
   readonly status: number;
 
@@ -125,7 +129,61 @@ export class DokployClient {
   }
 
   async isCloud(): Promise<boolean> {
-    return (await this.get("settings.isCloud")) === true;
+    const cloud = await this.selectionRead("settings.isCloud");
+    if (typeof cloud !== "boolean")
+      throw new DeployPrerequisiteError(
+        "Dokploy settings.isCloud returned no boolean. Check the API URL and Dokploy version.",
+      );
+    return cloud;
+  }
+
+  async remoteServersOnly(): Promise<boolean> {
+    const settings = await this.selectionRead("settings.getWebServerSettings");
+    if (!isRecord(settings) || typeof settings.remoteServersOnly !== "boolean")
+      throw new DeployPrerequisiteError(
+        "Cannot determine remoteServersOnly from settings.getWebServerSettings. Check the key's settings read permission and Dokploy version.",
+      );
+    return settings.remoteServersOnly;
+  }
+
+  async deploymentServer(serverId: string) {
+    const server = await this.selectionRead("server.one", { serverId });
+    if (!isRecord(server)) return null;
+    return {
+      id: text(server.serverId),
+      type: text(server.serverType),
+      status: text(server.serverStatus),
+      ipAddress: text(server.ipAddress),
+    };
+  }
+
+  /** Settings and server responses can contain credentials. Never forward their bodies. */
+  private async selectionRead(
+    procedure: "settings.isCloud" | "settings.getWebServerSettings" | "server.one",
+    query?: Record<string, string>,
+  ): Promise<unknown> {
+    try {
+      return await this.get(procedure, query);
+    } catch (error) {
+      const status = error instanceof DokployApiError ? error.status : undefined;
+      if (error instanceof DeployPrerequisiteError) throw error;
+      if (status === 404 && procedure === "server.one")
+        throw new DeployPrerequisiteError(
+          "Dokploy server.one could not find the server (404). Check target.dokploy.serverId and its visibility to this API key.",
+        );
+      if (status === 401 || status === 403) {
+        const permission =
+          procedure === "server.one"
+            ? "server read permission and access to target.dokploy.serverId"
+            : "settings read permission";
+        throw new DeployPrerequisiteError(
+          `Dokploy denied ${procedure} (${status}). Check ${permission} for this API key.`,
+        );
+      }
+      throw new DeployPrerequisiteError(
+        `Could not verify Dokploy placement with ${procedure}. Check the API URL, version and read permissions.`,
+      );
+    }
   }
 
   async listEnvironments(): Promise<DokployEnvironment[]> {
@@ -155,18 +213,21 @@ export class DokployClient {
     return body === null ? null : parseCompose(body);
   }
 
-  async createCompose(input: {
-    name: string;
-    appName: string;
-    environmentId: string;
-  }): Promise<DokployCompose> {
-    return parseCompose(
-      await this.post("compose.create", {
-        ...input,
-        composeType: "docker-compose",
-        sourceType: "git",
-      }),
-    );
+  async createCompose(
+    input: {
+      name: string;
+      appName: string;
+      environmentId: string;
+      serverId?: string;
+    },
+    saveId?: (id: string) => void,
+  ): Promise<DokployCompose> {
+    const body = await this.post("compose.create", {
+      ...input,
+      composeType: "docker-compose",
+      sourceType: "git",
+    });
+    return parseCompose(body, saveId);
   }
 
   async updateCompose(
@@ -199,16 +260,20 @@ export class DokployClient {
     return body === null ? null : parsePostgres(body);
   }
 
-  async createPostgres(input: {
-    name: string;
-    appName: string;
-    environmentId: string;
-    databaseName: string;
-    databaseUser: string;
-    databasePassword: string;
-    dockerImage: string;
-  }): Promise<DokployPostgres> {
-    return parsePostgres(await this.post("postgres.create", input));
+  async createPostgres(
+    input: {
+      name: string;
+      appName: string;
+      environmentId: string;
+      serverId?: string;
+      databaseName: string;
+      databaseUser: string;
+      databasePassword: string;
+      dockerImage: string;
+    },
+    saveId?: (id: string) => void,
+  ): Promise<DokployPostgres> {
+    return parsePostgres(await this.post("postgres.create", input), saveId, true);
   }
 
   /** Pulls the image and answers once the database runs. */
@@ -231,9 +296,10 @@ export class DokployClient {
       enabled: true,
     });
     const id = isRecord(body) ? text(body.backupId) : null;
-    if (id === null) {
+    if (id === null || !isRecord(body)) {
       throw new DeployFailedError("Dokploy did not return a backup schedule id.");
     }
+    verifyJob(body, { postgresId: input.postgresId, destinationId: input.destinationId });
     return id;
   }
 
@@ -316,27 +382,37 @@ export class DokployClient {
     return parseDeployments(await this.get("deployment.allByCompose", { composeId }));
   }
 
+  async deploymentHint(deploymentId: string): Promise<string> {
+    try {
+      // One bounded, optional read. Never retry diagnostics or recheck authentication.
+      const procedure = "deployment.readLogs";
+      const query = new URLSearchParams({ deploymentId, tail: "100" });
+      return failureHint(await this.sendOnce("GET", procedure, `${procedure}?${query}`));
+    } catch {
+      // Older versions or restricted keys may not expose deployment logs.
+      return "";
+    }
+  }
+
   async listSchedules(composeId: string): Promise<DokploySchedule[]> {
     const body = await this.get("schedule.list", { id: composeId, scheduleType: "compose" });
-    return records(body, "schedule list").flatMap((entry) => {
-      const id = text(entry.scheduleId);
-      const name = text(entry.name);
-      return id === null || name === null
-        ? []
-        : [
-            {
-              id,
-              name,
-              cronExpression: text(entry.cronExpression) ?? "",
-              command: text(entry.command) ?? "",
-              serviceName: text(entry.serviceName),
-              shellType: text(entry.shellType) ?? "bash",
-              timezone: text(entry.timezone),
-              enabled: entry.enabled === true,
-              runs: Array.isArray(entry.deployments) ? parseDeployments(entry.deployments) : [],
-            },
-          ];
-    });
+    return jobList(body, "scheduleId", { composeId, scheduleType: "compose" }).map(
+      ({ id, entry }) => {
+        const name = text(entry.name);
+        if (!name) throw new DeployFailedError("Dokploy returned an incomplete schedule list.");
+        return {
+          id,
+          name,
+          cronExpression: text(entry.cronExpression) ?? "",
+          command: text(entry.command) ?? "",
+          serviceName: text(entry.serviceName),
+          shellType: text(entry.shellType) ?? "bash",
+          timezone: text(entry.timezone),
+          enabled: entry.enabled === true,
+          runs: Array.isArray(entry.deployments) ? parseDeployments(entry.deployments) : [],
+        };
+      },
+    );
   }
 
   async createSchedule(
@@ -350,9 +426,10 @@ export class DokployClient {
       enabled: true,
     });
     const id = isRecord(body) ? text(body.scheduleId) : null;
-    if (id === null) {
+    if (id === null || !isRecord(body)) {
       throw new DeployFailedError("Dokploy did not return a schedule id.");
     }
+    verifyJob(body, { composeId, scheduleType: "compose" });
     return id;
   }
 
@@ -418,9 +495,11 @@ export class DokployClient {
     body?: Record<string, unknown>,
   ): Promise<unknown> {
     let response: Response;
+    let answer: string;
     try {
       response = await this.fetchImpl(`${this.apiRoot}/${path}`, {
         method,
+        ...(procedure === "deployment.readLogs" ? { signal: AbortSignal.timeout(5000) } : {}),
         headers: {
           Accept: "application/json",
           "x-api-key": this.apiKey,
@@ -428,44 +507,79 @@ export class DokployClient {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
+      answer = await response.text();
     } catch (error) {
-      const message = error instanceof Error ? error.message : "request failed";
       throw new TransientApiError(
-        `Could not reach the Dokploy API at ${this.apiRoot}: ${this.redact(message)}`,
+        `Could not reach the Dokploy API at ${new URL(this.apiRoot).origin}: ${networkReason(error)}`,
       );
     }
-    const answer = await response.text();
     if (response.status < 200 || response.status >= 300) {
-      throw this.apiError(response.status, procedure, answer);
+      // Some Dokploy versions also return a bare 401 for a permission or placement
+      // failure. Check authentication with a read only. Never replay a create.
+      if (
+        response.status === 401 &&
+        procedure !== "deployment.readLogs" &&
+        procedure !== "settings.isCloud" &&
+        procedure !== "project.all"
+      ) {
+        await this.get("project.all");
+      }
+      throw this.apiError(response.status, procedure, answer, body);
     }
     if (answer.trim() === "") {
       return null;
     }
+    // The classifier accepts both plain log text and JSON-encoded lines.
+    if (procedure === "deployment.readLogs") return answer;
     try {
       return JSON.parse(answer) as unknown;
     } catch {
       throw new DeployFailedError(
-        `${this.apiRoot}/${procedure} did not answer JSON. Check that the URL is a Dokploy instance.`,
+        `Dokploy ${procedure} did not answer JSON. Check that the URL is a Dokploy instance.`,
       );
     }
   }
 
-  private apiError(status: number, procedure: string, answer: string): Error {
-    const { code, message, fields } = parseError(answer);
-    // Dokploy also says UNAUTHORIZED when it only deploys to remote servers; that one has a code.
-    if (status === 401 && code !== "UNAUTHORIZED") {
+  private apiError(
+    status: number,
+    procedure: string,
+    answer: string,
+    request?: Record<string, unknown>,
+  ): Error {
+    if (status === 429)
       return new DeployPrerequisiteError(
-        "Dokploy refused DOKPLOY_API_KEY. Create a key in Dokploy (Settings, Profile) for this instance.",
+        `Dokploy rate limited ${procedure} (429). Wait before retrying.`,
+      );
+    if (status === 401 || status === 403) {
+      if (status === 401 && (procedure === "settings.isCloud" || procedure === "project.all"))
+        return new DeployPrerequisiteError(
+          `Dokploy refused DOKPLOY_API_KEY on ${procedure}. Check DOKPLOY_URL and the key for this instance.`,
+        );
+      if (procedure === "compose.create" || procedure === "postgres.create")
+        return new DeployPrerequisiteError(
+          `Dokploy denied ${procedure} (${status}). Check project create permission and target.dokploy.serverId if this instance only deploys to remote servers.`,
+        );
+      return new DokployApiError(
+        status,
+        `Dokploy denied ${procedure} (${status}). Check the API key's permissions for this operation.`,
       );
     }
-    const detail = this.redact(message ?? "no message");
-    const invalid = fields.length === 0 ? "" : ` (${fields.join(", ")})`;
-    const full = `Dokploy API ${status} on ${procedure}: ${detail}${invalid}`;
+    if (/^(backup|schedule)\./.test(procedure) && [404, 405, 501].includes(status))
+      return new DokployApiError(
+        status,
+        `Dokploy cannot perform ${procedure} (${status}). Check resource access and whether this Dokploy version supports the operation before retrying.`,
+      );
+    const { message, fields } = parseError(answer);
+    const invalid = fields.filter((name) => request && Object.hasOwn(request, name));
+    const detail =
+      procedure === "backup.create" && message && /destination not found/i.test(message)
+        ? " Destination not found."
+        : "";
+    const hint =
+      failureHint(answer) ||
+      "Check the operation in Dokploy and inspect the deployment logs if it started.";
+    const full = `Dokploy API ${status} on ${procedure}${invalid.length ? ` (${invalid.join(", ")})` : ""}.${detail} ${hint}`;
     return status >= 500 ? new TransientApiError(full) : new DokployApiError(status, full);
-  }
-
-  private redact(message: string): string {
-    return this.apiKey === "" ? message : message.replaceAll(this.apiKey, "[redacted]");
   }
 }
 
@@ -479,8 +593,22 @@ const RUN_STATUSES: Readonly<Record<string, string>> = { done: "success", error:
 /** A network error or a 5xx: retried on reads, then rethrown as `DeployFailedError`. */
 class TransientApiError extends Error {}
 
-function parseCompose(body: unknown): DokployCompose {
-  const id = isRecord(body) ? text(body.composeId) : null;
+function placement(body: Record<string, unknown>) {
+  return {
+    environmentId: dokployIdSchema.safeParse(body.environmentId).data ?? null,
+    serverId: body.serverId === null ? null : dokployIdSchema.safeParse(body.serverId).data,
+  };
+}
+
+/** A create may return an ID but omit other required fields. Keep the ID for a safe retry. */
+function resourceId(body: unknown, key: "composeId" | "postgresId", saveId?: (id: string) => void) {
+  const id = isRecord(body) ? dokployIdSchema.safeParse(body[key]).data : undefined;
+  if (id) saveId?.(id);
+  return id ?? null;
+}
+
+function parseCompose(body: unknown, saveId?: (id: string) => void): DokployCompose {
+  const id = resourceId(body, "composeId", saveId);
   const appName = isRecord(body) ? text(body.appName) : null;
   if (!isRecord(body) || id === null || appName === null) {
     throw new DeployFailedError("Dokploy returned no Compose application.");
@@ -490,13 +618,43 @@ function parseCompose(body: unknown): DokployCompose {
     appName,
     env: typeof body.env === "string" ? body.env : "",
     createEnvFile: body.createEnvFile !== false,
-    environmentId: text(body.environmentId),
-    serverId: text(body.serverId),
+    ...placement(body),
   };
 }
 
-function parsePostgres(body: unknown): DokployPostgres {
-  const id = isRecord(body) ? text(body.postgresId) : null;
+/** Resource-scoped responses can omit the parent, but must never contradict it.
+ * A repeated ID is unsafe: duplicate cleanup would remove the retained job. */
+function verifyJob(entry: Record<string, unknown>, expected: Record<string, string>) {
+  for (const [field, value] of Object.entries(expected)) {
+    if (field in entry && entry[field] !== value)
+      throw new DeployFailedError(
+        `Dokploy returned a job with a conflicting ${field}. Check the selected resource before retrying.`,
+      );
+  }
+}
+
+function jobList(body: unknown, key: "scheduleId" | "backupId", expected: Record<string, string>) {
+  const seen = new Set<string>();
+  const invalid = new DeployFailedError(
+    `Dokploy returned an incomplete or ambiguous job list (${key}). Check permissions and the selected resource.`,
+  );
+  if (!Array.isArray(body)) throw invalid;
+  return body.map((entry: unknown) => {
+    if (!isRecord(entry)) throw invalid;
+    const id = text(entry[key]);
+    if (!id || seen.has(id)) throw invalid;
+    seen.add(id);
+    verifyJob(entry, expected);
+    return { id, entry };
+  });
+}
+
+function parsePostgres(
+  body: unknown,
+  saveId?: (id: string) => void,
+  created = false,
+): DokployPostgres {
+  const id = resourceId(body, "postgresId", saveId);
   const appName = isRecord(body) ? text(body.appName) : null;
   const password = isRecord(body) ? text(body.databasePassword) : null;
   if (!isRecord(body) || id === null || appName === null || password === null) {
@@ -510,15 +668,18 @@ function parsePostgres(body: unknown): DokployPostgres {
     major: imageMajor(body.dockerImage),
     status: text(body.applicationStatus),
     externalPort: typeof body.externalPort === "number" ? body.externalPort : null,
-    serverId: text(body.serverId),
+    ...placement(body),
     // A new database is returned without this list.
-    backups: (Array.isArray(body.backups) ? body.backups : []).filter(isRecord).flatMap((entry) => {
-      const backupId = text(entry.backupId);
-      const destinationId = text(entry.destinationId);
-      return backupId === null || destinationId === null
-        ? []
-        : [
-            {
+    backups:
+      body.backups === undefined
+        ? created
+          ? []
+          : null
+        : jobList(body.backups, "backupId", { postgresId: id }).map(({ id: backupId, entry }) => {
+            const destinationId = text(entry.destinationId);
+            if (!destinationId)
+              throw new DeployFailedError("Dokploy returned an incomplete backup list.");
+            return {
               id: backupId,
               destinationId,
               schedule: text(entry.schedule) ?? "",
@@ -529,9 +690,8 @@ function parsePostgres(body: unknown): DokployPostgres {
               prefix: text(entry.prefix) ?? "",
               serviceName: text(entry.serviceName),
               metadata: entry.metadata ?? null,
-            },
-          ];
-    }),
+            };
+          }),
   };
 }
 
@@ -547,7 +707,6 @@ function parseDeployments(body: unknown): DokployDeployment[] {
 
 /** Field names only: a validation error could otherwise repeat a value that was sent. */
 function parseError(answer: string): {
-  code: string | null;
   message: string | null;
   fields: string[];
 } {
@@ -555,15 +714,14 @@ function parseError(answer: string): {
   try {
     body = JSON.parse(answer);
   } catch {
-    return { code: null, message: null, fields: [] };
+    return { message: null, fields: [] };
   }
   if (!isRecord(body)) {
-    return { code: null, message: null, fields: [] };
+    return { message: null, fields: [] };
   }
   const zodError = isRecord(body.data) ? body.data.zodError : undefined;
   const fieldErrors = isRecord(zodError) ? zodError.fieldErrors : undefined;
   return {
-    code: text(body.code),
     message: text(body.message),
     fields: isRecord(fieldErrors) ? Object.keys(fieldErrors) : [],
   };

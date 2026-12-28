@@ -17,6 +17,47 @@ epsylon --help
 Depuis ce dépôt, `pnpm install && pnpm build` puis `node dist/cli.js`, ou
 `pnpm dev`, lancent les mêmes commandes.
 
+Si vous passez de la 0.5 ou de la 0.6 à la 0.7, conservez les identifiants
+de l’application et de la base. Suivez les [étapes de mise à niveau](release/0.7.0.md#upgrade-from-05-or-06)
+avant de régénérer les fichiers. Même si le build précédent a réussi, `plan`
+peut désormais bloquer une migration appelée indirectement par un script.
+
+## Diagnostic local
+
+Lancez `epsylon doctor` avant `init` ou après une modification des dépendances.
+La commande fonctionne sans identifiants ni manifeste pour les deux hébergeurs.
+Si `epsylon.yaml` existe, elle tient compte de vos réglages. Elle ne modifie
+aucun fichier du projet, n’installe aucun paquet, n’exécute aucun script
+du projet et ne contacte pas l’hébergeur.
+
+```bash
+epsylon doctor
+epsylon doctor --cwd apps/web --json
+```
+
+À la racine d’un espace de travail pnpm, choisissez une application de la
+liste avec `--cwd`. Le diagnostic vérifie le fichier de verrouillage à la
+racine et analyse les variables de build et les risques de migration de
+l’application choisie. Il affiche la version active de Node.js, cherche Git,
+Docker et le gestionnaire de paquets dans le PATH et essaie
+`docker compose version --short`. Il ne démarre pas le moteur Docker et ne
+lance pas le gestionnaire de paquets pour vérifier sa version.
+
+Chaque entrée de `data.checks` contient `id`, `operation`, `status` et
+`message`. Un même contrôle peut produire plusieurs résultats.
+
+| Statut | Exemple et suite à donner |
+| --- | --- |
+| `pass` | Le fichier de verrouillage satisfait aux vérifications locales disponibles. |
+| `warning` | Vérifiez un éventuel secret de build ou installez Docker pour les builds locaux. Docker est facultatif en local pour un build distant. |
+| `skipped` | Sans Docker, Compose reste à vérifier. Si les métadonnées des dépendances sont invérifiables, suivez la commande proposée dans une copie propre. |
+| `error` | Sélectionnez une application, réparez le fichier de verrouillage requis ou retirez les migrations de la chaîne de build. |
+
+Tout résultat `error` entraîne le code de sortie **1** et figure dans
+`errors`. Sinon le code vaut **0**, même en présence d’avertissements ou de
+contrôles ignorés. Un diagnostic réussi ne garantit pas la réussite du build
+ou du déploiement.
+
 ## Ordre
 
 ```bash
@@ -37,6 +78,78 @@ epsylon deploy
 
 Chaque commande accepte `--json` (un seul objet JSON sur la sortie standard,
 sans texte autour) et `--cwd <chemin>`.
+
+Avec Dokploy, `target.dokploy.serverId: null` sélectionne la machine locale
+si l’instance auto-hébergée le permet. Un identifiant entre guillemets comme
+`"srv_eu_1"` sélectionne un serveur de déploiement actif avec Epsylon 0.7.
+Sur Dokploy Cloud ou une instance qui exige un serveur distant,
+renseignez-le avant `deploy --dry-run`. L’application, la base et le service de
+migration doivent partager le même serveur et le même environnement.
+En cas d’écart, rétablissez
+la sélection d’origine avant de réessayer. Voir [placement et reprise](deploy-dokploy.fr.md#placement-et-reprise).
+Sur Dokploy, [status](deploy-dokploy.fr.md#status) compare les identifiants
+réels au manifeste avec `--drift`. La sonde `--probe` vérifie l’adresse du
+serveur web réel et conserve le domaine public pour HTTPS. Vérifiez le point
+d’entrée si le DNS diffère.
+
+## Prévisualiser un déploiement
+
+Après `epsylon plan`, utilisez les mêmes identifiants, paramètres Git,
+domaine et variables applicatives que pour un déploiement réel.
+
+```sh
+epsylon deploy --dry-run --env-file .env.production
+epsylon deploy --dry-run --env-file .env.production --json
+```
+
+Coolify authentifie les lectures avec `COOLIFY_TOKEN`. Epsylon consulte les
+projets, les serveurs et, selon le cas, les applications enregistrées, leurs
+variables, la base, le stockage S3, les sauvegardes et les tâches planifiées.
+Une entrée obligatoire absente, un refus d’authentification ou une ressource
+invalide arrête la simulation avec le code 1. `--cwd`, `--take-over-domain`
+et `--create-database` simulent les mêmes choix que lors du déploiement.
+`--wait` et `--timeout` sont incompatibles avec `--dry-run`.
+
+Extraits du terminal et de `data.changes` dans l’enveloppe JSON version 1
+(`data.dryRun` vaut `true`).
+
+```text
+Dry run — Coolify, server srv-1, environment production
+  create application: shop and deploy
+  create build: .epsylon/docker-compose.yml [NEXT_PUBLIC_SITE, BUILD_KEY, EPSYLON_BUILD_ID]
+  create environment: Application variables [NEXT_PUBLIC_SITE, BUILD_KEY, EPSYLON_BUILD_ID]
+  create domain: https://shop.example.com
+```
+
+```json
+{"resource":"build","action":"create","detail":".epsylon/docker-compose.yml","variables":["NEXT_PUBLIC_SITE","BUILD_KEY","EPSYLON_BUILD_ID"]}
+```
+
+`create` et `update` indiquent les écritures prévues. Une application existante
+sera reconstruite même si son domaine reste inchangé (`unchanged`). `delete`
+signale une tâche gérée devenue inutile ou un doublon de sauvegarde.
+`unknown` indique ce qui reste à vérifier, comme un conflit de domaine ou
+les migrations SQL en attente. Le serveur choisi concerne les créations.
+La simulation ne modifie aucun fichier, n’envoie aucune valeur applicative,
+ne lance ni build ni migration et ne sonde pas le site. Elle ne garantit
+ni les droits d’écriture, ni le clonage Git, ni l’état futur du serveur.
+
+### Diagnostiquer un échec
+
+Utilisez `epsylon deploy --wait` pour suivre le build web. Un échec de
+migration bloque aussi un déploiement sans `--wait`. Epsylon recherche des
+erreurs précises dans les journaux disponibles et affiche un conseil dans le
+terminal ou dans `errors[].message` (`DEPLOY_FAILED`, code de sortie 1).
+Les lignes des journaux restent privées. Pour `ERR_PNPM_OUTDATED_LOCKFILE`,
+régénérez le fichier de verrouillage et commitez-le avec `package.json`.
+Si Prisma Client ne s’initialise pas, vérifiez que le schéma est versionné
+et exécutez `prisma generate` avant le build.
+
+Si une variable manque, comparez les noms dans `epsylon.yaml` et le fichier
+d’environnement, puis vérifiez les besoins du build. Si les indices manquent
+ou se contredisent, retrouvez l’identifiant indiqué dans **Deployments** sur
+l’application Coolify. Pour une migration, ouvrez l’application de migration
+et vérifiez le SQL et l’historique de la base avant toute nouvelle tentative.
 
 ## Ce que Coolify construit
 
@@ -59,6 +172,32 @@ du dépôt. Une construction locale utilise le même dossier :
 ```bash
 docker compose --project-directory . -f .epsylon/docker-compose.yml build
 ```
+
+### Commandes d’installation et de build
+
+Avant le build, consultez la sortie de `epsylon init` et `epsylon plan`. Si le
+`vercel.json` de l’application définit `installCommand` ou `buildCommand`,
+`.epsylon/MIGRATION.md` indique le champ et la commande que l’image exécute.
+Epsylon n’exécute et n’affiche jamais la commande Vercel. Comparez-la localement
+et intégrez les étapes nécessaires au projet. Dans un workspace pnpm, vérifiez
+les réglages Vercel de l’application et lancez les commandes de l’image depuis
+la racine du workspace.
+
+Avec `--json`, `data.vercelCommands` liste les champs détectés, le cas échéant.
+`data.toolchain` indique le gestionnaire, l’origine de sa version, le lockfile
+retenu, les autres candidats et les commandes locales `check` et `repair`.
+En cas d’ambiguïté, vérifiez `packageManager` à la racine et retirez les
+lockfiles obsolètes. Relancez `epsylon init --update` après un changement.
+
+Pour les lockfiles npm de format 2 ou 3, Epsylon compare les dépendances
+déclarées à la racine aux versions verrouillées. Une dépendance requise absente
+ou une version exacte incompatible donne `stale`. Un simple changement de plage
+donne `metadata-mismatch`. Les autres formats restent `unchecked`. Les dépendances
+transitives peuvent encore poser problème. Testez dans une copie propre avec
+la même version du gestionnaire. Pour npm, lancez `npm ci --dry-run --ignore-scripts`.
+Si nécessaire, régénérez le lockfile avec `npm install --package-lock-only --ignore-scripts`,
+relisez les changements et répétez le contrôle avant le commit. Epsylon laisse
+les lockfiles intacts.
 
 ### Versions de l'image
 
@@ -89,6 +228,17 @@ dépendances. Ajoutez les chemins de schéma personnalisés et les modules impor
 par la configuration à `stack.installFiles`. Retirez les migrations des scripts
 d’installation et de build avant de lancer `plan`.
 
+### Clients Prisma partagés
+
+Dans un workspace pnpm, lancez `init --update` depuis l’application choisie.
+Vérifiez les paquets partagés dans `stack.prismaGenerators`. Epsylon suit
+les dépendances `workspace:` directes et transitives et lance la CLI Prisma
+locale dans chaque paquet détecté après l’installation. Versionnez le schéma,
+la configuration et les dépendances du générateur. La génération doit
+fonctionner sans connexion à la base ni secret de build. Si le schéma est
+ailleurs, ajoutez au paquet un script d’installation qui lance
+`prisma generate` avec les options adaptées.
+
 ### Arguments de build
 
 Les variables `NEXT_PUBLIC_*` non secrètes du manifeste sont passées comme
@@ -96,6 +246,26 @@ arguments de build, car Next.js les intègre au moment de `next build`. En
 changer une demande un nouveau déploiement, pas seulement un redémarrage.
 
 ### Variables serveur pendant le build
+
+`init`, `init --update` et `plan` indiquent la source de chaque variable
+repérée pour le build et proposent une action. Avec `--json`, consultez
+`data.buildInputs` si présent. L’analyse lit le code sans l’exécuter.
+`confirmed` indique un contrôle explicite, par exemple une exception levée
+au chargement du script de build ou de la configuration Next.js si la variable
+manque. Avec `possible`, le besoin dépend d’un import, d’une condition ou du
+mode de rendu. Les lanceurs personnalisés, noms calculés et appels indirects
+à la base peuvent échapper à la détection.
+
+Vérifiez chaque résultat avant de modifier le manifeste. Les variables
+`NEXT_PUBLIC_*` non secrètes sont des arguments publics du build. Réservez
+les autres à l’exécution si le build peut s’en passer. La détection n’active
+jamais un secret de build. Si un nom apparaît uniquement dans un script,
+déclarez-le au besoin. `init --update` conserve vos choix. Laissez les URL
+gérées par Epsylon hors du shell et du fichier de variables. Si une page
+Prisma interroge Postgres pendant le prérendu, fournir une URL ne suffit pas
+à établir l’accès réseau. Reportez la requête au traitement de la demande
+HTTP ou utilisez une base isolée accessible au builder. Ne passez jamais
+l’URL de la base en argument public.
 
 Si `next build` a besoin d’une variable serveur, modifiez son entrée sous
 `environment.variables` dans `epsylon.yaml`.
@@ -329,8 +499,14 @@ un choix explicite de `null`.
 
 Remplacez `prisma migrate deploy && next build` par `next build`. Conservez
 `prisma generate`. Les changements de schéma reconnus dans les scripts
-d’installation ou de build bloquent `plan` et `deploy`. Vérifiez aussi
-les scripts personnalisés.
+d’installation ou de build bloquent `plan` et `deploy`. Consultez le chemin
+du script dans l’avertissement ou dans `data.migrationRisks` avec
+`init --json` ou `plan --json`. Un script conditionnel peut ignorer les
+migrations et réussir quand même. Résolvez les références inconnues, puis
+placez la commande vérifiée dans `database.migrations`. Faites-la échouer
+si la connexion manque. Epsylon ne copie jamais automatiquement une commande
+personnalisée. Vérifiez manuellement les imports dynamiques et les commandes
+shell complexes.
 
 Désactivez les déclencheurs Git existants avant de pousser le code. Lancez
 `epsylon plan`, versionnez et poussez les fichiers générés, dont

@@ -75,6 +75,10 @@ Dokploy writes these values to `.epsylon/.env` in its clone before the build. Ad
 
 `deploy` refuses a value that contains `${`: Docker Compose would replace it.
 
+## Schema migrations
+
+Review custom migration scripts before deployment. Remove them from install and build hooks, including nested package scripts. Keep `prisma generate` in the build. For managed Postgres, set `database.migrations` to a reviewed argument list such as `["node", "scripts/migrate.mjs"]`. Use an executable available in the dependency stage. Read `DATABASE_URL` at runtime and exit nonzero if it is missing or the migration fails. Never include credentials, a schema push or a reset. Run `epsylon plan` again, commit the generated files and use `epsylon deploy --wait`.
+
 ## Copy the data
 
 Source: Vercel Postgres or a Vercel storage integration (Neon), from the `POSTGRES_*` names. The target is the standalone Dokploy Postgres that `epsylon deploy` creates (`demo-postgres`, Postgres 16, user `epsylon`, database `epsylon`), which is not published outside the Dokploy server. Epsylon does not copy data; run these steps yourself.

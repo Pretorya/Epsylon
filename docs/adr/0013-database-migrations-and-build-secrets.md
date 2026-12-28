@@ -5,7 +5,7 @@
 | **Status** | Accepted |
 | **Date** | 2026-12-24 |
 | **Depends on** | [ADR-0011](./0011-postgres-standalone-database-and-backups.md), [ADR-0012](./0012-dokploy-as-a-second-host.md) |
-| **Issues** | #183, #185 |
+| **Issues** | #183, #185, #207 |
 
 ## Context
 
@@ -46,6 +46,16 @@ calls. Split the script in the repository. Keep client generation and
 `next build`, and review custom wrappers since static detection cannot
 interpret arbitrary shell or application code. A push or reset is never
 promoted to a production migration.
+
+The [0.7 follow-up](../spikes/migrations-workspaces-0.7.md) traces named
+package scripts and local JS/TS wrappers without executing them. It reports
+direct, conditional and unresolved migration risks in `data.migrationRisks`
+on `init` and failed `plan`. A wrapper that exits successfully when the URL
+is missing can skip the only schema update. Stop planning and deployment
+until the hook is resolved. Never infer a custom deployment command.
+Traversal tracks cycles, bounds script chains to 32 levels and 256 entries,
+and limits local wrapper walks to 12 levels and 128 entries per package.
+Computed paths and arbitrary shell syntax still require manual review.
 
 On the first deployment and every update, provision or reuse Postgres.
 Deploy `.epsylon/docker-compose.migrate.yml` from the same Git source and

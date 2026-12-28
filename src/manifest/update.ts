@@ -146,6 +146,17 @@ export function updateManifest(
     changedPaths.push(INSTALL_FILES_PATH);
   }
 
+  // Generated from the selected app's dependency graph. Drop stale entries after a hook or dependency changes.
+  const generators = detected.stack.prismaGenerators ?? [];
+  const previous = existing.stack.prismaGenerators ?? [];
+  if (!sameJson(previous, generators)) {
+    const path = ["stack", "prismaGenerators"];
+    if (generators.length) manifest.stack.prismaGenerators = generators;
+    else delete manifest.stack.prismaGenerators;
+    changes.push(...diffList(pointer(path), previous, generators, String));
+    changedPaths.push(path);
+  }
+
   if (existing.database.migrations === undefined && detected.database.migrations != null) {
     const path = ["database", "migrations"];
     manifest.database.migrations = detected.database.migrations;

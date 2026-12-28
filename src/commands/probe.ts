@@ -9,7 +9,7 @@ export interface ProbeResult {
   hostname: string;
   /** A and AAAA records of the hostname. */
   addresses: string[];
-  server: { host: string; source: ServerHost["source"]; addresses: string[] };
+  server: ServerHost & { addresses: string[] };
   /** Every address of the hostname belongs to the server. */
   pointsToServer: boolean;
   https: HttpsResult;
@@ -45,7 +45,7 @@ export async function probeHostname(
 ): Promise<ProbeResult> {
   const [addresses, serverAddresses, https] = await Promise.all([
     deps.resolve(hostname),
-    deps.resolve(server.host),
+    server.source === "unavailable" ? ([] as string[]) : deps.resolve(server.host),
     deps.https(hostname, TIMEOUT_MS),
   ]);
   const pointsToServer =
@@ -55,7 +55,7 @@ export async function probeHostname(
   return {
     hostname,
     addresses,
-    server: { host: server.host, source: server.source, addresses: serverAddresses },
+    server: { ...server, addresses: serverAddresses },
     pointsToServer,
     https,
     ok: pointsToServer && httpsOk,
@@ -77,9 +77,14 @@ export function describeProbe(result: ProbeResult, hostLabel: string): string[] 
   const lines = [
     `Probe ${result.hostname}: ${result.ok ? "ready" : "not ready"}.`,
     `  DNS: ${result.addresses.length === 0 ? "no A or AAAA record" : result.addresses.join(", ")}`,
-    `  Server (${result.server.source === "server" ? `${hostLabel} server` : `${hostLabel} URL host`} ${result.server.host}): ${result.server.addresses.join(", ") || "not resolved"}`,
-    `  Points to the server: ${result.pointsToServer ? "yes" : "no"}`,
+    ...(result.server.source === "unavailable"
+      ? ["  Server address unverifiable."]
+      : [
+          `  Server (${result.server.source === "server" ? `${hostLabel} server` : `${hostLabel} URL host`} ${result.server.host}): ${result.server.addresses.join(", ") || "not resolved"}`,
+          `  Points to the server: ${result.pointsToServer ? "yes" : "no"}`,
+        ]),
   ];
+  if (result.server.note) lines.push(`  ${result.server.note}`);
   if ("error" in result.https) {
     lines.push(`  HTTPS: ${result.https.error}`);
   } else {

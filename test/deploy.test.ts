@@ -10,6 +10,7 @@ import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { buildProgram } from "../src/program.js";
 import { CoolifyTarget } from "../src/targets/coolify/index.js";
 import { DEPLOY_FAILED, DEPLOY_PREREQUISITE } from "../src/targets/errors.js";
+import { coolifyFailure, nestedFailure } from "./fixtures/deployment-failures.js";
 
 const SERVICE = "123e4567-e89b-12d3-a456-426614174000";
 const TOKEN = "super-secret-token";
@@ -41,6 +42,63 @@ afterEach(() => {
 });
 
 describe("epsylon deploy", () => {
+  it.each([true, false])(
+    "explains Coolify failures without echoing provider content (json=%s)",
+    async (json) => {
+      for (const nested of [true, false]) {
+        const cwd = writeProject(sampleManifest());
+        const { fetch } = recordedFetch((call) => {
+          if (nested && call.method === "POST") return { status: 422, json: nestedFailure };
+          if (call.url.endsWith(`/deployments/${DEPLOYMENT}`)) return { json: coolifyFailure };
+          return happyPath()(call);
+        });
+        const result = await deploy(cwd, baseEnv(), fetch, json, { wait: true });
+        expect(result.code).toBe(1);
+        if (json) expect(JSON.parse(result.stdout).errors[0].code).toBe(DEPLOY_FAILED);
+        const output = result.stdout + result.stderr;
+        expect(output).toContain(nested ? "prisma generate" : "commit the lockfile");
+        expect(output).not.toMatch(/synthetic-|postgres:|hunter2|super-secret-token/);
+      }
+    },
+  );
+
+  it("previews dotenv names only and rejects wait flags or missing inputs before any API call", async () => {
+    const cwd = writeProject(sampleManifest());
+    const { fetch, calls } = recordedFetch(happyPath());
+    for (const flags of [{ wait: true }, { timeout: "10" }, {}]) {
+      const failed = await deploy(
+        cwd,
+        flags.wait || flags.timeout ? baseEnv() : baseEnv({ API_TOKEN: "" }),
+        fetch,
+        true,
+        {
+          dryRun: true,
+          ...flags,
+        },
+      );
+      expect(failed.code).toBe(1);
+      expect(failed.stdout).toContain(flags.wait || flags.timeout ? "--dry-run" : "API_TOKEN");
+      expect(JSON.parse(failed.stdout).errors[0].code).toBe(DEPLOY_PREREQUISITE);
+    }
+    expect(calls).toEqual([]);
+    const auth = await deploy(cwd, baseEnv({ COOLIFY_TOKEN: "" }), fetch, true, { dryRun: true });
+    expect(auth.code).toBe(1);
+    expect(auth.stdout).toContain("COOLIFY_TOKEN");
+    expect(calls).toEqual([]);
+    const path = join(cwd, ".env");
+    writeFileSync(path, "API_TOKEN=synthetic-secret\n");
+    const result = await deploy(cwd, baseEnv({ API_TOKEN: undefined }), fetch, false, {
+      dryRun: true,
+      envFile: path,
+      takeOverDomain: true,
+    });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("API_TOKEN");
+    expect(result.stdout).toContain("Override requested");
+    expect(result.stdout + result.stderr).not.toContain("synthetic-secret");
+    expect(calls.map((c) => c.method)).toEqual(["GET", "GET"]);
+  });
+
   it("reports a missing manifest from the CLI", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "epsylon-deploy-"));
     const { stdout, stderr, exitCode } = await runCli("deploy", "--cwd", cwd);
@@ -469,7 +527,8 @@ describe("epsylon deploy", () => {
         (call) => call.method === "PATCH" && call.url.endsWith(`/applications/${SERVICE}`),
       ),
     ).toHaveLength(1);
-    expect(JSON.parse(result.stdout).errors[0].message).toContain("git_branch: Bad.");
+    expect(JSON.parse(result.stdout).errors[0].message).toContain("Check git_branch.");
+    expect(result.stdout).not.toContain("Bad.");
   });
 
   it("treats a hostname without a scheme as already attached", async () => {
@@ -981,6 +1040,7 @@ describe("epsylon deploy", () => {
     expect(envelope.errors[0]?.message).toContain(
       `Coolify deployment ${DEPLOYMENT} ended as failed.`,
     );
+    expect(envelope.errors[0]?.message).toContain("Deployments tab in Coolify");
     expect(readFileSync(join(cwd, "epsylon.yaml"), "utf8")).toContain(
       `applicationUuid: ${SERVICE}`,
     );
@@ -1181,7 +1241,7 @@ async function deploy(
   env: NodeJS.ProcessEnv,
   fetchImpl: typeof globalThis.fetch,
   json = false,
-  extra: { wait?: boolean; timeout?: string; takeOverDomain?: boolean; envFile?: string } = {},
+  extra: Partial<Parameters<typeof runDeploy>[0]> = {},
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   let stdout = "";
   let stderr = "";

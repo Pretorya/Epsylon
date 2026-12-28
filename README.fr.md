@@ -3,12 +3,16 @@
 [English](README.md) · Français
 
 Migrer une application Next.js hébergée sur Vercel vers une infrastructure
-européenne souveraine avec [Coolify](https://coolify.io) ou un
-[Dokploy](https://dokploy.com) auto-hébergé, avec des contrôles
-techniques liés au RGPD.
+européenne souveraine avec [Coolify](https://coolify.io) ou
+[Dokploy](https://dokploy.com), avec des contrôles techniques liés au RGPD.
+Déployez en local avec Dokploy auto-hébergé ou choisissez un
+[serveur existant](docs/deploy-dokploy.fr.md) sur Dokploy auto-hébergé
+ou Dokploy Cloud.
 
-Installez [Epsylon 0.6.0](docs/release/0.6.0.md) avec `npm install -g epsylon`
-(Node.js 24 ou plus). Le parcours
+Installez [Epsylon 0.7.0](docs/release/0.7.0.md) avec `npm install -g epsylon`
+(Node.js 24 ou plus). Lancez `epsylon doctor` avant de générer les fichiers.
+Pour prévisualiser les changements, `epsylon deploy --dry-run` interroge
+l’hébergeur en lecture seule avec vos identifiants. Le parcours
 Coolify complet, avec les variables d'environnement et
 `target.coolify.applicationUuid`, est dans
 [docs/deploy.fr.md](docs/deploy.fr.md). Pour Dokploy, lancez
@@ -20,13 +24,14 @@ Coolify complet, avec les variables d'environnement et
 Pour lancer `check` sur chaque pull request, copiez le workflow de
 [docs/ci/github-actions.md](docs/ci/github-actions.md) (en anglais).
 
-| Commande         | Ce qu'elle fait                                                                   |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `epsylon init`   | Analyse votre dépôt et écrit `epsylon.yaml`                                       |
-| `epsylon plan`   | Génère un `Dockerfile`, un `docker-compose.yml` et un runbook de migration        |
-| `epsylon check`  | Lance des contrôles de conformité techniques (région, secrets, TLS, sauvegardes…) |
-| `epsylon deploy` | Crée ou met à jour l'application ; `--wait` attend qu'elle soit en ligne          |
-| `epsylon status` | Affiche l'application, ses domaines et son dernier déploiement                    |
+| Commande         | Ce qu'elle fait                                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `epsylon doctor` | Vérifie les outils et la compatibilité du projet sans écrire de fichier                                        |
+| `epsylon init`   | Analyse votre dépôt et écrit `epsylon.yaml`                                                                    |
+| `epsylon plan`   | Génère un `Dockerfile`, un `docker-compose.yml` et un runbook de migration                                     |
+| `epsylon check`  | Lance des contrôles de conformité techniques (région, secrets, TLS, sauvegardes…)                              |
+| `epsylon deploy` | Prévisualisez les changements avec `--dry-run`. En déploiement réel, `--wait` aide à diagnostiquer les échecs. |
+| `epsylon status` | Affiche l'application, ses domaines et son dernier déploiement                                                 |
 
 Chaque commande accepte `--json` pour la CI ou d'autres outils. Dans un pipeline
 de release, lancez `epsylon check --strict` pour qu'une règle de gravité `error`
@@ -37,6 +42,20 @@ personne qui suit la protection des données. Voir
 
 `epsylon check` aide à repérer des manques techniques. Il ne certifie pas la
 conformité au RGPD.
+
+## Diagnostic local
+
+Lancez `epsylon doctor` avant `init` ou `epsylon doctor --cwd apps/web --json`
+depuis la racine d’un monorepo. Le code de sortie
+vaut 1 en cas d’erreur bloquante et 0 si le rapport ne contient que des
+succès, des avertissements ou des contrôles ignorés.
+Voir [comment lire le rapport](docs/deploy.fr.md#diagnostic-local).
+
+Lors de la mise à niveau, conservez vos identifiants de services et vérifiez
+le résultat de `epsylon init --update --dry-run`. Une migration dans un
+script d’installation ou de build peut désormais bloquer `plan`. Consultez
+les [étapes de mise à niveau](docs/release/0.7.0.md#upgrade-from-05-or-06)
+avant de déployer.
 
 ## Espaces de travail pnpm
 

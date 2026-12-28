@@ -28,6 +28,7 @@ import {
   requirePostgresVersion,
   withSecretHidden,
 } from "../postgres.js";
+import { applicationChanges, backupChanges, cronChanges, type DeployPreview } from "../preview.js";
 import type {
   BackupChange,
   BackupStatus,
@@ -35,6 +36,7 @@ import type {
   CronTaskStatus,
   DatabaseChange,
   DatabaseStatus,
+  DeploymentState,
   DeploymentStatus,
   DeploymentSummary,
   DriftReport,
@@ -45,6 +47,7 @@ import type {
 } from "../target.js";
 import {
   type BackupSpec,
+  backupPlan,
   backupSpec,
   backupStatus,
   resolveStorage,
@@ -60,6 +63,7 @@ import {
 } from "./client.js";
 import {
   type CronTaskSpec,
+  cronPlan,
   cronTaskSpecs,
   cronTaskStatuses,
   emptyCronSync,
@@ -90,7 +94,7 @@ const DEPLOYMENT_STATUSES: readonly DeploymentStatus[] = [
 function knownStatus(deploymentUuid: string, status: string): DeploymentStatus {
   if (!DEPLOYMENT_STATUSES.includes(status as DeploymentStatus)) {
     throw new DeployFailedError(
-      `Coolify deployment ${deploymentUuid} has an unknown status: ${status}.`,
+      `Coolify deployment ${deploymentUuid} has an unknown status. Check its logs in Coolify.`,
     );
   }
   return status as DeploymentStatus;
@@ -170,7 +174,7 @@ export class CoolifyTarget implements Target {
     await this.prepare(input);
   }
 
-  async deploy(input: TargetDeployInput): Promise<TargetDeployResult> {
+  private async inspect(input: TargetDeployInput) {
     const plan = await this.prepare(input);
     const existing =
       plan.applicationUuid === null
@@ -179,7 +183,80 @@ export class CoolifyTarget implements Target {
     // Read-only: an unknown or unusable storage stops the run before anything is created.
     const storage =
       plan.backup === null ? null : await resolveStorage(plan.client, plan.backup.storage);
-    const database = await ensureDatabase(input.manifest, plan, existing?.uuid ?? null);
+    const database = await readDatabase(input.manifest, plan, existing?.uuid ?? null);
+    return { plan, existing, storage, database };
+  }
+
+  async preview(input: TargetDeployInput): Promise<DeployPreview> {
+    const { manifest } = input;
+    const { plan, existing, storage, database } = await this.inspect(input);
+    const { client, backup, publicUrl } = plan;
+    const warnings: string[] = [];
+    if (existing) {
+      checkCloneCredentials(existing.uuid, existing.clonesWithDeployKey, plan.privateKeyUuid);
+      warnings.push(
+        "The selected server and environment apply to creates. Existing resources stay in place.",
+      );
+    }
+    const workerId = coolifyBlock(manifest).migrationUuid ?? null;
+    if (manifest.database.migrations) {
+      if (workerId) await checkWorker(plan, workerId);
+      if (database) await migrationConnection(client, workerId, database);
+    }
+    const kv = await kvPasswordStep(plan, existing?.uuid ?? null);
+    const variables = [...plan.envs, ...kv.envs].map((env) => env.key);
+    variables.push(
+      ...(database ? database.envs.map((env) => env.key) : connectionVariableNames(manifest)),
+    );
+    const attachDomain = !existing || !domainAlreadyAttached(existing.domains, publicUrl);
+    if (attachDomain && existing?.domains.length)
+      warnings.push(
+        "Updating the Compose domain can replace existing hostnames. Check the current routing in Coolify.",
+      );
+    const changes = applicationChanges(manifest, {
+      applicationId: existing?.uuid ?? null,
+      workerId,
+      domain: publicUrl,
+      attachDomain,
+      variables,
+      writeEnvironment: variables.length > 0,
+    });
+    if (attachDomain)
+      changes.push({
+        resource: "domain",
+        action: "unknown",
+        detail: input.takeOverDomain
+          ? "Coolify checks conflicts on write. Override requested, which can route to both resources."
+          : "Coolify only checks ownership on write. A conflict would stop deployment.",
+      });
+    if (plan.postgres)
+      changes.unshift({
+        resource: "database",
+        action: database ? "unchanged" : "create",
+        detail: `Postgres ${plan.databaseUuid ?? "(new, empty)"}`,
+      });
+    const tasks = existing ? await client.listScheduledTasks(existing.uuid) : [];
+    changes.push(...cronChanges(cronPlan(plan.cronSpecs, tasks)));
+    if (backup && storage) {
+      const diff = await backupPlan(client, plan.databaseUuid, backup, storage);
+      changes.push(
+        ...backupChanges(
+          diff,
+          `${storage.uuid} (${backup.schedule}, ${backup.retentionDays} days)`,
+        ),
+      );
+    }
+    return {
+      serverId: plan.serverUuid,
+      environment: plan.environmentUuid ?? plan.environmentName,
+      changes,
+      warnings,
+    };
+  }
+
+  async deploy(input: TargetDeployInput): Promise<TargetDeployResult> {
+    const { plan, existing, storage, database: prior } = await this.inspect(input);
+    const database = prior ?? (await createDatabase(input.manifest, plan));
     try {
       const kv = await kvPasswordStep(plan, existing?.uuid ?? null);
       const withKv: DatabaseStep = { ...database, envs: [...database.envs, ...kv.envs] };
@@ -304,11 +381,9 @@ export class CoolifyTarget implements Target {
   async deploymentStatus(
     input: TargetDeployInput,
     deploymentUuid: string,
-  ): Promise<DeploymentStatus> {
-    return knownStatus(
-      deploymentUuid,
-      await this.clientFor(input).deploymentStatus(deploymentUuid),
-    );
+  ): Promise<DeploymentState> {
+    const state = await this.clientFor(input).deploymentStatus(deploymentUuid);
+    return { ...state, status: knownStatus(deploymentUuid, state.status) };
   }
 
   async status(input: TargetDeployInput): Promise<TargetDeployResult> {
@@ -460,6 +535,15 @@ export class CoolifyTarget implements Target {
   }
 }
 
+async function checkWorker(plan: DeployPlan, id: string) {
+  const existing = await plan.client.findApplication(id);
+  if (!existing)
+    throw new MigrationSetupError(
+      "Migration application missing. Clear target.coolify.migrationUuid to recreate it.",
+    );
+  checkCloneCredentials(id, existing.clonesWithDeployKey, plan.privateKeyUuid);
+}
+
 async function startMigrations(
   input: TargetDeployInput,
   plan: DeployPlan,
@@ -474,12 +558,7 @@ async function startMigrations(
     id = (await createApplication(plan, body)).uuid;
     input.migration?.saveId(id);
   } else {
-    const existing = await client.findApplication(id);
-    if (!existing)
-      throw new MigrationSetupError(
-        "Migration application missing. Clear target.coolify.migrationUuid to recreate it.",
-      );
-    checkCloneCredentials(id, existing.clonesWithDeployKey, plan.privateKeyUuid);
+    await checkWorker(plan, id);
     await client.updateApplication(id, body);
   }
   const envs: ServiceEnv[] = [
@@ -490,12 +569,27 @@ async function startMigrations(
       is_buildtime: false,
     },
   ];
+  const connection = await migrationConnection(
+    client,
+    coolifyBlock(input.manifest).migrationUuid,
+    database,
+  );
+  if (connection) envs.push(connection);
+  await pushEnv(client, id, envs);
+  return (await client.startDeployment(id)).deploymentUuid;
+}
+
+async function migrationConnection(
+  client: CoolifyClient,
+  id: string | null | undefined,
+  database: DatabaseStep,
+): Promise<ServiceEnv | null> {
   const uuid = database.change?.uuid;
   if (!uuid) throw new MigrationSetupError("Migrations require a managed database.");
   const created = database.envs.find((env) => env.key === "DATABASE_URL");
-  if (created) envs.push({ ...created, is_buildtime: false });
-  else if (
-    !coolifyBlock(input.manifest).migrationUuid ||
+  if (created) return { ...created, is_buildtime: false };
+  if (
+    !id ||
     !(await client.listEnvs(id)).some((env) => env.key === "DATABASE_URL" && env.value !== "")
   ) {
     const value = database.primary || (await client.internalDatabaseUrl(uuid));
@@ -511,10 +605,9 @@ async function startMigrations(
         "Set the managed database's internal DATABASE_URL on the Coolify migrations application, then retry deploy.",
       );
     }
-    envs.push({ key: "DATABASE_URL", value, is_shown_once: true, is_buildtime: false });
+    return { key: "DATABASE_URL", value, is_shown_once: true, is_buildtime: false };
   }
-  await pushEnv(client, id, envs);
-  return (await client.startDeployment(id)).deploymentUuid;
+  return null;
 }
 
 function applicationBody(
@@ -718,14 +811,13 @@ function rememberApplication(error: unknown, uuid: string): Error {
 }
 
 /**
- * Creates the standalone Postgres, or checks the one in `databaseUuid` (ADR-0011). Runs before
- * the application is created or updated, so a refusal changes nothing in Coolify.
+ * Check the saved Postgres (ADR-0011). Only null means a create is needed.
  */
-async function ensureDatabase(
+async function readDatabase(
   manifest: ManifestV1,
   plan: DeployPlan,
   applicationUuid: string | null,
-): Promise<DatabaseStep> {
+): Promise<DatabaseStep | null> {
   if (!plan.postgres) {
     return { change: null, envs: [], secret: null };
   }
@@ -790,6 +882,10 @@ async function ensureDatabase(
       `Coolify application ${applicationUuid} was deployed with Postgres inside its Compose file, so its data is in that volume. Epsylon 0.4 moves Postgres to a standalone Coolify database: follow "Move Postgres out of the Compose file" in .epsylon/MIGRATION.md, which runs epsylon deploy --create-database.`,
     );
   }
+  return null;
+}
+
+async function createDatabase(manifest: ManifestV1, plan: DeployPlan): Promise<DatabaseStep> {
   const password = generateDatabasePassword();
   const created = await withSecretHidden(password, () =>
     plan.client.createPostgresDatabase(postgresBody(manifest, password, plan)),

@@ -14,6 +14,8 @@ import {
 import { coolifyBlock } from "../src/manifest/host.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { DEPLOY_FAILED, DEPLOY_PREREQUISITE } from "../src/targets/errors.js";
+import { projectFiles } from "./deploy-files.js";
+import { upgrades, verifyUpgrade } from "./manifest-upgrade.js";
 
 /** Standalone Postgres kept by deploy (ADR-0011, #147). */
 
@@ -73,6 +75,24 @@ afterEach(() => {
 });
 
 describe("deploy with a standalone Coolify Postgres", () => {
+  it.each(upgrades)(
+    "reuses the Coolify resources from $version before and after init --update",
+    async (sample) => {
+      const host = fakeCoolify({ database: { image: `postgres:${sample.major}-alpine` } });
+      await verifyUpgrade(sample, "coolify", host.fetch, {
+        COOLIFY_TOKEN: TOKEN,
+        COOLIFY_DOMAIN: "app.example.com",
+        EPSYLON_GIT_REPOSITORY: "https://github.com/example/demo.git",
+        EPSYLON_GIT_BRANCH: "main",
+      });
+      const starts = host.calls
+        .filter((c) => c.method === "POST")
+        .map((c) => new URL(c.url).searchParams.get("uuid"));
+      const ids = sample.worker ? ["worker0001", APP] : [APP];
+      expect(starts).toEqual([...ids, ...ids]);
+    },
+  );
+
   it("compares the default major when the host reports an image on an older manifest", async () => {
     const manifest = postgresManifest();
     coolifyBlock(manifest).applicationUuid = APP;
@@ -158,6 +178,8 @@ describe("deploy with a standalone Coolify Postgres", () => {
     const result = await deploy(cwd, host.fetch, { wait: true, env });
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain("Database migration failed");
+    expect(result.stderr).toContain("Resolve any partial migration");
+    expect(result.stderr).toContain("deployment migration in Coolify");
     expect(result.stdout + result.stderr).not.toMatch(/postgres:|hunter2|test-private-key/);
     expect(host.calls.some((c) => c.url.endsWith(`uuid=${APP}`))).toBe(false);
   });
@@ -198,6 +220,10 @@ describe("deploy with a standalone Coolify Postgres", () => {
       ]),
     });
     const hidden = fakeCoolify();
+    const preview = await deploy(writeProject(manifest), hidden.fetch, { dryRun: true });
+    expect(preview.code).toBe(1);
+    expect(preview.stderr).toContain("internal DATABASE_URL");
+    expect(hidden.calls.every((c) => c.method === "GET")).toBe(true);
     const failed = await deploy(writeProject(manifest), hidden.fetch);
     expect(failed.stderr).toContain("internal DATABASE_URL");
     expect(hidden.calls.some((c) => c.url.includes("/deploy?"))).toBe(false);
@@ -356,6 +382,9 @@ describe("deploy with a standalone Coolify Postgres", () => {
     expect(error.code).toBe(DEPLOY_PREREQUISITE);
     expect(error.message).toContain("Move Postgres out of the Compose file");
     expect(error.message).toContain("--create-database");
+    const preview = await deploy(cwd, fetch, { dryRun: true, createDatabase: true });
+    expect(preview.code).toBe(0);
+    expect(preview.stdout).toContain("create database");
     expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
     expect(coolifyBlock(readManifestFile(join(cwd, "epsylon.yaml"))).databaseUuid).toBeUndefined();
   });
@@ -471,6 +500,82 @@ describe("deploy with a backup schedule (ADR-0011, #139)", () => {
     manifest.compliance.backup = { destinationRegion: "FR" };
     return manifest;
   }
+
+  it.each(["first", "update", "invalid"])(
+    "previews Coolify %s without writing or starting a deployment",
+    async (phase) => {
+      const manifest = withBackup();
+      manifest.database.migrations = "prisma";
+      manifest.environment.variables.push({
+        name: "BUILD_KEY",
+        build: true,
+        secret: true,
+        required: true,
+      });
+      manifest.vercel.crons = [{ path: "/sync", schedule: "0 1 * * *" }];
+      if (phase !== "first")
+        Object.assign(coolifyBlock(manifest), {
+          applicationUuid: APP,
+          databaseUuid: DB,
+          migrationUuid: "worker0001",
+        });
+      const cwd = writeProject(manifest);
+      const before = projectFiles(cwd);
+      const { fetch, calls } = fakeCoolify({
+        database: { is_public: phase === "invalid" },
+        backups: ["a", "b"].map((uuid) => ({
+          uuid,
+          frequency: "0 4 * * *",
+          save_s3: true,
+          s3_storage_uuids: [STORAGE.uuid],
+        })),
+        databaseUrl: `postgres://user:synthetic-secret@${DB}/demo`,
+      });
+      const result = await deploy(cwd, fetch, {
+        dryRun: true,
+        json: true,
+        env: { BUILD_KEY: "synthetic-build" },
+      });
+      expect(projectFiles(cwd)).toEqual(before);
+      expect(
+        calls.every(
+          (call) =>
+            call.method === "GET" && !call.url.includes("/deploy") && call.body === undefined,
+        ),
+      ).toBe(true);
+      expect(JSON.stringify(calls) + result.stdout + result.stderr).not.toMatch(
+        /synthetic-|hunter2|super-secret-token|postgres:\/\//,
+      );
+      if (phase === "invalid") {
+        expect(result.code).toBe(1);
+        expect(result.stdout).toContain("is public");
+        return;
+      }
+      expect(result.code).toBe(0);
+      const { data } = JSON.parse(result.stdout);
+      expect(data).toMatchObject({ dryRun: true, host: "coolify", serverId: "srv-1" });
+      const action = phase === "first" ? "create" : "update";
+      for (const resource of ["application", "migration", "backup"])
+        expect(data.changes).toContainEqual(expect.objectContaining({ resource, action }));
+      for (const resource of ["database", "domain"])
+        expect(data.changes).toContainEqual(
+          expect.objectContaining({ resource, action: phase === "first" ? "create" : "unchanged" }),
+        );
+      expect(data.changes).toContainEqual(
+        expect.objectContaining({
+          resource: "build",
+          variables: expect.arrayContaining(["BUILD_KEY", "EPSYLON_BUILD_ID"]),
+        }),
+      );
+      expect(data.changes).toContainEqual(
+        expect.objectContaining({ resource: "cron", action: "create" }),
+      );
+      if (phase === "update")
+        expect(data.changes).toContainEqual(
+          expect.objectContaining({ resource: "backup", action: "delete" }),
+        );
+    },
+  );
 
   it("resolves the storage before any write and creates the schedule after the deployment", async () => {
     const cwd = writeProject(withBackup());
@@ -976,7 +1081,9 @@ function fakeCoolify(options: FakeOptions = {}): {
     if (path === "/applications/worker0001/envs")
       return { json: [{ key: "DATABASE_URL", value: null }] };
     if (path === "/deployments/migration")
-      return { json: { status: options.migrationStatus ?? "finished", logs: "postgres://hidden" } };
+      return {
+        json: { status: options.migrationStatus ?? "finished", logs: "P3018 postgres://hidden" },
+      };
     if (path === "/deploy" && call.url.endsWith("uuid=worker0001"))
       return {
         json: {
@@ -1049,6 +1156,7 @@ async function deploy(
   cwd: string,
   fetchImpl: typeof globalThis.fetch,
   options: {
+    dryRun?: boolean;
     json?: boolean;
     wait?: boolean;
     createDatabase?: boolean;
@@ -1060,6 +1168,7 @@ async function deploy(
   const code = await runDeploy(
     {
       cwd,
+      ...(options.dryRun ? { dryRun: true } : {}),
       ...(options.json === true ? { json: true } : {}),
       ...(options.wait ? { wait: true } : {}),
       ...(options.createDatabase === true ? { createDatabase: true } : {}),

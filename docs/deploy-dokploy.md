@@ -9,11 +9,12 @@ reports technical gaps only.
 
 ## What is supported
 
-A **self-hosted** Dokploy that runs the applications on its own machine,
-checked on v0.31.12. `deploy` stops with a message on:
-
-- Dokploy Cloud;
-- applications or databases on a remote server.
+Epsylon 0.7 supports local deployment on self-hosted Dokploy and
+deployment to an existing server on self-hosted Dokploy or Dokploy Cloud.
+We tested v0.31.12 locally and over SSH, and Cloud v0.32.0 on a dedicated
+VPS. The [release rehearsal](dogfood/0.7-runbook.md) records each mode
+separately. For an existing local app, [keep your IDs](release/0.7.0.md#upgrade-from-05-or-06)
+and leave `serverId` unset. Changing it does not move your data.
 
 Swarm stacks are not supported. Epsylon does not move an application from
 Coolify to Dokploy.
@@ -22,9 +23,11 @@ Coolify to Dokploy.
 
 ```bash
 epsylon init --target dokploy
+# For a remote server, set target.dokploy.serverId in epsylon.yaml
 epsylon plan
 epsylon check
 # commit and push .epsylon/ before deploy
+epsylon deploy --dry-run
 epsylon deploy --wait
 ```
 
@@ -37,6 +40,7 @@ the file it replaces, unless you pass `--target`.
 target:
   dokploy:
     apiUrl: null        # or DOKPLOY_URL
+    serverId: null      # optional, local deployment
     composeId: null     # the application, saved by deploy
     postgresId: null    # the database, saved by deploy
 ```
@@ -44,6 +48,111 @@ target:
 The generated Compose file belongs to one host: Dokploy resolves
 `build.context` from `.epsylon/`, Coolify from the root of the repository.
 After a change of host, run `epsylon plan` again and commit.
+
+## Preview a deployment
+
+After `epsylon plan`, run `epsylon deploy --dry-run` or
+`epsylon deploy --dry-run --env-file .env.production --json`. Supply the
+usual deployment inputs, including `DOKPLOY_URL` and `DOKPLOY_API_KEY`.
+Epsylon authenticates reads of the instance settings, selected server,
+projects, saved Compose applications and environments, domains, Postgres,
+backups and schedules as needed. Invalid inputs, authentication failures
+and unverifiable placement stop the preview with exit 1.
+
+`--cwd` and `--take-over-domain` work as for a real deployment.
+`--create-database` only affects Coolify. Combining `--wait` or `--timeout`
+with `--dry-run` is an error. The preview never edits files, uploads app
+values, starts a build, runs migrations or probes the site.
+
+Example excerpts from an update, first in the terminal and then one entry
+from `data.changes`. JSON includes `data.dryRun: true` and `data.serverId`
+(`null` for local placement).
+
+```text
+Dry run — Dokploy, server local, environment env-1
+  unchanged database: Postgres pg-1
+  update application: shop (web-1) and deploy
+  update environment: Application variables [API_SECRET]
+  unchanged domain: https://shop.example.com
+  create cron: /sync (0 1 * * *)
+```
+
+```json
+{"resource":"environment","action":"update","detail":"Application variables","variables":["API_SECRET"]}
+```
+
+`delete` indicates a stale managed task or duplicate schedule. `unknown`
+can mean missing backup information, an unverified S3 destination or
+pending SQL migrations. Epsylon never requests destination credentials.
+The preview cannot guarantee write access or a successful build. Read
+`data.warnings` before deploying.
+
+### Diagnose a failed deployment
+
+`epsylon deploy --wait` follows the web deployment. Epsylon also follows
+migrations without `--wait`. After a failure it requests the last 100 lines
+of that deployment with `deployment.readLogs`. It returns fixed guidance
+only, including in `errors[].message` (`DEPLOY_FAILED`, exit 1).
+
+For example, `EADDRINUSE` points to startup. Check the start command and
+which process binds port 3000. For a Prisma `P3018` error, inspect the failed
+SQL and migration history before retrying. When logs are unavailable or
+ambiguous, open **Deployments** on the web or migration Compose application
+and match the reported deployment ID. See also the [Coolify guide](deploy.md#diagnose-a-failed-deployment)
+for lockfile, Prisma Client and missing variable examples.
+
+## Server selection
+
+Omit `serverId` or leave it `null` to deploy locally when the instance allows
+it. Existing local manifests keep working. Dokploy Cloud and instances with
+`remoteServersOnly` enabled require an explicit ID, even with one visible
+server. Copy the ID of an existing deployment server from Dokploy and quote it
+in `epsylon.yaml`. The following example selects a remote server.
+
+```yaml
+target:
+  dokploy:
+    apiUrl: null
+    serverId: "srv_eu_1"
+    composeId: null
+```
+
+`init --update` preserves your selection. `DOKPLOY_ENVIRONMENT_ID` selects
+the project environment independently. No flag, environment variable or
+server list order overrides `serverId`.
+
+Before any writes, `deploy` checks the instance mode and reads the selected
+server with `server.one`. It must match the ID, have type `deploy` and be
+`active`. On `DEPLOY_PREREQUISITE`, check the following.
+
+- If the mode is unknown, check the API URL, version and settings read access.
+- For a 404, verify the ID and the server's visibility to the API key. For
+  401 or 403, check the indicated permission and organization membership.
+  If authentication fails, verify `DOKPLOY_URL` and `DOKPLOY_API_KEY`.
+- For a 429, wait before retrying.
+
+### Placement and recovery
+
+The web application, Postgres and the migration worker must share a Dokploy
+environment, a deployment server and the private `dokploy-network`. The key
+needs read access to the project and each saved resource, and permission to
+create or update the services. On a local deployment the create requests omit
+`serverId`. The remote path sends the same explicit ID for all three resources.
+Provision the server and configure SSH in Dokploy before deploying.
+Epsylon does not set up servers or require your server's SSH private key.
+
+On each attempt, `deploy` checks `composeId`, `postgresId` and `migrationId`
+before the first write, including a retry after partial creation. Keep these
+IDs in `epsylon.yaml`. Each new ID is saved before configuration continues.
+The web rollout waits for a successful migration. If a migration fails, inspect
+the migration deployment, correct the cause and retry `epsylon deploy --wait`.
+
+If a resource is missing or its placement differs or cannot be verified,
+check the named ID in the Dokploy project, restore access and confirm
+`DOKPLOY_ENVIRONMENT_ID` and `target.dokploy.serverId`. Restore the original
+selection before retrying. Clearing IDs can create duplicate resources or an
+empty database. Moving servers requires a separate data migration. Epsylon
+never relocates resources or falls back to local deployment.
 
 ## Before the first deploy
 
@@ -60,6 +169,16 @@ variables to that file in its clone before the build, and `COPY . .` would take
 it into the build layers. The final image does not contain it.
 
 ## Migrations and build secrets
+
+Review [install and build commands](deploy.md#install-and-build-commands)
+before deploying. Check Vercel overrides in `.epsylon/MIGRATION.md` and
+verify the selected lockfile at the repository root.
+
+The same [workspace generation](deploy.md#shared-prisma-clients)
+and [migration checks](deploy.md#schema-migrations) apply on Dokploy.
+Check `stack.prismaGenerators` after `init --update`. Resolve any
+`data.migrationRisks` before building. A wrapper that silently skips
+migrations when credentials are missing must fail in the deployment job.
 
 With managed Postgres, review `database.migrations` after `init` or
 `init --update`. Choose `prisma`, `drizzle`, a command such as
@@ -88,6 +207,11 @@ Set `build: true` on a server entry under `environment.variables` when
 the secret during the build script. Use a recent builder with secret
 environment mounts and `COPY --exclude`. Keep values out of logs and
 generated pages. See the [example](deploy.md#server-variables-during-the-build).
+
+Review the source and confidence reported by `init` and `plan`
+(`data.buildInputs` in JSON). A possible input may be conditional.
+Keep database URLs private. If prerendering queries Postgres, the builder
+also needs network access. Prefer querying at request time.
 
 ## Environment
 
@@ -187,14 +311,57 @@ destination, leaves the others alone, and never resumes one you paused.
 Dokploy's API has no restore. `MIGRATION.md` ("Restore a backup") gives the
 screen and the command.
 
+### Checking remote jobs
+
+After the first deploy, run `epsylon status --probe --drift --strict`.
+Verify the server and environment of Postgres, the web Compose service
+and any migration worker in Dokploy. The backup belongs to that Postgres ID and S3
+destination. Each cron belongs to the web Compose ID and runs in the app
+container. Do not attach jobs to the migration worker or control plane.
+
+1. Check read and write permissions for backups and schedules, including
+   cleanup of duplicates. Check the Dokploy version if an operation is
+   unavailable. Resolve conflicting ownership or incomplete lists in the
+   panel before retrying. Keep the saved resource IDs.
+2. A backup failure can leave a running database. A cron failure can leave a
+   deployment in progress. Inspect its state, then rerun `epsylon deploy`.
+   Confirm one job per cron path and one backup for the selected destination.
+   Check for paused jobs and verify the backup time zone separately from UTC crons.
+3. Wait for a scheduled run. Correlate the run time with an authenticated
+   request on the web service. Inspect the EU bucket for a fresh, non-empty
+   object under the configured prefix (initially `epsylon/`). A successful
+   job status alone proves neither delivery nor recoverability. Test a restore
+   separately. Do not log headers, connection strings or destination credentials.
+
+On Dokploy Cloud v0.32.0, pause a backup **before** changing its schedule.
+Keep the running expression when pausing, then check the next two expected
+run times in the job history and bucket. In the 0.7 rehearsal, changing
+the expression and disabling the backup in one request left the old job
+running despite `enabled: false`. If this happens, submit the pause again
+with the old expression. Verify that uploads stop before editing the schedule
+or removing test resources.
+
 ## `status`
 
 `status`, `--probe`, `--drift` and `--strict` work as in the
 [Coolify guide](deploy.md#status), with these differences:
 
-- `--probe` compares the hostname with the address of `DOKPLOY_URL`, which is
-  the machine that runs the applications. If a proxy or a CDN stands in front
-  of Dokploy, the probe does not see the real server.
+- `status` reads the live placement, including on Cloud. With `--json`,
+  `data.placements` lists each saved resource with `expectedServerId` and
+  `observedServerId`. An explicit `null` means local. An absent observed ID
+  means unknown. `unverifiable` explains missing or inaccessible metadata.
+- `--probe` compares public DNS with the web server's live `ipAddress` from
+  `server.one`, even when the manifest selects a different server. It uses
+  the API hostname only for verified local placement. HTTPS and certificate
+  checks always use the public hostname. With unavailable metadata,
+  `data.probe.server.source` is `unavailable` and the probe exits 1 with
+  `PROBE_FAILED`. A private address, CDN, proxy or separate ingress can also
+  cause a mismatch. Verify the public ingress before changing DNS.
+- `--drift` reports `server-mismatch` for each application, database or
+  migration worker on a different server. It exits 0 by default. With
+  `--strict`, confirmed differences exit 1 with `DRIFT_DETECTED`.
+  `data.drift.skipped` lists unverifiable checks. A skipped check alone
+  does not trigger strict mode.
 - Failures in a row are counted from the last ten runs, all that Dokploy keeps.
 - `--drift` does not see another service that took your hostname.
 

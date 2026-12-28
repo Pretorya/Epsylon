@@ -36,6 +36,10 @@ Read at build time: `NEXT_PUBLIC_APP_URL`. Next.js inlines `NEXT_PUBLIC_*` value
 
 On Coolify, `epsylon deploy` creates the Postgres database and sets `DATABASE_URL` (and the other connection names it detected) on the application: do not set them yourself. For a local run, see "Local run".
 
+## Schema migrations
+
+Review custom migration scripts before deployment. Remove them from install and build hooks, including nested package scripts. Keep `prisma generate` in the build. For managed Postgres, set `database.migrations` to a reviewed argument list such as `["node", "scripts/migrate.mjs"]`. Use an executable available in the dependency stage. Read `DATABASE_URL` at runtime and exit nonzero if it is missing or the migration fails. Never include credentials, a schema push or a reset. Run `epsylon plan` again, commit the generated files and use `epsylon deploy --wait`.
+
 ## Copy the data
 
 Source: the database in `DATABASE_URL`. The target is the standalone Coolify Postgres that `epsylon deploy` creates (`demo-postgres`, Postgres 16, user `epsylon`, database `epsylon`), which is not published outside the Coolify server. Epsylon does not copy data; run these steps yourself.

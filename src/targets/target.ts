@@ -1,7 +1,10 @@
 import type { ManifestV1 } from "../manifest/schema.js";
 import type { Clock } from "./clock.js";
+import type { DeployPreview } from "./preview.js";
 
 export interface TargetDeployInput {
+  /** Persist a new resource before the host starts configuring it. */
+  saveResourceId?: (kind: "application" | "database", id: string) => void;
   migration?: { clock: Clock; deadline: number; saveId: (id: string) => void };
   cwd: string;
   manifest: ManifestV1;
@@ -59,6 +62,7 @@ export interface BackupStatus {
 /** One difference between `epsylon.yaml` and the deployed application (#143). */
 export interface DriftItem {
   kind:
+    | "server-mismatch"
     | "variable-missing"
     | "domain-missing"
     | "domain-extra"
@@ -76,6 +80,17 @@ export interface DriftItem {
   /** The variable name, hostname, cron path, uuid or storage concerned. Never a value. */
   item: string;
   detail: string;
+  expectedServerId?: string | null;
+  observedServerId?: string | null;
+}
+
+/** Only an explicit null means local. Missing metadata is reported separately. */
+export interface ResourcePlacement {
+  resource: "application" | "database" | "migration";
+  id: string;
+  expectedServerId: string | null;
+  observedServerId?: string | null;
+  unverifiable?: string;
 }
 
 export interface DriftReport {
@@ -93,6 +108,7 @@ export interface DatabaseStatus {
 }
 
 export interface TargetDeployResult {
+  placements?: readonly ResourcePlacement[];
   /** Application id, saved at `fields.application` of `manifestHost()`. */
   serviceUuid: string;
   /** True when this call created the application. An update of an existing uuid is false. */
@@ -121,7 +137,8 @@ export interface TargetDeployResult {
 export interface ServerHost {
   host: string;
   /** `server`: the server's address. `<host>-url`: the API's host, when it runs the apps itself. */
-  source: "server" | "coolify-url" | "dokploy-url";
+  source: "server" | "coolify-url" | "dokploy-url" | "unavailable";
+  note?: string;
 }
 
 export interface CronTaskChange {
@@ -156,6 +173,12 @@ export type DeploymentStatus =
   | "cancelled-by-user"
   | "skipped";
 
+export interface DeploymentState {
+  status: DeploymentStatus;
+  /** Fixed guidance only, never provider text. */
+  hint?: string;
+}
+
 export interface DeploymentSummary {
   deploymentUuid: string;
   status: DeploymentStatus;
@@ -177,9 +200,10 @@ export interface Target {
   warnings(input: TargetDeployInput): string[];
   /** Check local inputs and that the token can see a project and a server. Does not deploy. */
   validate(input: TargetDeployInput): Promise<void>;
+  preview(input: TargetDeployInput): Promise<DeployPreview>;
   deploy(input: TargetDeployInput): Promise<TargetDeployResult>;
   /** Read the application saved in the manifest. */
-  status(input: TargetDeployInput): Promise<TargetDeployResult>;
+  status(input: TargetDeployInput, options?: { drift?: boolean }): Promise<TargetDeployResult>;
   /** Most recent deployment of the application, or `null` when it has none. */
   lastDeployment(
     input: TargetDeployInput,
@@ -199,5 +223,5 @@ export interface Target {
   /** Differences between the manifest and the application, read only (#143). */
   drift(input: TargetDeployInput): Promise<DriftReport>;
   /** Read the state of one deployment started by `deploy`. */
-  deploymentStatus(input: TargetDeployInput, deploymentUuid: string): Promise<DeploymentStatus>;
+  deploymentStatus(input: TargetDeployInput, deploymentUuid: string): Promise<DeploymentState>;
 }

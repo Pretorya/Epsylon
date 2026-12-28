@@ -62,7 +62,7 @@ try {
 
   const app = join(work, "app");
   cpSync(join(root, "test", "fixtures", "next-postgres-vercel-minimal"), app, { recursive: true });
-  for (const command of ["init", "plan"]) {
+  for (const command of ["doctor", "init", "plan"]) {
     const envelope = JSON.parse(run(bin, [command, "--cwd", app, "--json"]));
     check(envelope.status === "success", `installed epsylon ${command} succeeds on the fixture`);
   }

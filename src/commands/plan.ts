@@ -1,13 +1,16 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
-import { buildScriptWarning } from "../detectors/migrations.js";
+import { scanEnv } from "../detectors/env-scan.js";
+import { migrationMessage, migrationRisks } from "../detectors/migrations.js";
 import { generatePlanFiles } from "../generators/migration.js";
 import type { ProgramIO } from "../io.js";
 import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
 import { ManifestValidationError } from "../manifest/errors.js";
 import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
+import { buildDiagnostics, buildMessages } from "./build-inputs.js";
+import { installDiagnostics } from "./install.js";
 import { stepByName } from "./steps.js";
 
 /** JSON envelope code when `epsylon.yaml` is missing. */
@@ -42,9 +45,27 @@ export function runPlan(options: PlanOptions, io: ProgramIO): number {
 
   try {
     const manifest = readManifestFile(manifestPath);
-    const unsafe = buildScriptWarning(cwd);
-    if (unsafe) return fail(io, json, "PLAN_FAILED", unsafe);
-    const files = generatePlanFiles(manifest);
+    const install = installDiagnostics(cwd, manifest);
+    const data: JsonObject = { ...install.data };
+    if (install.warnings.length) data.warnings = install.warnings;
+    if (!json) {
+      io.writeOut(`${install.summary}\n`);
+      for (const warning of install.warnings) io.writeErr(`warning: ${warning}\n`);
+    }
+    const risks = migrationRisks(cwd);
+    if (risks.length) {
+      if (json)
+        writeJsonEnvelope(io, {
+          command: "plan",
+          status: "error",
+          data: { ...data, migrationRisks: risks },
+          errors: risks.map((risk) => ({ code: "PLAN_FAILED", message: migrationMessage(risk) })),
+        });
+      else for (const risk of risks) io.writeErr(`${migrationMessage(risk)}\n`);
+      return EXIT_ERROR;
+    }
+    const diagnostics = buildDiagnostics(scanEnv(cwd).buildInputs, manifest);
+    const files = generatePlanFiles(manifest, install.overrides);
     const outputs: string[] = [];
     for (const file of files) {
       const filePath = join(cwd, file.relativePath);
@@ -53,9 +74,11 @@ export function runPlan(options: PlanOptions, io: ProgramIO): number {
       outputs.push(displayPath(filePath));
     }
     if (json) {
-      const data: JsonObject = { outputs };
+      data.outputs = outputs;
+      if (diagnostics.length) data.buildInputs = diagnostics;
       writeJsonEnvelope(io, { command: "plan", status: "success", data });
     } else {
+      for (const message of buildMessages(diagnostics)) io.writeErr(`warning: ${message}\n`);
       for (const output of outputs) {
         io.writeOut(`Wrote ${output}\n`);
       }

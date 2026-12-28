@@ -24,6 +24,7 @@ import { MANIFEST_MISSING } from "./plan.js";
 import { stepByName } from "./steps.js";
 
 interface DeployOptions {
+  dryRun?: boolean;
   json?: boolean;
   cwd?: string;
   wait?: boolean;
@@ -49,6 +50,7 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
     .description(stepByName("deploy").description)
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "read the manifest in another directory", process.cwd())
+    .option("--dry-run", "preview deployment changes using authenticated reads only")
     .option("--wait", "wait for the deployment to finish and the public URL to answer")
     .option(
       "--take-over-domain",
@@ -89,6 +91,13 @@ export async function runDeploy(
     const message = `${displayPath(manifestPath)} was not found. Run epsylon init first.`;
     return fail(io, json, MANIFEST_MISSING, message);
   }
+  if (options.dryRun && (options.wait || options.timeout !== undefined))
+    return fail(
+      io,
+      json,
+      "DEPLOY_PREREQUISITE",
+      "--dry-run cannot be combined with --wait or --timeout.",
+    );
   const timeoutSeconds = parseTimeout(options.timeout);
   if (timeoutSeconds === undefined) {
     return fail(
@@ -100,6 +109,7 @@ export async function runDeploy(
   }
 
   let host: ManifestHost | undefined;
+  const saved = new Set<"application" | "database">();
   try {
     const manifest = readManifestFile(manifestPath);
     host = manifestHost(manifest);
@@ -111,29 +121,65 @@ export async function runDeploy(
       envFile = readEnvFile(resolve(options.envFile), options.envFile, manifest);
       writeEnvFileNotes(io, options.envFile, envFile, host);
     }
-    const target = createTarget(manifest, { fetch: deps.fetch, clock: deps.clock });
-    const input = {
+    const target = createTarget(manifest, {
+      fetch: deps.fetch,
+      clock: deps.clock,
+    });
+    const prepared = {
       cwd,
       manifest,
       env: mergeEnv(env, envFile?.values ?? {}),
       takeOverDomain: options.takeOverDomain === true,
       createDatabase: options.createDatabase === true,
+    };
+    for (const warning of target.warnings(prepared)) {
+      io.writeErr(`Warning: ${warning}\n`);
+    }
+    if (options.dryRun) {
+      const preview = await target.preview(prepared);
+      if (json) {
+        writeJsonEnvelope(io, {
+          command: "deploy",
+          status: "success",
+          data: { host: host.id, dryRun: true, ...preview },
+        });
+      } else {
+        io.writeOut(
+          `Dry run — ${host.label}, server ${preview.serverId ?? "local"}, environment ${preview.environment}\n`,
+        );
+        for (const { action, resource, detail, variables } of preview.changes) {
+          io.writeOut(
+            `  ${action} ${resource}: ${detail}${variables?.length ? ` [${variables.join(", ")}]` : ""}\n`,
+          );
+        }
+        for (const warning of preview.warnings) io.writeErr(`Warning: ${warning}\n`);
+        io.writeOut("No changes made.\n");
+      }
+      return EXIT_SUCCESS;
+    }
+    const selectedHost = host;
+    function saveResourceId(kind: "application" | "database", id: string) {
+      if (saved.has(kind)) return;
+      if (kind === "application") saveCreatedUuid(manifestPath, id, selectedHost);
+      else saveDatabaseUuid(manifestPath, id, selectedHost);
+      saved.add(kind);
+    }
+    const input = {
+      ...prepared,
+      saveResourceId,
       migration: { clock, deadline, saveId: (id: string) => writeMigrationId(manifestPath, id) },
       ...(options.wait === true ? { deploymentIdTimeoutSeconds: timeoutSeconds } : {}),
     };
-    for (const warning of target.warnings(input)) {
-      io.writeErr(`Warning: ${warning}\n`);
-    }
     if (manifest.database.migrations && !json)
       io.writeOut("Waiting for database migrations before deploying the web application...\n");
     const result = await target.deploy(input);
     try {
       if (result.database?.action === "created") {
-        saveDatabaseUuid(manifestPath, result.database.uuid, host);
+        saveResourceId("database", result.database.uuid);
       }
     } finally {
       if (result.created) {
-        saveCreatedUuid(manifestPath, result.serviceUuid, host);
+        saveResourceId("application", result.serviceUuid);
       }
     }
     if (!json) {
@@ -213,9 +259,14 @@ export async function runDeploy(
       return EXIT_ERROR;
     }
     if (error instanceof DeployPrerequisiteError || error instanceof DeployFailedError) {
-      return fail(io, json, error.code, savedUuidMessage(manifestPath, error, host));
+      return fail(
+        io,
+        json,
+        error.code,
+        options.dryRun ? error.message : savedUuidMessage(manifestPath, error, host, saved),
+      );
     }
-    const message = error instanceof Error ? error.message : "deploy failed";
+    const message = `Deployment failed. Check the local files and ${host?.label ?? "host"} deployment logs.`;
     return fail(io, json, "DEPLOY_FAILED", message);
   }
 }
@@ -304,6 +355,7 @@ function savedUuidMessage(
   manifestPath: string,
   error: DeployPrerequisiteError | DeployFailedError,
   host: ManifestHost | undefined,
+  saved: ReadonlySet<"application" | "database">,
 ): string {
   if (host === undefined) {
     return error.message;
@@ -311,13 +363,15 @@ function savedUuidMessage(
   let message = error.message;
   if (error.databaseUuid !== undefined) {
     try {
-      writeDatabaseUuid(manifestPath, error.databaseUuid);
+      if (!saved.has("database")) writeDatabaseUuid(manifestPath, error.databaseUuid);
       message = `${message} Saved ${host.fields.database} in ${MANIFEST_FILENAME}.`;
     } catch (saveError) {
       const detail = saveError instanceof Error ? saveError.message : "could not save it";
       message = `${message} ${host.fields.database} was not saved: set it to ${error.databaseUuid} by hand. ${detail}`;
     }
   }
+  if (saved.has("application"))
+    return `${message} Saved ${host.fields.application} in ${MANIFEST_FILENAME}.`;
   return savedApplicationMessage(manifestPath, error, message, host);
 }
 

@@ -3,14 +3,16 @@
 English · [Français](README.fr.md)
 
 Migrate a Vercel-hosted Next.js app to sovereign European infrastructure with
-[Coolify](https://coolify.io) or a self-hosted
-[Dokploy](https://dokploy.com), with technical GDPR checks along the way.
+[Coolify](https://coolify.io) or [Dokploy](https://dokploy.com), with
+technical GDPR checks along the way. Deploy locally with self-hosted
+Dokploy or select an [existing server](docs/deploy-dokploy.md#server-selection)
+on self-hosted Dokploy or Dokploy Cloud.
 
-`init`, `plan`, `check`, `deploy`, and `status` are implemented. Since the
-[0.1.0 release](docs/release/0.1.0.md) (latest: [0.6.0](docs/release/0.6.0.md)), install with `npm install -g epsylon`
-(or run from this repository with `pnpm dev`). The Coolify path, including the
-environment variables and `target.coolify.applicationUuid`, is
-[docs/deploy.md](docs/deploy.md) ([français](docs/deploy.fr.md)). For Dokploy,
+Install [Epsylon 0.7.0](docs/release/0.7.0.md) with `npm install -g epsylon`
+on Node.js 24 or later. Run `epsylon doctor` before generating files and
+`epsylon deploy --dry-run` to preview changes using authenticated reads.
+See the [Coolify guide](docs/deploy.md) ([français](docs/deploy.fr.md))
+for environment variables and `target.coolify.applicationUuid`. For Dokploy,
 run `epsylon init --target dokploy` and follow
 [docs/deploy-dokploy.md](docs/deploy-dokploy.md)
 ([français](docs/deploy-dokploy.fr.md)).
@@ -20,13 +22,14 @@ run `epsylon init --target dokploy` and follow
 To run `check` on every pull request, copy the workflow in
 [docs/ci/github-actions.md](docs/ci/github-actions.md).
 
-| Command          | What it does                                                              |
-| ---------------- | ------------------------------------------------------------------------- |
-| `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                        |
-| `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook  |
-| `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…) |
-| `epsylon deploy` | Creates or updates the application; `--wait` waits until it is live       |
-| `epsylon status` | Shows the application, its domains and its last deployment                |
+| Command          | What it does                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------- |
+| `epsylon doctor` | Checks local tools and project compatibility without writing files                       |
+| `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                                       |
+| `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook                 |
+| `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…)                |
+| `epsylon deploy` | Preview changes with `--dry-run`. Use `--wait` on a real deploy for failure diagnostics. |
+| `epsylon status` | Shows the application, its domains and its last deployment                               |
 
 Every command accepts `--json` for CI or other tools. In a release pipeline,
 run `epsylon check --strict` so an unverifiable error-severity rule fails the
@@ -35,6 +38,17 @@ summary of every rule you can hand to whoever reviews data protection. See
 [docs/deploy.md](docs/deploy.md).
 
 `epsylon check` helps you spot technical gaps. It does not certify GDPR compliance.
+
+## Local diagnostics
+
+Run `epsylon doctor` before `init` or `epsylon doctor --cwd apps/web --json`
+from a workspace. Exit 1 means a blocking error. Warnings and skipped
+checks alone return 0. See [how to read the report](docs/deploy.md#local-diagnostics).
+
+When upgrading, keep your saved service IDs and review
+`epsylon init --update --dry-run`. A migration hidden in an install or
+build script can now stop `plan`. Follow the [upgrade steps](docs/release/0.7.0.md#upgrade-from-05-or-06)
+before deploying.
 
 ## pnpm workspaces
 

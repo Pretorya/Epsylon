@@ -4,7 +4,13 @@ Synthetic user repositories for detector and `init` contract tests (ADR-0004).
 Only `next-prisma` is installable. These fixtures are excluded from the CLI build and package.
 `tsconfig.json` and Biome ignore this directory.
 
-`init` is not run here. None of these trees contain `epsylon.yaml`.
+`init` is not run in place. None of the source trees contain `epsylon.yaml`.
+The [upgrade samples](upgrades/) store separate snapshots for tests in
+temporary copies. They were generated from the `v0.5.0` and `v0.6.0` tags
+using the corresponding CLI's `init --target` and manifest writer with
+synthetic user settings and saved resource IDs. Keep them in their original
+format. See the [0.7 runbook](../../docs/dogfood/0.7-runbook.md#upgrade-checks-221)
+for the source mapping and expected changes.
 
 Package manager comes from the lockfile. `next` version comes from
 `package.json` `dependencies.next`. `.env.example` lists names only.
@@ -13,6 +19,7 @@ Package manager comes from the lockfile. `next` version comes from
 | --- | --- | --- | --- |
 | `next-postgres-vercel-minimal` | 15.1.0 | pnpm | In-scope stack: Next.js, Postgres, env names, empty Vercel project |
 | `next-edge-middleware` | 15.2.0 | npm | Edge route, middleware, `next/image`, ISR, redirects, headers and rewrites |
+| `next-isr` | 15.2.0 | npm | App and Pages Router ISR alongside SWR options and a public service worker |
 | `next-vercel-kv-blocking` | 15.0.0 | yarn | `@vercel/kv` (blocking) and `@vercel/analytics` (advisory), plus a cron |
 | `next-vercel-blob` | 15.1.0 | npm | `@vercel/blob` (blocking), to move to S3-compatible object storage |
 | `next-prisma` | 16.5.0 | npm and pnpm | Two lockfiles for manager selection. Compose tests each separately with a Prisma 6 postinstall and a live Postgres query |

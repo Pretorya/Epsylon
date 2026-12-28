@@ -374,6 +374,30 @@ describe("manifest v1", () => {
     );
   });
 
+  it("accepts only optional nullable Dokploy server IDs in the Dokploy block (#213)", () => {
+    const manifest = emptyManifest();
+    const yaml = serializeManifestYaml({
+      ...manifest,
+      target: { dokploy: { apiUrl: null, composeId: null } },
+    });
+    for (const serverId of [null, "12e5", "server-01_eu", "x".repeat(64)]) {
+      const selected = {
+        ...manifest,
+        target: { dokploy: { apiUrl: null, composeId: null, serverId } },
+      };
+      expect(parseManifestYaml(serializeManifestYaml(selected))).toEqual(selected);
+    }
+    for (const raw of ["12e5", "true", '""', '"a/b"', '"foo bar"', "x".repeat(65)]) {
+      expect(() =>
+        parseManifestYaml(yaml.replace("composeId: null", `composeId: null\n    serverId: ${raw}`)),
+      ).toThrow(ManifestValidationError);
+    }
+    const coolify = serializeManifestYaml(manifest);
+    expect(() =>
+      parseManifestYaml(coolify.replace("coolify:", 'coolify:\n    serverId: "abc"')),
+    ).toThrow('Unrecognized key: "serverId"');
+  });
+
   it("saves Dokploy ids in quotes and keeps the other lines", () => {
     const directory = mkdtempSync(join(tmpdir(), "epsylon-manifest-"));
     const filePath = join(directory, "epsylon.yaml");

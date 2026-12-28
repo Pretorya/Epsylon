@@ -1,0 +1,419 @@
+{
+  "schemaVersion": 1,
+  "total": 10,
+  "baseline": 2,
+  "original": 0,
+  "configured": 7,
+  "goal": 6,
+  "goalMet": true,
+  "rows": [
+    {
+      "repo": "nextjs/saas-starter",
+      "migration": "drizzle",
+      "sha": "6e33e58b1e553a41fe22e6b941a7229a002de361",
+      "built06": false,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 200,
+        "adjustments": [
+          "Enable standalone output in next.config.ts",
+          "Fetch Stripe pricing at request time",
+          "Synthetic build inputs: POSTGRES_URL, STRIPE_SECRET_KEY"
+        ],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "counted": true
+      }
+    },
+    {
+      "repo": "vercel/chatbot",
+      "migration": "drizzle",
+      "risk": "conditional",
+      "sha": "a8989b522fa3672a2ae52f053105e40993b36ca1",
+      "built06": true,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.build -> lib/db/migrate.ts"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 307,
+        "adjustments": [
+          "Enable standalone output in next.config.ts",
+          "Replace the conditional build hook with a separate drizzle-kit migrate job"
+        ],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "counted": true
+      }
+    },
+    {
+      "repo": "ixartz/Next-js-Boilerplate",
+      "migration": "drizzle",
+      "risk": "direct",
+      "sha": "bdb82ed7a8527830f67c11cd9964d57386f30d97",
+      "built06": false,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.build -> scripts.db:migrate"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [
+          "Enable standalone output in next.config.ts",
+          "Move drizzle-kit migrate to the detected migration job"
+        ],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "counted": false
+      }
+    },
+    {
+      "repo": "spliit-app/spliit",
+      "migration": "prisma",
+      "risk": "direct",
+      "sha": "f293974bb3f0da063c1ced76a4abeb48eddee1e3",
+      "built06": false,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.postinstall"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 200,
+        "adjustments": [
+          "Move migrate deploy to the Prisma job with DATABASE_URL fallback and generate the custom client before next build",
+          "Synthetic build inputs: POSTGRES_PRISMA_URL, POSTGRES_URL_NON_POOLING"
+        ],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/prisma",
+          "migrate",
+          "deploy"
+        ],
+        "skippedMigration": false,
+        "counted": true
+      }
+    },
+    {
+      "repo": "prisma/nextjs-prisma-postgres-demo",
+      "sha": "46c82a2d42053ca6d65608263bd3f9b6a06b9f3b",
+      "built06": false,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 0,
+        "check": 0,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 0,
+        "build": 0,
+        "startup": 500,
+        "adjustments": [
+          "Enable standalone output in next.config.ts",
+          "Use the dependency proxy for Node fetch during next build",
+          "Render / and /posts at request time. Accelerate still required at runtime"
+        ],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "startupErrors": [
+          "PrismaClientInitializationError"
+        ],
+        "counted": true
+      }
+    },
+    {
+      "repo": "umami-software/umami",
+      "migration": "prisma",
+      "risk": "conditional",
+      "sha": "71b7be542490e6b7b342e4cf6873af592fbc1833",
+      "built06": false,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 1,
+        "check": 0,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.build -> scripts.check:db -> scripts/check-db.js"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 0,
+        "build": 0,
+        "startup": 500,
+        "adjustments": [
+          "Replace check:db in build with a separate Prisma migrate deploy job. Omit optional GeoLite download",
+          "Synthetic build inputs: DATABASE_URL, SKIP_BUILD_GEO"
+        ],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/prisma",
+          "migrate",
+          "deploy"
+        ],
+        "skippedMigration": false,
+        "startupErrors": [],
+        "counted": true
+      }
+    },
+    {
+      "repo": "boxyhq/saas-starter-kit",
+      "migration": "blocked",
+      "risk": "direct",
+      "sha": "abc9b686823cbfb4973c79bc36fea37a3244be6c",
+      "built06": false,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.build"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [
+          "Keep the db push blocker pending schema review"
+        ],
+        "risks": [
+          "package.json scripts.build"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "counted": false
+      }
+    },
+    {
+      "repo": "mickasmt/next-saas-stripe-starter",
+      "migration": "drizzle",
+      "sha": "c6df229ae73c207e87356d5e592779c511a9b56d",
+      "built06": true,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 200,
+        "adjustments": [
+          "Enable standalone output in next.config.ts"
+        ],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "counted": true
+      }
+    },
+    {
+      "repo": "lukevella/rallly",
+      "migration": "workspace",
+      "sha": "969fc6ecdbf21f27697ca29260a8a8f0ebbfd07f",
+      "built06": false,
+      "root": "apps/web",
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 500,
+        "adjustments": [
+          "Trace from workspace root. Enable self-hosting and use a bare cookie domain. Preserve vercel.json db:deploy as a separate workspace job",
+          "Synthetic build inputs: DATABASE_URL, SECRET_PASSWORD, SUPPORT_EMAIL"
+        ],
+        "risks": [],
+        "migration": [
+          "pnpm",
+          "--filter",
+          "@rallly/database",
+          "exec",
+          "prisma",
+          "migrate",
+          "deploy"
+        ],
+        "skippedMigration": false,
+        "startupErrors": [
+          "PrismaClientKnownRequestError",
+          "P1001"
+        ],
+        "counted": true
+      }
+    },
+    {
+      "repo": "shadcn-ui/taxonomy",
+      "sha": "298a8857c7128a0d121e7f699dfd729f23b3966d",
+      "built06": false,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [
+          "Enable standalone output in next.config.mjs",
+          "Synthetic build inputs: DATABASE_URL, GITHUB_ACCESS_TOKEN, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, NEXTAUTH_SECRET, NEXTAUTH_URL, POSTMARK_ACTIVATION_TEMPLATE, POSTMARK_API_TOKEN, POSTMARK_SIGN_IN_TEMPLATE, SMTP_FROM, STRIPE_API_KEY, STRIPE_PRO_MONTHLY_PLAN_ID, STRIPE_WEBHOOK_SECRET"
+        ],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "counted": false
+      }
+    }
+  ]
+}

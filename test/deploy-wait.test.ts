@@ -22,7 +22,9 @@ function fakeClock(): Clock & { slept: number } {
 
 function statuses(...sequence: DeploymentStatus[]) {
   const queue = [...sequence];
-  return async () => queue.shift() ?? sequence[sequence.length - 1] ?? "queued";
+  return async () => ({
+    status: queue.shift() ?? sequence[sequence.length - 1] ?? ("queued" as const),
+  });
 }
 
 function answers(...sequence: (number | Error)[]): typeof fetch {
@@ -97,7 +99,7 @@ describe("waitForDeployment", () => {
       );
       expect(error).toBeInstanceOf(DeployFailedError);
       expect(error.message).toBe(
-        `Coolify deployment dep9 ended as ${status}. Read its logs in Coolify.`,
+        `Coolify deployment dep9 ended as ${status}. Open the application's Deployments tab in Coolify and read the logs for this deployment.`,
       );
     }
   });
@@ -132,7 +134,7 @@ describe("waitForDeployment", () => {
       }),
     );
     expect(error.message).toBe(
-      `Coolify deployment dep3 finished, but ${URL_UNDER_TEST} did not answer within 12 s (last: HTTP 503).`,
+      `Coolify deployment dep3 finished, but ${URL_UNDER_TEST} did not answer within 12 s (last: HTTP 503). Check DNS, proxy routing and the application's startup logs in Coolify.`,
     );
   });
 

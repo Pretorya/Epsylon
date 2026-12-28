@@ -2,11 +2,51 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { hasIsr } from "../../src/detectors/isr.js";
 import { detectVercel } from "../../src/detectors/vercel.js";
 import { manifestV1Schema } from "../../src/manifest/schema.js";
 
 const fixtures = join(import.meta.dirname, "..", "fixtures");
 const vercelSchema = manifestV1Schema.pick({ vercel: true });
+
+describe("Next.js ISR (#211)", () => {
+  it.each([
+    [
+      "pages/news.ts",
+      "export function getStaticProps() { return found ? {props: {}, revalidate: 60} : {notFound: true} }",
+      true,
+    ],
+    [
+      "pages/news.tsx",
+      "export const getStaticProps = async () => ({props: {}, revalidate: 30});",
+      true,
+    ],
+    [
+      "src/pages/news.tsx",
+      "export const getStaticProps = (async () => ({'revalidate': 30})) satisfies GetStaticProps;",
+      true,
+    ],
+    ["app/api/feed/route.ts", "export const revalidate: number = 60;", true],
+    ["src/app/layout.js", "export const revalidate = false;", false],
+    ["app/page.tsx", "export const revalidate = 0;", false],
+    [
+      "pages/index.tsx",
+      "export function getStaticProps(){return {props: {revalidate: 30}}}",
+      false,
+    ],
+    [
+      "pages/team.ts",
+      "export function getStaticProps(){function f(){return {revalidate: true}} return {props:{}}}",
+      false,
+    ],
+    ["lib/cache.ts", "const options = { revalidate: 60 };", false],
+    ["app/page.js", "// export const revalidate = 60;", false],
+    ["app/page.js", "export const revalidate = ", false],
+    ["app/page.tsx", "mutate(key, data, {revalidate: true}); export const revalidate = 60;", true],
+  ] as const)("inspects %s without evaluating %s", (path, code, expected) => {
+    expect(hasIsr(path, code)).toBe(expected);
+  });
+});
 
 describe("detectVercel", () => {
   it("treats an empty vercel.json as a detected project with no surface", () => {

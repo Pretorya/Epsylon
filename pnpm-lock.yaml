@@ -8,6 +8,12 @@ importers:
 
   .:
     dependencies:
+      '@babel/parser':
+        specifier: ^7.29.17
+        version: 7.29.17
+      '@babel/types':
+        specifier: ^7.29.17
+        version: 7.29.17
       commander:
         specifier: ^15.1.0
         version: 15.1.0

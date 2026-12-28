@@ -128,9 +128,17 @@ export function generateDockerFiles(manifest: ManifestV1): readonly GeneratedFil
   return files;
 }
 
+/** Keep the commands shown before migration identical to the generated RUN instructions. */
+export function imageRecipe(manifest: ManifestV1): PackageManagerRecipe {
+  const recipe = packageManagerRecipe(manifest.stack);
+  return manifest.project.root === "."
+    ? recipe
+    : { ...recipe, build: `pnpm --filter '{./${manifest.project.root}}...' run build` };
+}
+
 export function generateDockerfile(manifest: ManifestV1): string {
   const { stack } = manifest;
-  const recipe = packageManagerRecipe(stack);
+  const recipe = imageRecipe(manifest);
   const workspace = manifest.project.root !== ".";
   if (workspace && stack.packageManager !== "pnpm")
     throw new Error(
@@ -164,9 +172,11 @@ export function generateDockerfile(manifest: ManifestV1): string {
   const builder = workspace
     ? "FROM deps AS builder"
     : `FROM base AS builder\n${tool}COPY --from=deps /app/node_modules ./node_modules\n${copy}`;
-  const build = workspace
-    ? `pnpm --filter '{./${manifest.project.root}}...' run build`
-    : recipe.build;
+  const generate = workspace
+    ? (stack.prismaGenerators ?? [])
+        .map((dir) => `RUN pnpm --dir ./${dir} exec prisma generate\n`)
+        .join("")
+    : "";
   const command =
     migrations === "prisma"
       ? ["./node_modules/.bin/prisma", "migrate", "deploy"]
@@ -198,11 +208,11 @@ WORKDIR /app
 FROM base AS deps
 ${tool}${dependencies}
 RUN ${recipe.install}
-${migrator}
+${generate}${migrator}
 ${builder}
 RUN mkdir -p ${prefix}public
 ENV NEXT_TELEMETRY_DISABLED=1
-${args}${mounts ? "ARG EPSYLON_BUILD_ID\n" : ""}RUN ${mounts}${build}
+${args}${mounts ? "ARG EPSYLON_BUILD_ID\n" : ""}RUN ${mounts}${recipe.build}
 
 FROM base AS runner
 ENV NODE_ENV=production
@@ -461,7 +471,9 @@ function packageManagerRecipe(stack: ManifestV1["stack"]): PackageManagerRecipe 
       };
     case "npm":
       return {
-        copy: "package.json package-lock.json",
+        copy: stack.installFiles?.includes("npm-shrinkwrap.json")
+          ? "package.json"
+          : "package.json package-lock.json",
         install: "npm ci",
         build: "npm run build",
         toolLines: npmLines(version),
