@@ -103,6 +103,27 @@ l’identifiant indiqué dans **Deployments** sur l’application Compose web ou
 de migration. Le [guide Coolify](deploy.fr.md#diagnostiquer-un-échec) couvre
 aussi le fichier de verrouillage, Prisma Client et les variables manquantes.
 
+### Vérifier la santé de l’application
+
+```sh
+epsylon deploy --wait --probe --probe-path /api/health/readiness --expect-status 200,204
+```
+
+La sonde utilise le nouvel identifiant Compose web et le serveur réel
+de l’application, y compris sur Dokploy Cloud. Elle intervient après un
+déploiement réussi et utilise le temps d’attente restant. Un échec du
+déploiement renvoie `DEPLOY_FAILED`. Un échec de la sonde renvoie
+`PROBE_FAILED` et conserve les identifiants et l’état terminé. Les deux
+entraînent une sortie 1. Consultez `data.health` pour le DNS et TLS, puis
+`data.diagnostic` pour l’étape, les indices et la prochaine vérification.
+
+Après un code 5xx, la lecture facultative `deployment.readLogs` cible cet
+identifiant de déploiement. Ce journal peut ne couvrir que le build.
+Consultez le conteneur actif pour les erreurs à l’exécution, notamment
+Prisma `P1001` et les variables absentes. Un accès restreint conserve
+l’erreur initiale. Voir les [contrôles après déploiement](deploy.fr.md#vérifier-lapplication-après-le-déploiement)
+pour les limites, le diagnostic et la vérification sans redéploiement.
+
 ## Choix du serveur
 
 Omettez `serverId` ou laissez-le à `null` pour déployer en local si l’instance

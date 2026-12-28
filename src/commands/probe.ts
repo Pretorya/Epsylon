@@ -31,7 +31,7 @@ export type HttpsResult =
   | { error: string };
 
 export interface ProbeDependencies {
-  resolve: (hostname: string) => Promise<string[]>;
+  resolve: (hostname: string, timeoutMs?: number) => Promise<string[]>;
   https: (hostname: string, timeoutMs: number, path: string) => Promise<HttpsResult>;
 }
 
@@ -72,11 +72,13 @@ export async function probeHostname(
   server: ServerHost,
   deps: ProbeDependencies = realProbe,
   settings: ProbeSettings = { path: "/", expectedStatuses: "2xx/3xx" },
+  budgetMs = TIMEOUT_MS,
 ): Promise<ProbeResult> {
+  const timeoutMs = Math.min(TIMEOUT_MS, budgetMs);
   const [addresses, serverAddresses, https] = await Promise.all([
-    deps.resolve(hostname),
-    server.source === "unavailable" ? ([] as string[]) : deps.resolve(server.host),
-    deps.https(hostname, TIMEOUT_MS, settings.path),
+    deps.resolve(hostname, timeoutMs),
+    server.source === "unavailable" ? ([] as string[]) : deps.resolve(server.host, timeoutMs),
+    deps.https(hostname, timeoutMs, settings.path),
   ]);
   const pointsToServer =
     addresses.length > 0 && addresses.every((address) => serverAddresses.includes(address));
@@ -173,11 +175,14 @@ export function describeProbe(result: ProbeResult, hostLabel: string): string[] 
   return lines;
 }
 
-export async function resolveAddresses(hostname: string): Promise<string[]> {
+export async function resolveAddresses(
+  hostname: string,
+  timeoutMs = TIMEOUT_MS,
+): Promise<string[]> {
   if (isIP(hostname) !== 0) {
     return [hostname];
   }
-  const resolver = new dns.Resolver({ timeout: TIMEOUT_MS, tries: 1 });
+  const resolver = new dns.Resolver({ timeout: timeoutMs, tries: 1 });
   const [v4, v6] = await Promise.all([
     resolver.resolve4(hostname).catch(() => [] as string[]),
     resolver.resolve6(hostname).catch(() => [] as string[]),

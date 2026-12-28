@@ -378,6 +378,16 @@ export class CoolifyTarget implements Target {
     };
   }
 
+  async startupDiagnostic(
+    input: TargetDeployInput,
+    applicationId: string,
+    _deploymentId: string,
+    timeoutMs: number,
+  ) {
+    const { serviceName } = readDeployFiles(input.cwd, input.manifest);
+    return this.clientFor(input).startupDiagnostic(applicationId, serviceName, timeoutMs);
+  }
+
   async deploymentStatus(
     input: TargetDeployInput,
     deploymentUuid: string,
@@ -458,7 +468,13 @@ export class CoolifyTarget implements Target {
 
   async serverHost(input: TargetDeployInput, applicationUuid: string): Promise<ServerHost> {
     const application = await this.clientFor(input).findApplication(applicationUuid);
-    const ip = application?.serverIp ?? null;
+    if (!application || application.uuid !== applicationUuid)
+      return {
+        source: "unavailable",
+        host: "",
+        note: "Check the application ID and Coolify read access.",
+      };
+    const ip = application.serverIp;
     if (ip !== null && !LOCAL_SERVER.test(ip)) {
       return { host: ip, source: "server" };
     }
@@ -479,6 +495,10 @@ export class CoolifyTarget implements Target {
     resolveApiUrl(coolifyBlock(input.manifest).apiUrl, input.env.COOLIFY_URL, COOLIFY_NAMES);
     const files = readDeployFiles(input.cwd, input.manifest);
     const publicUrl = requirePublicUrl(input.env, COOLIFY_NAMES);
+    if (input.verifyHealth && new URL(publicUrl).port)
+      throw new DeployPrerequisiteError(
+        "--probe requires a public COOLIFY_DOMAIN on HTTPS port 443.",
+      );
     const envs = collectServiceEnv(input.manifest, input.env);
     const git = requireGitSource(input.env);
     const cronSpecs = cronTaskSpecs(input.manifest, files.serviceName);
@@ -807,7 +827,9 @@ function rememberApplication(error: unknown, uuid: string): Error {
   if (error instanceof DeployPrerequisiteError) {
     return new DeployPrerequisiteError(withUuid, uuid);
   }
-  return new DeployFailedError(withUuid, uuid);
+  const failure = new DeployFailedError(withUuid, uuid);
+  if (error instanceof DeployFailedError && error.diagnostic) failure.diagnostic = error.diagnostic;
+  return failure;
 }
 
 /**

@@ -101,6 +101,25 @@ ambiguous, open **Deployments** on the web or migration Compose application
 and match the reported deployment ID. See also the [Coolify guide](deploy.md#diagnose-a-failed-deployment)
 for lockfile, Prisma Client and missing variable examples.
 
+### Verify application health
+
+```sh
+epsylon deploy --wait --probe --probe-path /api/health/readiness --expect-status 200,204
+```
+
+The check uses the new web Compose ID and the live workload server,
+including on Dokploy Cloud. It runs only after a successful deployment
+and shares the remaining wait budget. A deployment failure returns
+`DEPLOY_FAILED`. A failed check returns `PROBE_FAILED` and preserves
+the IDs and finished state. Both exit 1. Check `data.health` for pending
+DNS or TLS and `data.diagnostic` for the stage, evidence and next step.
+
+After a 5xx the optional `deployment.readLogs` read targets this deployment
+ID. These logs may cover only the build. Check the live container for
+runtime errors, especially Prisma `P1001` and missing variables. Restricted
+log access never replaces the initial failure. See the [health workflow](deploy.md#verify-the-application-after-deployment)
+for retry limits, troubleshooting and verification without redeploying.
+
 ## Server selection
 
 Omit `serverId` or leave it `null` to deploy locally when the instance allows

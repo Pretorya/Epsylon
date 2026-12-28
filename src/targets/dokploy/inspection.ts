@@ -4,7 +4,10 @@ import type { ResourcePlacement, ServerHost } from "../target.js";
 import type { DokployClient, DokployCompose, DokployPostgres } from "./client.js";
 
 /** Only compare the public name against the API host for a verified local workload. */
-async function address(client: DokployClient, id: string | null): Promise<ServerHost> {
+export async function workloadAddress(
+  client: DokployClient,
+  id: string | null,
+): Promise<ServerHost> {
   const unknown = (note: string): ServerHost => ({ source: "unavailable", host: "", note });
   try {
     if (id === null) {
@@ -60,7 +63,7 @@ export async function inspectPlacement(
       return { source: "unavailable", host: "", note: row.unverifiable } satisfies ServerHost;
     }
     row.observedServerId = serverId;
-    const host = hosts.get(serverId) ?? (await address(client, serverId));
+    const host = hosts.get(serverId) ?? (await workloadAddress(client, serverId));
     hosts.set(serverId, host);
     if (host.source === "unavailable")
       row.unverifiable = host.note ?? "Server metadata unavailable.";

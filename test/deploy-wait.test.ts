@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { waitForDeployment } from "../src/commands/deploy-wait.js";
+import { WaitFailure, waitForDeployment } from "../src/commands/deploy-wait.js";
 import type { Clock } from "../src/targets/clock.js";
 import { DeployFailedError } from "../src/targets/errors.js";
 import type { DeploymentStatus } from "../src/targets/target.js";
+import { fakeHealth } from "./deploy-health.js";
 
 const URL_UNDER_TEST = "https://app.example.com";
 
@@ -152,5 +153,143 @@ describe("waitForDeployment", () => {
       }),
     );
     expect(error.message).toContain("(last: getaddrinfo ENOTFOUND)");
+  });
+});
+
+describe("opt-in deployment health", () => {
+  function setup() {
+    const clock = fakeClock();
+    const { calls, probe } = fakeHealth(500);
+    const options = {
+      hostLabel: "Coolify",
+      deploymentUuid: "d1",
+      url: URL_UNDER_TEST,
+      clock,
+      timeoutSeconds: 600,
+      readStatus: statuses("finished"),
+      fetch: answers(200),
+      health: {
+        settings: { path: "/live", expectedStatuses: [200] },
+        probe,
+        server: async () => ({ host: "203.0.113.7", source: "server" as const }),
+      },
+    };
+    return { options, calls, clock };
+  }
+  it.each(["dns", "certificate", "http"] as const)(
+    "limits retries and distinguishes %s",
+    async (stage) => {
+      const { options, clock } = setup();
+      if (stage === "dns") options.health.probe.resolve = async () => [];
+      if (stage === "certificate")
+        options.health.probe.https = async () => ({
+          status: 200,
+          certificate: { valid: false, error: "SELF_SIGNED", validTo: null, issuer: null },
+        });
+      let logs = 0;
+      const err = await failure(
+        waitForDeployment({
+          ...options,
+          readDiagnostic: async () => {
+            logs++;
+            throw Error("private-value");
+          },
+        }),
+      );
+      expect(err).toBeInstanceOf(WaitFailure);
+      expect(err).toMatchObject({
+        result: {
+          deploymentStatus: "finished",
+          health: { attempts: 12, outcome: stage === "http" ? "failed" : `${stage}-pending` },
+        },
+        diagnostic: { stage },
+      });
+      expect(logs).toBe(stage === "http" ? 1 : 0);
+      expect(JSON.stringify(err)).not.toContain("private-value");
+      expect(clock.slept).toBe(55000);
+    },
+  );
+
+  it("retains a failed deployment even when log access outlasts the deadline", async () => {
+    const { options, calls } = setup();
+    const error = await failure(
+      waitForDeployment({
+        ...options,
+        deadline: 15,
+        readStatus: async () => ({
+          status: "failed",
+          readDiagnostic: async () => new Promise<never>(() => {}),
+        }),
+      }),
+    );
+    expect(error).toMatchObject({
+      result: { deploymentStatus: "failed", health: { outcome: "not-run" } },
+      diagnostic: { stage: "deployment" },
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("uses the time left after deployment polling and rejects a late success", async () => {
+    const { options, clock } = setup();
+    const budgets: number[] = [];
+    options.health.probe.https = async (_name, ms) => {
+      budgets.push(ms);
+      await clock.sleep(ms);
+      return {
+        status: 200,
+        certificate: { valid: true, error: null, validTo: null, issuer: null },
+      };
+    };
+    const error = await failure(
+      waitForDeployment({
+        ...options,
+        timeoutSeconds: 6,
+        readStatus: statuses("in_progress", "finished"),
+      }),
+    );
+    expect(budgets).toEqual([1000]);
+    expect(error).toMatchObject({
+      result: { deploymentStatus: "finished", health: { attempts: 1, outcome: "timeout" } },
+    });
+  });
+
+  it("cannot pass with no URL or no reliable placement information", async () => {
+    const { options, calls } = setup();
+    for (const url of [null, URL_UNDER_TEST]) {
+      const error = await failure(
+        waitForDeployment({
+          ...options,
+          url,
+          health: {
+            ...options.health,
+            server: async () => {
+              throw Error("private-value");
+            },
+          },
+        }),
+      );
+      expect(error).toMatchObject({
+        result: { deploymentStatus: "finished", health: { attempts: 0, outcome: "unavailable" } },
+        diagnostic: { stage: "placement" },
+      });
+      expect(error.message).not.toContain("private-value");
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("never verifies an older release after a skipped, unstarted or timed out deployment", async () => {
+    const { options, calls } = setup();
+    for (const patch of [
+      { deploymentUuid: null },
+      { readStatus: statuses("skipped") },
+      { readStatus: statuses("queued"), timeoutSeconds: 2 },
+    ]) {
+      const err = await failure(waitForDeployment({ ...options, ...patch }));
+      expect(err).toMatchObject({
+        result: { health: { outcome: "not-run" } },
+        diagnostic: { stage: "deployment" },
+      });
+    }
+    expect(calls).toHaveLength(0);
   });
 });

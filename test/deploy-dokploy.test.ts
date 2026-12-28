@@ -4,12 +4,20 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runDeploy } from "../src/commands/deploy.js";
 import { runPlan } from "../src/commands/plan.js";
+import type { ProbeDependencies } from "../src/commands/probe.js";
 import { runStatus } from "../src/commands/status.js";
 import { readManifestFile, writeManifestFile } from "../src/manifest/document.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { createTarget } from "../src/targets/create.js";
 import { readEnvText } from "../src/targets/dokploy/env-text.js";
 import { projectFiles } from "./deploy-files.js";
+import {
+  diagnosticCases,
+  fakeHealth,
+  healthFlags,
+  invalidHealthOptions,
+  sensitiveLog,
+} from "./deploy-health.js";
 import { dokployFailure, nestedFailure } from "./fixtures/deployment-failures.js";
 import { upgrades, verifyUpgrade } from "./manifest-upgrade.js";
 
@@ -85,6 +93,7 @@ class FakeDokploy {
   /** Lists of deployments answered before the new one appears. */
   queueReads = 0;
   finalStatus = "done";
+  log = dokployFailure;
   /** Deployments someone else starts at the same time. */
   concurrent = 0;
   failures = new Map<string, { status: number; body: unknown }>();
@@ -278,7 +287,7 @@ class FakeDokploy {
         return Response.json({ success: true, message: "Deployment queued" });
       }
       case "deployment.readLogs":
-        return Response.json(dokployFailure);
+        return Response.json(this.log);
       case "deployment.allByCompose":
         if (this.queued.length > 0 && this.queueReads === 0) {
           this.deployments = [...this.queued, ...this.deployments];
@@ -657,6 +666,7 @@ describe("Dokploy workload placement (#214)", () => {
       const failed = await deploy(cwd, { wait: true, json: true });
       expect(failed.code).toBe(1);
       expect(failed.stdout).toContain("Database migration failed");
+      expect(JSON.parse(failed.stdout).data.diagnostic.stage).toBe("migration");
       expect(
         dokploy.calls.filter((c) => c.procedure === "compose.deploy").map((c) => c.body.composeId),
       ).toEqual(["worker"]);
@@ -1916,6 +1926,93 @@ describe("epsylon status --drift on Dokploy (#165)", () => {
 });
 
 describe("following a Dokploy deployment", () => {
+  it("checks remote workload placement and never falls back to the control plane", async () => {
+    const cwd = await remoteProject();
+    const health = fakeHealth(200);
+    health.probe.resolve = async (name) => [name === HOST ? WORKLOAD_IP : name];
+    const result = await deploy(cwd, { ...healthFlags, json: true }, {}, health.probe);
+    expect(result.code, result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout).data.health.probe.server.host).toBe(WORKLOAD_IP);
+    expect(health.calls.map((c) => c.hostname)).toEqual([HOST]);
+  });
+
+  it("uses the new Dokploy Compose ID on first deploy and retries only the route", async () => {
+    const health = fakeHealth(500, 200);
+    const result = await deploy(await project(), healthFlags, {}, health.probe);
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toContain("Deployment dep-1 finished.");
+    expect(result.stdout).toContain("Health check: ready (2 attempts)");
+    expect(result.stdout).toContain("GET /api/ready");
+    expect(health.calls).toEqual(
+      [7000, 2000].map((timeout) => ({ hostname: HOST, timeout, path: "/api/ready" })),
+    );
+    expect(dokploy.procedures().filter((p) => p === "compose.deploy")).toHaveLength(1);
+    expect(dokploy.procedures()).not.toContain("deployment.readLogs");
+  });
+
+  it.each(diagnosticCases)(
+    "bounds Dokploy health retries and classifies %s",
+    async (log, stage, step) => {
+      dokploy.log = `${log}\\n${sensitiveLog}`;
+      if (log === "denied")
+        dokploy.failures.set("deployment.readLogs", {
+          status: 401,
+          body: { logs: "P1001", message: sensitiveLog },
+        });
+      const health = fakeHealth(500);
+      const result = await deploy(
+        await project(),
+        { ...healthFlags, json: true },
+        {},
+        health.probe,
+      );
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        errors: [{ code: "PROBE_FAILED" }],
+        data: {
+          deploymentUuid: "dep-1",
+          serviceUuid: COMPOSE,
+          wait: { deploymentStatus: "finished" },
+          health: { attempts: 2, outcome: "failed", probe: { https: { status: 500 } } },
+          diagnostic: {
+            stage,
+            evidence: expect.stringContaining("HTTP 500"),
+            nextStep: expect.stringContaining(step),
+          },
+        },
+      });
+      expect(result.stdout + result.stderr).not.toMatch(
+        /hunter2|synthetic-|private-value|postgresql:|dokploy-api-key|APP_SECRET/,
+      );
+      expect(
+        dokploy.calls.filter((c) => c.procedure === "deployment.readLogs").map((c) => c.query),
+      ).toEqual([{ deploymentId: "dep-1", tail: "100" }]);
+      expect(dokploy.procedures().filter((p) => p === "compose.deploy")).toHaveLength(1);
+    },
+  );
+
+  it("rejects invalid health options before any Dokploy call and skips a failed release", async () => {
+    const cwd = await project();
+    const health = fakeHealth(200);
+    for (const options of invalidHealthOptions) {
+      const result = await deploy(cwd, { ...options, json: true }, {}, health.probe);
+      expect(JSON.parse(result.stdout).errors[0].code).toBe("DEPLOY_PREREQUISITE");
+    }
+    expect(dokploy.calls).toHaveLength(0);
+    dokploy.finalStatus = "error";
+    const failed = await deploy(cwd, { ...healthFlags, json: true }, {}, health.probe);
+    expect(JSON.parse(failed.stdout)).toMatchObject({
+      errors: [{ code: "DEPLOY_FAILED" }],
+      data: {
+        deploymentUuid: "dep-1",
+        health: { outcome: "not-run" },
+        wait: { deploymentStatus: "failed" },
+        diagnostic: { stage: "startup" },
+      },
+    });
+    expect(health.calls).toHaveLength(0);
+  });
+
   it("finds it by its new id and waits for the URL", async () => {
     dokploy.queueReads = 4;
     const result = await deploy(await project(), { wait: true });
@@ -2045,12 +2142,14 @@ async function deploy(
   cwd: string,
   options: Partial<Parameters<typeof runDeploy>[0]>,
   env: NodeJS.ProcessEnv = {},
+  probe?: ProbeDependencies,
 ) {
   const output = capture();
   let now = 0;
   const code = await runDeploy({ cwd, ...options }, output.io, {
     fetch: dokploy.fetch,
     env: { ...deployEnv(), ...env },
+    ...(probe ? { probe } : {}),
     clock: {
       now: () => now,
       sleep: async (ms) => {

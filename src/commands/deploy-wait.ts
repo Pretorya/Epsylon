@@ -1,14 +1,39 @@
-import type { Clock } from "../targets/clock.js";
+import { type Clock, within } from "../targets/clock.js";
 import { DeployFailedError } from "../targets/errors.js";
-import { networkReason } from "../targets/failures.js";
+import {
+  type Diagnostic,
+  networkReason,
+  type ReadDiagnostic,
+  readOptionalDiagnostic,
+} from "../targets/failures.js";
 import type { DeploymentState, DeploymentStatus } from "../targets/target.js";
+
+import {
+  checkHealth,
+  type HealthCheck,
+  type HealthResult,
+  healthDiagnostic,
+  httpDiagnostic,
+} from "./deploy-health.js";
 
 /** Default for `deploy --timeout`, in seconds. A first Next.js build on a small server can take minutes. */
 export const DEFAULT_WAIT_TIMEOUT_SECONDS = 900;
 
 export interface WaitResult {
-  deploymentStatus: DeploymentStatus;
-  probe: { url: string; status: number };
+  deploymentStatus: DeploymentStatus | null;
+  probe: { url: string; status: number } | null;
+  health?: HealthResult;
+}
+
+export class WaitFailure extends DeployFailedError {
+  constructor(
+    message: string,
+    readonly result: WaitResult,
+    diagnostic: Diagnostic,
+  ) {
+    super(message);
+    this.diagnostic = diagnostic;
+  }
 }
 
 const DEPLOYMENT_POLL_MS = 5_000;
@@ -16,53 +41,117 @@ const PROBE_POLL_MS = 5_000;
 const PROBE_REQUEST_MS = 10_000;
 
 /**
- * Follows one deployment until it ends, then requests the public URL until it answers
- * 2xx or 3xx. Both phases share one deadline. A failed, cancelled, or late deployment and a URL
- * that never answers are `DEPLOY_FAILED` errors that name the deployment.
+ * Follow one deployment. Use either the legacy URL check or the requested health probe.
+ * Keep the last observations on failure so callers can report both outcomes.
  */
 export async function waitForDeployment(options: {
   /** Name of the host for messages, such as `Coolify`. */
   hostLabel: string;
-  deploymentUuid: string;
-  url: string;
+  deploymentUuid: string | null;
+  url: string | null;
+  health?: HealthCheck;
+  readDiagnostic?: ReadDiagnostic;
   timeoutSeconds: number;
+  deadline?: number;
   readStatus: (deploymentUuid: string) => Promise<DeploymentState>;
   fetch: typeof fetch;
   clock: Clock;
 }): Promise<WaitResult> {
   const { hostLabel, deploymentUuid, url, clock } = options;
-  const deadline = clock.now() + options.timeoutSeconds * 1000;
+  const deadline = options.deadline ?? clock.now() + options.timeoutSeconds * 1000;
 
-  let state = await options.readStatus(deploymentUuid);
-  while (state.status === "queued" || state.status === "in_progress") {
-    if (clock.now() >= deadline) {
-      throw new DeployFailedError(
-        `${hostLabel} deployment ${deploymentUuid} did not finish within ${options.timeoutSeconds} s (still ${state.status}). It keeps running in ${hostLabel}.`,
-      );
-    }
-    await clock.sleep(DEPLOYMENT_POLL_MS);
-    state = await options.readStatus(deploymentUuid);
-  }
-  const { status, hint } = state;
-  if (status === "failed" || status === "cancelled-by-user") {
-    throw new DeployFailedError(
-      `${hostLabel} deployment ${deploymentUuid} ended as ${status}.${hint ? ` ${hint}` : ""} Open the application's Deployments tab in ${hostLabel} and read the logs for this deployment.`,
+  const result: WaitResult = {
+    deploymentStatus: null,
+    probe: null,
+    ...(options.health
+      ? { health: { outcome: "not-run" as const, attempts: 0, probe: null } }
+      : {}),
+  };
+  const failed = (message: string, diagnostic?: Diagnostic) =>
+    new WaitFailure(
+      message,
+      result,
+      diagnostic ?? {
+        stage: "deployment",
+        evidence: "Deployment success could not be confirmed.",
+        nextStep: "Inspect this deployment in the host panel and check its status before retrying.",
+      },
+    );
+  if (deploymentUuid === null) {
+    result.deploymentStatus = "queued";
+    throw failed(
+      `${hostLabel} did not start the deployment within ${options.timeoutSeconds} s. It is still queued.`,
     );
   }
-
-  let last = "no answer";
+  const remaining = () => deadline - clock.now();
+  const late = () =>
+    failed(
+      `${hostLabel} deployment ${deploymentUuid} did not finish within ${options.timeoutSeconds} s (still ${result.deploymentStatus ?? "unconfirmed"}). It keeps running in ${hostLabel}.`,
+    );
   for (;;) {
-    const answer = await probe(options.fetch, url);
-    if (typeof answer === "number" && answer >= 200 && answer < 400) {
-      return { deploymentStatus: status, probe: { url, status: answer } };
-    }
-    last = typeof answer === "number" ? `HTTP ${answer}` : answer;
-    if (clock.now() >= deadline) {
-      throw new DeployFailedError(
-        `${hostLabel} deployment ${deploymentUuid} ${status}, but ${url} did not answer within ${options.timeoutSeconds} s (last: ${last}). Check DNS, proxy routing and the application's startup logs in ${hostLabel}.`,
+    let state: DeploymentState;
+    try {
+      state = options.health
+        ? await within(remaining(), () => options.readStatus(deploymentUuid))
+        : await options.readStatus(deploymentUuid);
+    } catch (error) {
+      if (remaining() <= 0) throw late();
+      throw failed(
+        error instanceof DeployFailedError
+          ? error.message
+          : `Could not verify ${hostLabel} deployment ${deploymentUuid}. Check deployment read access.`,
       );
     }
-    await clock.sleep(PROBE_POLL_MS);
+    const { status, diagnostic } = state;
+    result.deploymentStatus = status;
+    if (
+      status === "failed" ||
+      status === "cancelled-by-user" ||
+      (options.health && status === "skipped")
+    ) {
+      const details = state.readDiagnostic
+        ? await readOptionalDiagnostic(state.readDiagnostic, remaining())
+        : undefined;
+      throw failed(
+        `${hostLabel} deployment ${deploymentUuid} ended as ${status}. Open the application's Deployments tab in ${hostLabel} and read the logs for this deployment.`,
+        details ?? diagnostic,
+      );
+    }
+    if (status !== "queued" && status !== "in_progress") break;
+    if (remaining() <= 0) throw late();
+    await clock.sleep(Math.min(DEPLOYMENT_POLL_MS, remaining()));
+  }
+
+  if (options.health) {
+    const health = await checkHealth(url, options.health, clock, deadline);
+    result.health = health;
+    const https = health.probe?.https;
+    if (https && "status" in https && url)
+      result.probe = { url: new URL(options.health.settings.path, url).href, status: https.status };
+    if (health.outcome !== "ready") {
+      const diagnostic = await healthDiagnostic(health, options.readDiagnostic, remaining());
+      throw failed(
+        `${hostLabel} deployment ${deploymentUuid} finished. Health check ${health.outcome}.${health.probe?.failureReason ? ` ${health.probe.failureReason}.` : ""}`,
+        diagnostic,
+      );
+    }
+    return result;
+  }
+
+  if (!url) throw failed(`Missing public URL for ${hostLabel} deployment ${deploymentUuid}.`);
+  for (;;) {
+    const answer = await probe(options.fetch, url);
+    result.probe = typeof answer === "number" ? { url, status: answer } : null;
+    if (typeof answer === "number" && answer >= 200 && answer < 400) return result;
+    if (remaining() <= 0) {
+      const last = typeof answer === "number" ? `HTTP ${answer}` : answer;
+      throw new WaitFailure(
+        `${hostLabel} deployment ${deploymentUuid} ${result.deploymentStatus}, but ${url} did not answer within ${options.timeoutSeconds} s (last: ${last}). Check DNS, proxy routing and the application's startup logs in ${hostLabel}.`,
+        result,
+        await httpDiagnostic(result.probe?.status ?? null, options.readDiagnostic),
+      );
+    }
+    await clock.sleep(Math.min(PROBE_POLL_MS, remaining()));
   }
 }
 

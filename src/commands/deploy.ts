@@ -17,10 +17,17 @@ import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { type Clock, realClock } from "../targets/clock.js";
 import { createTarget } from "../targets/create.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
+import { type Diagnostic, describeDiagnostic } from "../targets/failures.js";
 import { checkMigrationPlan } from "../targets/migrations.js";
 import type { TargetDeployResult } from "../targets/target.js";
-import { DEFAULT_WAIT_TIMEOUT_SECONDS, type WaitResult, waitForDeployment } from "./deploy-wait.js";
+import {
+  DEFAULT_WAIT_TIMEOUT_SECONDS,
+  WaitFailure,
+  type WaitResult,
+  waitForDeployment,
+} from "./deploy-wait.js";
 import { MANIFEST_MISSING } from "./plan.js";
+import { describeProbe, displayDomain, type ProbeDependencies, probeSettings } from "./probe.js";
 import { stepByName } from "./steps.js";
 
 interface DeployOptions {
@@ -28,6 +35,9 @@ interface DeployOptions {
   json?: boolean;
   cwd?: string;
   wait?: boolean;
+  probe?: boolean;
+  probePath?: string;
+  expectStatus?: string;
   /** Seconds, as typed on the command line. */
   timeout?: string;
   takeOverDomain?: boolean;
@@ -42,6 +52,7 @@ export interface DeployDependencies {
   env?: NodeJS.ProcessEnv;
   /** Time source and sleep for `--wait`; tests pass a fake one. */
   clock?: Clock;
+  probe?: ProbeDependencies;
 }
 
 export function registerDeploy(program: Command, io: ProgramIO): void {
@@ -52,6 +63,15 @@ export function registerDeploy(program: Command, io: ProgramIO): void {
     .option("--cwd <path>", "read the manifest in another directory", process.cwd())
     .option("--dry-run", "preview deployment changes using authenticated reads only")
     .option("--wait", "wait for the deployment to finish and the public URL to answer")
+    .option("--probe", "with --wait, verify DNS, server placement, TLS and application health")
+    .option(
+      "--probe-path <path>",
+      "with --probe, GET a public path on the deployed host (default: /)",
+    )
+    .option(
+      "--expect-status <codes>",
+      "with --probe, accept these comma-separated HTTP codes (default: 2xx/3xx)",
+    )
     .option(
       "--take-over-domain",
       "attach the hostname even if another resource of the host uses it",
@@ -98,6 +118,22 @@ export async function runDeploy(
       "DEPLOY_PREREQUISITE",
       "--dry-run cannot be combined with --wait or --timeout.",
     );
+  if (options.probe && !options.wait)
+    return fail(
+      io,
+      json,
+      "DEPLOY_PREREQUISITE",
+      "--probe requires --wait and cannot run during --dry-run.",
+    );
+  if (!options.probe && (options.probePath !== undefined || options.expectStatus !== undefined))
+    return fail(
+      io,
+      json,
+      "DEPLOY_PREREQUISITE",
+      "--probe-path and --expect-status require --wait --probe.",
+    );
+  const settings = probeSettings(options.probePath, options.expectStatus);
+  if (typeof settings === "string") return fail(io, json, "DEPLOY_PREREQUISITE", settings);
   const timeoutSeconds = parseTimeout(options.timeout);
   if (timeoutSeconds === undefined) {
     return fail(
@@ -121,14 +157,25 @@ export async function runDeploy(
       envFile = readEnvFile(resolve(options.envFile), options.envFile, manifest);
       writeEnvFileNotes(io, options.envFile, envFile, host);
     }
+    // Only bound reads made after the write phase. Aborting a write could
+    // leave the operator unsure whether the host accepted the deployment.
+    let waitSignal: AbortSignal | undefined;
+    const fetchImpl = deps.fetch ?? globalThis.fetch;
     const target = createTarget(manifest, {
-      fetch: deps.fetch,
+      fetch: options.probe
+        ? (url, init) => {
+            if (!waitSignal) return fetchImpl(url, init);
+            const signal = init?.signal ? AbortSignal.any([init.signal, waitSignal]) : waitSignal;
+            return fetchImpl(url, { ...init, signal });
+          }
+        : deps.fetch,
       clock: deps.clock,
     });
     const prepared = {
       cwd,
       manifest,
       env: mergeEnv(env, envFile?.values ?? {}),
+      verifyHealth: options.probe === true,
       takeOverDomain: options.takeOverDomain === true,
       createDatabase: options.createDatabase === true,
     };
@@ -186,31 +233,61 @@ export async function runDeploy(
       writeHuman(io, result, host, target.sharedDomainNote);
     }
     let waited: WaitResult | undefined;
-    if (options.wait === true && result.deploymentUuid === null) {
-      throw new DeployFailedError(
-        `${host.label} did not start the deployment within ${timeoutSeconds} s. It is still queued.`,
-      );
-    }
-    if (options.wait === true && result.deploymentUuid !== null && result.url !== null) {
-      if (!json) {
-        io.writeOut(
-          `Waiting for deployment ${result.deploymentUuid} (up to ${timeoutSeconds} s)...\n`,
+    let failure: WaitFailure | undefined;
+    if (options.wait && (options.probe || result.url || result.deploymentUuid === null)) {
+      if (options.probe)
+        waitSignal = AbortSignal.timeout(
+          Math.max(0, Math.min(2_147_483_647, deadline - clock.now())),
         );
+      const deploymentUuid = result.deploymentUuid;
+      if (!json && deploymentUuid)
+        io.writeOut(`Waiting for deployment ${deploymentUuid} (up to ${timeoutSeconds} s)...\n`);
+      try {
+        waited = await waitForDeployment({
+          hostLabel: host.label,
+          deploymentUuid,
+          url: result.url,
+          timeoutSeconds,
+          ...(manifest.database.migrations || options.probe ? { deadline } : {}),
+          readStatus: (uuid) => target.deploymentStatus(input, uuid),
+          fetch: deps.fetch ?? globalThis.fetch,
+          clock,
+          ...(deploymentUuid
+            ? {
+                readDiagnostic: (ms: number) =>
+                  target.startupDiagnostic(input, result.serviceUuid, deploymentUuid, ms),
+              }
+            : {}),
+          ...(options.probe
+            ? {
+                health: {
+                  settings,
+                  server: () => target.serverHost(input, result.serviceUuid),
+                  probe: deps.probe,
+                },
+              }
+            : {}),
+        });
+      } catch (error) {
+        if (!(error instanceof WaitFailure)) throw error;
+        failure = error;
+        waited = error.result;
       }
-      waited = await waitForDeployment({
-        hostLabel: host.label,
-        deploymentUuid: result.deploymentUuid,
-        url: result.url,
-        timeoutSeconds: manifest.database.migrations
-          ? Math.max(0, (deadline - clock.now()) / 1000)
-          : timeoutSeconds,
-        readStatus: (uuid) => target.deploymentStatus(input, uuid),
-        fetch: deps.fetch ?? globalThis.fetch,
-        clock: deps.clock ?? realClock,
-      });
       if (!json) {
-        io.writeOut(`Deployment ${result.deploymentUuid} ${waited.deploymentStatus}.\n`);
-        io.writeOut(`${waited.probe.url} answered HTTP ${waited.probe.status}.\n`);
+        if (deploymentUuid && waited.deploymentStatus)
+          io.writeOut(`Deployment ${deploymentUuid} ${waited.deploymentStatus}.\n`);
+        if (waited.health) {
+          io.writeOut(
+            `Health check: ${waited.health.outcome} (${waited.health.attempts} ${waited.health.attempts === 1 ? "attempt" : "attempts"}).\n`,
+          );
+          if (waited.health.probe)
+            io.writeOut(`${describeProbe(waited.health.probe, host.label).join("\n")}\n`);
+        } else if (waited.probe)
+          io.writeOut(`${waited.probe.url} answered HTTP ${waited.probe.status}.\n`);
+        if (failure) {
+          io.writeErr(`${failure.message}\n`);
+          if (failure.diagnostic) io.writeErr(`${describeDiagnostic(failure.diagnostic)}\n`);
+        }
       }
     }
     if (json) {
@@ -219,7 +296,7 @@ export async function runDeploy(
         serviceUuid: result.serviceUuid,
         created: result.created,
         url: result.url,
-        domains: [...result.domains],
+        domains: options.probe || failure ? result.domains.map(displayDomain) : [...result.domains],
         deploymentUuid: result.deploymentUuid,
         domainConflicts: [...result.domainConflicts],
         crons: {
@@ -242,13 +319,34 @@ export async function runDeploy(
       if (waited !== undefined) {
         data.wait = {
           deploymentStatus: waited.deploymentStatus,
-          probe: { url: waited.probe.url, status: waited.probe.status },
+          probe: waited.probe,
         };
       }
+      if (waited?.health) data.health = JSON.parse(JSON.stringify(waited.health)) as JsonObject;
+      if (failure?.diagnostic) data.diagnostic = failure.diagnostic;
       writeCronWarnings(io, result);
-      writeJsonEnvelope(io, { command: "deploy", status: "success", data });
+      const code =
+        waited?.health && waited.health.outcome !== "not-run" ? "PROBE_FAILED" : "DEPLOY_FAILED";
+      writeJsonEnvelope(io, {
+        command: "deploy",
+        status: failure ? "error" : "success",
+        data,
+        ...(failure
+          ? {
+              errors: [
+                {
+                  code,
+                  message:
+                    failure.diagnostic?.logs === "matched"
+                      ? `${failure.message} ${failure.diagnostic.nextStep}`
+                      : failure.message,
+                },
+              ],
+            }
+          : {}),
+      });
     }
-    return EXIT_SUCCESS;
+    return failure ? EXIT_ERROR : EXIT_SUCCESS;
   } catch (error) {
     if (error instanceof ManifestValidationError) {
       if (json) {
@@ -264,10 +362,22 @@ export async function runDeploy(
         json,
         error.code,
         options.dryRun ? error.message : savedUuidMessage(manifestPath, error, host, saved),
+        error instanceof DeployFailedError && !options.dryRun
+          ? (error.diagnostic ?? {
+              stage: "deployment",
+              evidence: "The host operation failed before deployment success was confirmed.",
+              nextStep:
+                "Check the failed operation and application in the host panel before retrying.",
+            })
+          : undefined,
       );
     }
     const message = `Deployment failed. Check the local files and ${host?.label ?? "host"} deployment logs.`;
-    return fail(io, json, "DEPLOY_FAILED", message);
+    return fail(io, json, "DEPLOY_FAILED", message, {
+      stage: "unknown",
+      evidence: "No reliable failure signature was available.",
+      nextStep: "Check local files and the first failing step in the deployment logs.",
+    });
   }
 }
 
@@ -276,7 +386,9 @@ function parseTimeout(value: string | undefined): number | undefined {
     return DEFAULT_WAIT_TIMEOUT_SECONDS;
   }
   const seconds = Number(value);
-  return Number.isInteger(seconds) && seconds > 0 ? seconds : undefined;
+  return Number.isSafeInteger(seconds * 1000) && Number.isInteger(seconds) && seconds > 0
+    ? seconds
+    : undefined;
 }
 
 function writeHuman(
@@ -394,15 +506,23 @@ function savedApplicationMessage(
   return `${message} Saved ${host.fields.application} in ${MANIFEST_FILENAME}.`;
 }
 
-function fail(io: ProgramIO, json: boolean, code: string, message: string): number {
+function fail(
+  io: ProgramIO,
+  json: boolean,
+  code: string,
+  message: string,
+  diagnostic?: Diagnostic,
+): number {
   if (json) {
     writeJsonEnvelope(io, {
       command: "deploy",
       status: "error",
       errors: [{ code, message }],
+      ...(diagnostic ? { data: { diagnostic } } : {}),
     });
   } else {
     io.writeErr(`${message}\n`);
+    if (diagnostic) io.writeErr(`${describeDiagnostic(diagnostic)}\n`);
   }
   return EXIT_ERROR;
 }

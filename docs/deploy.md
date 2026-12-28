@@ -499,6 +499,73 @@ apart, when the connection fails or Coolify answers 5xx; the error then says
 how many attempts were made. Writes (`POST`, `PATCH`, `DELETE`) are sent once:
 Coolify may have applied one whose answer was lost, so rerun `deploy` instead.
 
+### Verify the application after deployment
+
+```sh
+epsylon deploy --wait --probe --probe-path /api/health/readiness --expect-status 200,204 --timeout 600 --json
+```
+
+Choose a public route that reads the database and returns an error when
+the query fails. With `--probe`, Epsylon waits for this deployment to
+finish, then checks the deployed hostname using the same DNS, server
+placement, TLS and HTTP checks as `status --probe`. This replaces the
+usual request to `/`. The host comes from the deployment. The defaults
+are `/` and any 2xx or 3xx. Redirects are never followed. The example
+rejects a redirect to a sign-in page.
+
+Both path and status options require `--wait --probe`. The path is public
+in the report. Never include a secret. The same path and code restrictions
+as [status](#status) apply. Invalid combinations, including `--dry-run`,
+exit 1 with `DEPLOY_PREREQUISITE` before any host write.
+
+The check uses the remaining `--timeout` budget. There are at most 12
+attempts, five seconds apart, with up to ten seconds per HTTPS request.
+The first success stops the checks. The command never redeploys or rolls
+back on a probe failure. A successful response cannot identify the serving
+revision by itself.
+
+| Outcome | Exit and follow-up |
+| --- | --- |
+| `ready` | 0. The host finished and the probe passed. |
+| `not-run` | 1, `DEPLOY_FAILED`. Check the deployment ID. A failed, cancelled, skipped or unconfirmed rollout cannot pass through an older instance. |
+| `dns-pending` or `certificate-pending` | 1, `PROBE_FAILED`. Verify all A and AAAA records, the public ingress and certificate issuance. |
+| `unavailable` or `timeout` | 1, `PROBE_FAILED`. Check server read permissions, the public hostname and the remaining time. |
+| `failed` | 1, `PROBE_FAILED`. Inspect the requested route, expected codes and application logs. |
+
+After a wait failure, use `data.serviceUuid` and `data.deploymentUuid`
+when assigned. `data.wait.deploymentStatus` reports the host outcome.
+`data.health` adds `outcome`, `attempts` and the last `probe` with the
+same fields as `status --probe`. A null probe means no result was available.
+To repeat only the check, run
+
+```sh
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204
+```
+
+### Troubleshoot an unavailable application
+
+Read `data.diagnostic.stage`, `evidence` and `nextStep` or the corresponding
+terminal lines. A finished deployment and an HTTP 500 can coexist.
+For a persistent 5xx, Epsylon may make one optional read of the last 100
+lines of the Coolify web service. With `status --probe` it only does this
+for an attached domain with a finished latest deployment. Check timestamps
+because container logs may cover earlier requests. The output contains
+fixed guidance and observed status codes. Raw logs, request headers and
+response bodies stay out of the report.
+
+| Stage | What to check |
+| --- | --- |
+| `deployment` | Open the reported deployment and check the first failed build step. |
+| `migration` | Verify the migration job and SQL history before restarting the web rollout. |
+| `startup` | For `EADDRINUSE`, check the start command and the process listening on port 3000. |
+| `database` | Prisma `P1001` indicates a connection problem. Verify the private database host, port and network from the app. For `P6001`, check the datasource protocol and generated client. |
+| `environment` | Compare required runtime names in `epsylon.yaml`, the environment file and the container. |
+| `http` or `unknown` | Verify routing and the exact request time. A 500 alone cannot establish a database failure. |
+
+If `diagnostic.logs` is `unavailable` or `inconclusive`, check log access
+and inspect the host panel. A missing permission leaves the original
+failure and exit code intact.
+
 ### Hostname already used
 
 When `COOLIFY_DOMAIN` is attached to another Coolify resource, Coolify answers

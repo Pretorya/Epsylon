@@ -537,6 +537,75 @@ l'erreur indique alors le nombre de tentatives. Les écritures (`POST`, `PATCH`,
 `DELETE`) ne sont envoyées qu'une fois : Coolify a pu appliquer une requête
 dont la réponse s'est perdue, relancez donc `deploy`.
 
+### Vérifier l’application après le déploiement
+
+```sh
+epsylon deploy --wait --probe --probe-path /api/health/readiness --expect-status 200,204 --timeout 600 --json
+```
+
+Choisissez une route publique qui lit la base et renvoie une erreur si
+la requête échoue. Avec `--probe`, Epsylon attend la fin de ce déploiement,
+puis applique au domaine déployé les mêmes contrôles DNS, serveur, TLS et
+HTTP que `status --probe`. Cette sonde remplace la requête habituelle sur
+`/`. Le déploiement détermine l’hôte. Par défaut, la sonde accepte les
+codes 2xx et 3xx sur `/`. Elle ne suit aucune redirection. L’exemple
+refuse une redirection vers une page de connexion.
+
+Les options de chemin et de codes nécessitent `--wait --probe`. Le chemin
+figure dans le rapport. N’y placez aucun secret. Les mêmes restrictions
+que pour [status](#status) s’appliquent. Une combinaison invalide, y
+compris avec `--dry-run`, entraîne une sortie 1 avec `DEPLOY_PREREQUISITE`
+avant toute écriture chez l’hébergeur.
+
+La sonde utilise le temps restant de `--timeout`. Elle effectue au plus
+12 tentatives espacées de cinq secondes, avec dix secondes maximum par
+requête HTTPS. Elle s’arrête au premier succès. En cas d’échec, la commande
+ne redéploie rien et ne restaure aucune version antérieure. La seule
+réponse HTTP ne permet pas d’identifier la révision qui sert la requête.
+
+| Résultat | Code de sortie et vérifications |
+| --- | --- |
+| `ready` | 0. Le déploiement est terminé et la sonde a réussi. |
+| `not-run` | 1, `DEPLOY_FAILED`. Vérifiez l’identifiant du déploiement. Si le déploiement a échoué, a été annulé, ignoré ou reste à confirmer, une ancienne instance ne peut pas valider la commande. |
+| `dns-pending` ou `certificate-pending` | 1, `PROBE_FAILED`. Vérifiez tous les enregistrements A et AAAA, le point d’entrée public et l’émission du certificat. |
+| `unavailable` ou `timeout` | 1, `PROBE_FAILED`. Vérifiez les droits de lecture du serveur, le nom public et le délai restant. |
+| `failed` | 1, `PROBE_FAILED`. Contrôlez la route, les codes attendus et les journaux de l’application. |
+
+En cas d’échec pendant l’attente, retrouvez `data.serviceUuid` et
+`data.deploymentUuid` quand ils ont été attribués. `data.wait.deploymentStatus`
+donne l’état chez l’hébergeur. `data.health` ajoute `outcome`, `attempts`
+et le dernier résultat `probe` avec les champs de `status --probe`.
+Une sonde à `null` signifie qu’aucun résultat n’est disponible.
+Pour relancer uniquement le contrôle, exécutez
+
+```sh
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204
+```
+
+### Diagnostiquer une application indisponible
+
+Consultez `data.diagnostic.stage`, `evidence` et `nextStep` ou les lignes
+correspondantes dans le terminal. Un déploiement terminé peut répondre 500.
+Pour une erreur 5xx persistante, Epsylon peut demander une fois les 100
+dernières lignes du service web Coolify. Avec `status --probe`, cette
+lecture concerne uniquement un domaine rattaché dont le dernier déploiement
+est terminé. Vérifiez les horaires, car les journaux peuvent couvrir
+d’anciennes requêtes. Le rapport contient des conseils prédéfinis et les
+codes observés. Il omet les journaux bruts, les en-têtes et les corps de réponse.
+
+| Étape | Vérification |
+| --- | --- |
+| `deployment` | Ouvrez le déploiement indiqué et recherchez la première étape du build en échec. |
+| `migration` | Vérifiez la tâche de migration et l’historique SQL avant de relancer le déploiement web. |
+| `startup` | Pour `EADDRINUSE`, vérifiez la commande de démarrage et le processus qui écoute sur le port 3000. |
+| `database` | Pour Prisma `P1001`, vérifiez l’hôte privé de la base, son port et le réseau depuis l’application. Pour `P6001`, vérifiez le protocole et le client généré. |
+| `environment` | Comparez les noms requis à l’exécution dans `epsylon.yaml`, le fichier d’environnement et le conteneur. |
+| `http` ou `unknown` | Contrôlez le routage et l’heure de la requête. Un code 500 seul ne permet pas de conclure à une panne de base de données. |
+
+Si `diagnostic.logs` vaut `unavailable` ou `inconclusive`, vérifiez les
+droits de lecture et consultez le panneau de l’hébergeur. Un refus d’accès
+conserve l’échec initial et son code de sortie.
+
 ### Nom d'hôte déjà utilisé
 
 Quand `COOLIFY_DOMAIN` est déjà rattaché à une autre ressource Coolify, Coolify

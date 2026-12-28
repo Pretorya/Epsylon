@@ -27,6 +27,8 @@ describe("deployment diagnostics", () => {
     "Running prisma generate, checking lockfile and migrations",
     "Build failed with exit code 1",
     "P3018 and EADDRINUSE",
+    "postgresql://db/P1001 Bearer P6001 API_TOKEN=P1001",
+    "The deployment must be set up before running the build",
     "",
     null,
   ])("does not guess (%#)", (evidence) => {
