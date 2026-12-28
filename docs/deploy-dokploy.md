@@ -9,11 +9,12 @@ reports technical gaps only.
 
 ## What is supported
 
-The 0.7 candidate supports local deployment on self-hosted Dokploy and
+Epsylon 0.7 supports local deployment on self-hosted Dokploy and
 deployment to an existing server on self-hosted Dokploy or Dokploy Cloud.
 We tested v0.31.12 locally and over SSH, and Cloud v0.32.0 on a dedicated
 VPS. The [release rehearsal](dogfood/0.7-runbook.md) records each mode
-separately. The published 0.6 CLI supports local Dokploy only.
+separately. For an existing local app, [keep your IDs](release/0.7.0.md#upgrade-from-05-or-06)
+and leave `serverId` unset. Changing it does not move your data.
 
 Swarm stacks are not supported. Epsylon does not move an application from
 Coolify to Dokploy.

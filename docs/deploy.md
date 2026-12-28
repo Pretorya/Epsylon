@@ -16,6 +16,11 @@ epsylon --help
 From this repository, `pnpm install && pnpm build` then `node dist/cli.js`, or
 `pnpm dev`, run the same commands.
 
+Upgrading from 0.5 or 0.6? Keep the saved application and database IDs.
+Follow the [0.7 upgrade steps](release/0.7.0.md#upgrade-from-05-or-06)
+before regenerating files. In particular, `plan` can now stop on an
+indirect migration in a package script, even when the previous build passed.
+
 ## Local diagnostics
 
 Use `epsylon doctor` before `init` or after changing dependencies. For either
@@ -71,7 +76,7 @@ Every command accepts `--json` (one JSON object on stdout, no human prose) and
 
 For Dokploy, `target.dokploy.serverId: null` selects local deployment on a
 self-hosted instance that allows it. A quoted ID such as `"srv_eu_1"` selects
-an existing active deployment server in the 0.7 candidate. Set it before
+an existing active deployment server in Epsylon 0.7. Set it before
 `deploy --dry-run` on Dokploy Cloud or a remote-only instance.
 The app, database and migration worker must share one server and environment.
 If placement differs, restore the original selection before retrying. See
