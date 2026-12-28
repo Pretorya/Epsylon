@@ -9,7 +9,6 @@ import { readManifestFile, writeManifestFile } from "../src/manifest/document.js
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { createTarget } from "../src/targets/create.js";
 import { readEnvText } from "../src/targets/dokploy/env-text.js";
-import { DokployTarget, type DokployTargetOptions } from "../src/targets/dokploy/index.js";
 import { projectFiles } from "./deploy-files.js";
 import { dokployFailure, nestedFailure } from "./fixtures/deployment-failures.js";
 import { upgrades, verifyUpgrade } from "./manifest-upgrade.js";
@@ -54,7 +53,6 @@ interface Deployment {
 /** A Dokploy that keeps its state, with the behaviour seen in docs/spikes/dokploy-api.md. */
 class FakeDokploy {
   calls: Call[] = [];
-  verifiedRemoteModes: NonNullable<DokployTargetOptions["verifiedRemoteModes"]> = [];
   publicIp = API_IP;
   dns: string[] = [];
   https: string[] = [];
@@ -387,7 +385,7 @@ describe("Dokploy deployment server selection (#213)", () => {
     [false, true],
     [false, false],
   ])(
-    "validates the exact server independently of the environment and gates remote writes (cloud=%s, remoteOnly=%s)",
+    "validates the exact server independently of the environment (cloud=%s, remoteOnly=%s)",
     async (cloud, remoteServersOnly) => {
       dokploy.cloud = cloud;
       dokploy.settings = { remoteServersOnly, secret: SECRET };
@@ -403,8 +401,8 @@ describe("Dokploy deployment server selection (#213)", () => {
       await expect(
         target.validate({ cwd, manifest, env: { ...env, DOKPLOY_ENVIRONMENT_ID: "missing" } }),
       ).rejects.toThrow("DOKPLOY_ENVIRONMENT_ID");
-      await refused(manifest, "Remote deployment is not enabled");
-      expect(dokploy.calls.filter((c) => c.procedure === "server.one")).toHaveLength(3);
+      expect(dokploy.procedures("POST")).toEqual([]);
+      expect(dokploy.calls.filter((c) => c.procedure === "server.one")).toHaveLength(2);
     },
   );
 
@@ -470,7 +468,6 @@ function remoteProject(manifest = postgresManifest()) {
   manifest.target = {
     dokploy: { ...manifest.target.dokploy, apiUrl: null, composeId: null, serverId: "srv_1" },
   };
-  dokploy.verifiedRemoteModes = [dokploy.cloud ? "cloud" : "self-hosted"];
   dokploy.publicIp = WORKLOAD_IP;
   return project(manifest);
 }
@@ -490,7 +487,6 @@ describe("Dokploy deployment preview and failure guidance", () => {
       });
     }
     if (phase === "invalid") dokploy.server.serverStatus = "inactive";
-    dokploy.verifiedRemoteModes = [];
     dokploy.calls = [];
     const before = projectFiles(cwd);
     const result = await deploy(cwd, { dryRun: true, json: true });
@@ -514,7 +510,7 @@ describe("Dokploy deployment preview and failure guidance", () => {
       serverId: "srv_1",
       environment: "env-1",
     });
-    expect(data.warnings.join(" ")).toContain("Remote deployment is not enabled");
+    expect(data.warnings).toEqual([]);
     for (const resource of ["application", "migration", "build"])
       expect(data.changes).toContainEqual(
         expect.objectContaining({ resource, action: phase === "first" ? "create" : "update" }),
@@ -783,10 +779,17 @@ describe("Dokploy workload placement (#214)", () => {
     expect(dokploy.procedures("POST")).toEqual([]);
   });
 
-  it("keeps the Cloud release gate independent of self-hosted verification", async () => {
-    const cwd = await remoteProject();
+  it("stops a previously local deployment when the panel starts requiring a server", async () => {
+    const manifest = postgresManifest();
+    const cwd = await project(manifest);
+    expect((await deploy(cwd, {})).code).toBe(0);
+    const before = projectFiles(cwd);
+    dokploy.calls = [];
     dokploy.cloud = true;
-    expect((await deploy(cwd, {})).stderr).toContain("Remote deployment is not enabled");
+    const result = await deploy(cwd, {});
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("target.dokploy.serverId");
+    expect(projectFiles(cwd)).toEqual(before);
     expect(dokploy.procedures("POST")).toEqual([]);
   });
 });
@@ -2040,14 +2043,6 @@ async function deploy(
   const output = capture();
   let now = 0;
   const code = await runDeploy({ cwd, ...options }, output.io, {
-    createTarget: (manifest, options) =>
-      dokploy.verifiedRemoteModes.length === 0
-        ? createTarget(manifest, options)
-        : new DokployTarget({
-            fetch: dokploy.fetch,
-            ...(options?.clock ? { clock: options.clock } : {}),
-            verifiedRemoteModes: dokploy.verifiedRemoteModes,
-          }),
     fetch: dokploy.fetch,
     env: { ...deployEnv(), ...env },
     clock: {

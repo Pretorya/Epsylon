@@ -71,7 +71,7 @@ export async function resolvePlacement(
   env: NodeJS.ProcessEnv,
 ) {
   const block = dokployBlock(manifest);
-  const selection = await selectServer(client, block.serverId);
+  const serverId = await selectServer(client, block.serverId);
   const existing = await saved("composeId", block.composeId, (id) => client.findCompose(id));
   const worker = await saved("migrationId", block.migrationId, (id) => client.findCompose(id));
   const database = await saved("postgresId", block.postgresId, (id) => client.findPostgres(id));
@@ -90,7 +90,7 @@ export async function resolvePlacement(
     environments,
     requested ?? prior?.environmentId ?? undefined,
   );
-  const placement = { ...selection, environmentId };
+  const placement = { serverId, environmentId };
   if (existing) verifyPlacement("composeId", existing, placement);
   if (worker) verifyPlacement("migrationId", worker, placement);
   if (database) verifyPlacement("postgresId", database, placement);

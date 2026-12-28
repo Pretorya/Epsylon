@@ -3,8 +3,11 @@
 English · [Français](README.fr.md)
 
 Migrate a Vercel-hosted Next.js app to sovereign European infrastructure with
-[Coolify](https://coolify.io) or a self-hosted
-[Dokploy](https://dokploy.com), with technical GDPR checks along the way.
+[Coolify](https://coolify.io) or [Dokploy](https://dokploy.com), with
+technical GDPR checks along the way. The 0.7 candidate supports local
+Dokploy and [existing deployment servers](docs/deploy-dokploy.md#server-selection)
+on self-hosted Dokploy and Dokploy Cloud. The published 0.6 CLI supports
+local Dokploy only.
 
 `init`, `plan`, `check`, `deploy`, and `status` are implemented. Since the
 [0.1.0 release](docs/release/0.1.0.md) (latest: [0.6.0](docs/release/0.6.0.md)), install with `npm install -g epsylon`

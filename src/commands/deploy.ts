@@ -38,7 +38,6 @@ interface DeployOptions {
 }
 
 export interface DeployDependencies {
-  createTarget?: typeof createTarget;
   fetch?: typeof fetch;
   env?: NodeJS.ProcessEnv;
   /** Time source and sleep for `--wait`; tests pass a fake one. */
@@ -122,7 +121,7 @@ export async function runDeploy(
       envFile = readEnvFile(resolve(options.envFile), options.envFile, manifest);
       writeEnvFileNotes(io, options.envFile, envFile, host);
     }
-    const target = (deps.createTarget ?? createTarget)(manifest, {
+    const target = createTarget(manifest, {
       fetch: deps.fetch,
       clock: deps.clock,
     });

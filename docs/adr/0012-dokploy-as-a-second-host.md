@@ -77,11 +77,11 @@ private without being created again.
 
 ### Which Dokploy
 
-`deploy` and `status` stop with `DEPLOY_PREREQUISITE` before any write when
-`settings.isCloud` is true: Dokploy Cloud is not supported. Remote servers are
-not supported either: when Dokploy refuses to create a service without a
-`serverId`, the message says so instead of blaming the key. Swarm stacks
-(`composeType: stack`) are out of scope. The docs name the version checked.
+Versions 0.5 and 0.6 support local self-hosted Dokploy only.
+[ADR-0015](0015-dokploy-server-selection.md) extends this decision in 0.7
+to existing deployment servers on Dokploy Cloud and self-hosted instances.
+Cloud and remote-only instances require an explicit `serverId`.
+Swarm stacks (`composeType: stack`) remain out of scope.
 
 ### Build context
 

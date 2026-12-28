@@ -9,10 +9,12 @@ Ce guide couvre ce qui est propre à Dokploy. Les commandes, `--env-file`,
 
 ## Ce qui est pris en charge
 
-Epsylon déploie sur la machine locale d’une instance Dokploy **auto-hébergée**,
-testée en v0.31.12. Sur Dokploy Cloud ou un serveur distant, Epsylon vérifie
-la sélection puis s’arrête avant toute création ou modification de ressource.
-Le placement distant reste à valider en conditions réelles.
+La version candidate 0.7 déploie en local sur Dokploy auto-hébergé ou sur
+un serveur existant géré par Dokploy auto-hébergé ou Dokploy Cloud.
+Nous avons testé la v0.31.12 en local et par SSH, puis Cloud v0.32.0
+sur un VPS dédié. Le [compte rendu des essais](dogfood/0.7-runbook.md)
+détaille chaque mode. La version publiée 0.6 prend uniquement en charge
+Dokploy en local.
 
 Les stacks Swarm ne sont pas prises en charge. Epsylon ne déplace pas une
 application de Coolify vers Dokploy.
@@ -21,9 +23,11 @@ application de Coolify vers Dokploy.
 
 ```bash
 epsylon init --target dokploy
+# À distance, renseigner target.dokploy.serverId dans epsylon.yaml
 epsylon plan
 epsylon check
 # commiter et pousser .epsylon/ avant deploy
+epsylon deploy --dry-run
 epsylon deploy --wait
 ```
 
@@ -81,7 +85,6 @@ Dry run — Dokploy, server local, environment env-1
 non vérifiée ou des migrations SQL en attente. Epsylon ne demande jamais les
 identifiants de la destination. La simulation ne garantit ni les droits
 d’écriture ni le succès du build. Consultez `data.warnings` avant le déploiement.
-Même si le serveur distant est valide, cette version peut bloquer le déploiement.
 
 ### Diagnostiquer un échec
 
@@ -106,7 +109,7 @@ le permet. Les manifestes locaux existants restent valides. Dokploy Cloud et
 les instances où `remoteServersOnly` est activé exigent un identifiant explicite,
 même si un seul serveur est visible. Copiez l’identifiant d’un serveur de
 déploiement existant dans Dokploy et placez-le entre guillemets dans
-`epsylon.yaml`. Cet exemple permet de vérifier une sélection distante.
+`epsylon.yaml`. Cet exemple sélectionne un serveur distant.
 
 ```yaml
 target:
@@ -140,9 +143,8 @@ même environnement Dokploy, le même serveur et le réseau privé `dokploy-netw
 La clé doit permettre de lire le projet et les ressources enregistrées, et de
 créer ou mettre à jour les services. En local, les requêtes de création omettent
 `serverId`. À distance, les trois requêtes envoient le même identifiant explicite.
-Seuls les tests isolés exercent les écritures distantes. Leur activation exige
-une validation réelle distincte pour le Cloud et pour les serveurs distants
-auto-hébergés.
+Préparez le serveur et configurez l’accès SSH dans Dokploy avant de déployer.
+Epsylon ne crée pas de serveur et ne demande pas sa clé SSH privée.
 
 À chaque tentative, y compris après une création partielle, `deploy` vérifie
 `composeId`, `postgresId` et `migrationId` avant la première écriture. Conservez
@@ -326,9 +328,8 @@ donne l'écran et la commande.
 
 ### Vérifier les tâches distantes
 
-Les écritures à distance restent bloquées dans la CLI en attendant
-[les essais de la 0.7](dogfood/0.7-runbook.md). Après le premier déploiement
-de test, vérifiez avec `epsylon status --drift --strict` le serveur et
+Après le premier déploiement, exécutez `epsylon status --probe --drift --strict`.
+Vérifiez dans Dokploy le serveur et
 l’environnement de Postgres, du service web Compose et du service de migration
 éventuel. La sauvegarde vise cet identifiant Postgres et cette destination S3.
 Chaque cron dépend du Compose web et s’exécute dans le conteneur de l’application.

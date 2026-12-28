@@ -26,7 +26,7 @@ the French docs when behaviour is implemented.
 | [0012](./0012-dokploy-as-a-second-host.md) | Dokploy as a second deployment host | Accepted |
 | [0013](./0013-database-migrations-and-build-secrets.md) | Database migrations and build secrets | Accepted |
 | [0014](./0014-pnpm-workspaces.md) | One Next.js app per pnpm workspace manifest | Accepted |
-| [0015](./0015-dokploy-server-selection.md) | Select an existing Dokploy deployment server | Accepted for implementation |
+| [0015](./0015-dokploy-server-selection.md) | Select an existing Dokploy deployment server | Accepted |
 
 ## Implementation tracking
 

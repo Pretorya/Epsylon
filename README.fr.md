@@ -3,9 +3,12 @@
 [English](README.md) · Français
 
 Migrer une application Next.js hébergée sur Vercel vers une infrastructure
-européenne souveraine avec [Coolify](https://coolify.io) ou un
-[Dokploy](https://dokploy.com) auto-hébergé, avec des contrôles
-techniques liés au RGPD.
+européenne souveraine avec [Coolify](https://coolify.io) ou
+[Dokploy](https://dokploy.com), avec des contrôles techniques liés au RGPD.
+La version candidate 0.7 prend en charge Dokploy en local et les
+[serveurs de déploiement existants](docs/deploy-dokploy.fr.md)
+sur Dokploy auto-hébergé et Dokploy Cloud. La version publiée 0.6 prend
+uniquement en charge Dokploy en local.
 
 Installez [Epsylon 0.6.0](docs/release/0.6.0.md) avec `npm install -g epsylon`
 (Node.js 24 ou plus). Le parcours

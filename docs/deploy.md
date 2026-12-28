@@ -71,7 +71,8 @@ Every command accepts `--json` (one JSON object on stdout, no human prose) and
 
 For Dokploy, `target.dokploy.serverId: null` selects local deployment on a
 self-hosted instance that allows it. A quoted ID such as `"srv_eu_1"` selects
-an existing server for validation. Remote deployments remain disabled.
+an existing active deployment server in the 0.7 candidate. Set it before
+`deploy --dry-run` on Dokploy Cloud or a remote-only instance.
 The app, database and migration worker must share one server and environment.
 If placement differs, restore the original selection before retrying. See
 [placement and recovery](deploy-dokploy.md#placement-and-recovery).
