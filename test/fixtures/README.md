@@ -80,3 +80,10 @@ Object storage on Vercel, to move to an S3-compatible bucket in the EU (#142).
 - No Postgres, no cron, no middleware
 
 Intended signals: `vendorServices` contains `@vercel/blob` with `impact: blocking`; `init` then declares the `S3_*` variables and `compliance.objectStorage.region: null`.
+
+## taxonomy-prisma
+
+Static diagnostic fixture for #237 based on [Taxonomy at 298a885](https://github.com/shadcn-ui/taxonomy/tree/298a8857c712).
+The reduced pnpm 6-format lock records the Prisma 4.13 resolutions. The
+schema retains MySQL and the default native target. Use it with `doctor`
+only. The lock omits unrelated packages and cannot install the app.

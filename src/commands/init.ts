@@ -382,6 +382,7 @@ export function buildManifest(cwd: string, host: HostId, git?: string | null) {
     unsupported,
     urlOnly,
     buildInputs: usage.buildInputs,
+    databaseQueries: usage.databaseQueries,
   };
 }
 
