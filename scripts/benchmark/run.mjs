@@ -1,12 +1,14 @@
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import apps from "./apps.json" with { type: "json" };
 import { configure, inputs } from "./configure.mjs";
-import { migrationSkipped, report } from "./report.mjs";
+import { markers, postgresRun, review } from "./postgres.mjs";
+import { eligible, migrationSkipped, report } from "./report.mjs";
 
-const [optIn, work, out, builder, proxy] = process.argv.slice(2);
+const [optIn, work, out, builder, proxy, profile, selected] = process.argv.slice(2);
 if (
   optIn !== "--allow-public-builds" ||
   !builder?.startsWith("epsylon-bench-") ||
@@ -99,22 +101,16 @@ function startup(tag, values, result) {
     if (result.startup === "failed" || result.startup >= 400) {
       // Only include known error names. A stack trace can contain build inputs.
       const { stdout, stderr } = run("docker", ["logs", "--tail", "100", tag]);
-      result.startupErrors = [
-        ...new Set(
-          (stdout + stderr).match(
-            /PrismaClient(?:Initialization|KnownRequest|UnknownRequest|Validation)Error|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ZodError|TypeError|P10\d\d/g,
-          ) ?? [],
-        ),
-      ];
+      result.startupErrors = markers(stdout + stderr);
     }
   } finally {
     run("docker", ["rm", "-fv", tag]);
-    run("docker", ["image", "rm", tag]);
   }
 }
 
+const database = profile === "--postgres";
 function benchmark(app, mode) {
-  const key = `${app.sha.slice(0, 12)}-${mode}`;
+  const key = `${app.sha.slice(0, 12)}-${database ? "postgres" : mode}`;
   const root = join(work, key);
   const cwd = join(root, app.root ?? ".");
   checkout(app, root);
@@ -139,12 +135,34 @@ function benchmark(app, mode) {
     writeFileSync(join(out, `${key}.${command}.json`), step.stdout);
     return data.data;
   };
+  if (database) {
+    const checked = review(app, root);
+    if (checked.blocked) return { ...result, blocked: checked.blocked };
+  }
   cli("init");
   if (result.init !== 0) return result;
   const path = join(cwd, "epsylon.yaml");
   const manifest = parse(readFileSync(path, "utf8"));
   if (mode === "configured") {
     result.adjustments = configure(app, cwd, manifest);
+    if (database && app.repo === "nextjs/saas-starter") {
+      const route = join(cwd, "app/api/epsylon-benchmark");
+      mkdirSync(route);
+      writeFileSync(
+        join(route, "route.ts"),
+        `import { db } from "@/lib/db/drizzle";
+import { users } from "@/lib/db/schema";
+export const dynamic = "force-dynamic";
+export async function GET() {
+  const rows = await db.select({id: users.id}).from(users).limit(1);
+  return Response.json({ok: rows.length === 0});
+}
+`,
+      );
+      result.adjustments.push(
+        "Add a benchmark-only route reading users with the app's Drizzle client",
+      );
+    }
     writeFileSync(path, stringify(manifest));
   }
   const plan = cli("plan");
@@ -180,8 +198,6 @@ function benchmark(app, mode) {
     builder,
     "--load",
     "--progress=plain",
-    "-t",
-    tag,
     "--build-context",
     `${base}=docker-image://mirror.gcr.io/library/${base}`,
     "--build-arg",
@@ -194,19 +210,40 @@ function benchmark(app, mode) {
       args.push("--build-arg", name);
     else args.push("--secret", `id=${name},env=${name}`);
   }
-  const log = openSync(join(out, `${key}.log`), "w");
-  try {
-    result.build = run("docker", [...args, "-f", file, root], {
-      env: { ...env, ...values },
-      timeout: 1200000,
-      stdio: ["ignore", log, log],
-    }).status;
-  } finally {
-    closeSync(log);
+  function build(migrator = false) {
+    const path = join(out, `${key}${migrator ? "-migrate" : ""}.log`);
+    const log = openSync(path, "w");
+    try {
+      const flags = migrator ? ["--target", "migrator", "-t", `${tag}-migrate`] : ["-t", tag];
+      return run("docker", [...args, ...flags, "-f", file, root], {
+        env: { ...env, ...values },
+        timeout: 1200000,
+        stdio: ["ignore", log, log],
+      }).status;
+    } finally {
+      closeSync(log);
+      if (migrationSkipped(readFileSync(path, "utf8"))) result.skippedMigration = true;
+    }
   }
-  const output = readFileSync(join(out, `${key}.log`), "utf8");
-  result.skippedMigration = migrationSkipped(output);
-  if (result.build === 0) startup(tag, values, result);
+  try {
+    result.build = build();
+    if (result.build !== 0) return result;
+    startup(tag, values, result);
+    if (!database) return result;
+    if (!eligible(app, result)) return { ...result, blocked: "unreviewed-migration-or-build" };
+    if (app.repo === "umami-software/umami") {
+      values.APP_SECRET = randomBytes(32).toString("hex");
+      result.adjustments.push("Supply disposable APP_SECRET at runtime only");
+      result.runtimeControl = {};
+      startup(tag, values, result.runtimeControl);
+    }
+    result.migrationBuild = build(true);
+    if (result.migrationBuild !== 0) return result;
+    result.postgres = postgresRun({ app, root, result, tag, values, run, env });
+  } finally {
+    run("docker", ["image", "rm", tag], { timeout: 30000 });
+    if (database) run("docker", ["image", "rm", `${tag}-migrate`], { timeout: 30000 });
+  }
   return result;
 }
 
@@ -220,16 +257,68 @@ if (
   ]).trim() !== builder
 )
   throw Error("Expected an isolated BuildKit network");
-for (const mode of ["original", "configured"]) {
-  for (const app of apps) {
-    const key = `${app.sha.slice(0, 12)}-${mode}`;
-    process.stdout.write(`${app.repo} ${mode}\n`);
-    const result = benchmark(app, mode);
-    writeFileSync(join(out, `${key}.json`), `${JSON.stringify(result, null, 2)}\n`);
+if (database) {
+  const rows = [];
+  const samples = apps.filter((a) => !selected || selected === a.repo);
+  if (!samples.length) throw Error("Unknown sample");
+  for (const app of samples) {
+    process.stdout.write(`${app.repo} postgres\n`);
+    const { blocked } = review(app);
+    const row = { repo: app.repo, sha: app.sha };
+    if (blocked) row.blocked = blocked;
+    else {
+      let run;
+      try {
+        run = benchmark(app, "configured");
+      } catch {
+        // Checkout, CLI envelopes and generated files can contain arbitrary input.
+        run = { blocked: "invalid-source-or-generated-output" };
+      }
+      row.offline = { startup: run.startup, errors: run.startupErrors ?? [] };
+      if (run.runtimeControl) row.runtimeControl = run.runtimeControl;
+      row.adjustments = run.adjustments;
+      row.steps = {
+        init: run.init,
+        plan: run.plan,
+        check: run.check,
+        build: run.build,
+        migrationBuild: run.migrationBuild ?? null,
+      };
+      if (run.blocked) row.failed = run.blocked;
+      else if (run.postgres) row.postgres = run.postgres;
+      else
+        row.failed =
+          ["init", "plan", "build", "migrationBuild"].find((k) => run[k] !== 0) ?? "verification";
+    }
+    rows.push(row);
+    writeFileSync(
+      join(out, "postgres.json"),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          profile: "postgres",
+          verified: rows.filter((r) => r.postgres?.verified).length,
+          rows,
+        },
+        null,
+        2,
+      )}\n`,
+    );
   }
+  if (rows.some((row) => row.failed || (!row.blocked && !row.postgres?.verified)))
+    process.exitCode = 1;
+} else {
+  for (const mode of ["original", "configured"]) {
+    for (const app of apps) {
+      const key = `${app.sha.slice(0, 12)}-${mode}`;
+      process.stdout.write(`${app.repo} ${mode}\n`);
+      const result = benchmark(app, mode);
+      writeFileSync(join(out, `${key}.json`), `${JSON.stringify(result, null, 2)}\n`);
+    }
+  }
+  const results = report(out);
+  writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
+  process.stdout.write(
+    `Images: ${results.original} original, ${results.configured} configured, goal ${results.goal} of ${results.total}\n`,
+  );
 }
-const results = report(out);
-writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
-process.stdout.write(
-  `Images: ${results.original} original, ${results.configured} configured, goal ${results.goal} of ${results.total}\n`,
-);
