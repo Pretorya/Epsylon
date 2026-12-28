@@ -62,6 +62,11 @@ const profiles = {
 export function review(app, root) {
   if (app.migration === "blocked") return { blocked: "unsafe-db-push" };
   if (app.repo === "shadcn-ui/taxonomy") return { blocked: "unsupported-mysql" };
+  if (
+    app.repo === "prisma/nextjs-prisma-postgres-demo" &&
+    app.sha === "46c82a2d42053ca6d65608263bd3f9b6a06b9f3b"
+  )
+    return { blocked: "missing-migration-history", externalDependency: "Prisma Accelerate" };
   if (!app.migration) return { blocked: "missing-migration-history" };
   const profile = profiles[app.repo];
   if (
