@@ -184,9 +184,11 @@ export class DokployTarget implements Target {
         detail: "Dokploy omitted the backup list. Check backup read permissions before deploying.",
       });
     } else if (backup) {
+      const jobs = backupPlan(database, backup);
+      if (jobs.executionWarning) warnings.push(jobs.executionWarning);
       changes.push(
         ...backupChanges(
-          backupPlan(database, backup),
+          jobs,
           `${backup.destinationId} (${backup.schedule}, keep ${backup.keepLast})`,
         ),
         {

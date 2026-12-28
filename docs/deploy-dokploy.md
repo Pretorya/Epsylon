@@ -352,13 +352,34 @@ container. Do not attach jobs to the migration worker or control plane.
    job status alone proves neither delivery nor recoverability. Test a restore
    separately. Do not log headers, connection strings or destination credentials.
 
-On Dokploy Cloud v0.32.0, pause a backup **before** changing its schedule.
-Keep the running expression when pausing, then check the next two expected
-run times in the job history and bucket. In the 0.7 rehearsal, changing
-the expression and disabling the backup in one request left the old job
-running despite `enabled: false`. If this happens, submit the pause again
-with the old expression. Verify that uploads stop before editing the schedule
-or removing test resources.
+### Changing a backup schedule safely
+
+On Dokploy Cloud v0.32.0 a combined pause and schedule change left the old
+timer running despite `enabled: false`. Treat the enabled flag as reported
+configuration on Cloud and self-hosted instances. `status` shows the most
+recent run separately. A paused job can have a successful last run.
+
+1. Record the Postgres, job and destination IDs, retention, time zone and
+   old expression. In Dokploy, **pause with the running expression unchanged**.
+   Avoid concurrent edits. Allow any in-flight backup to finish.
+2. Compare the job history and the S3 keys, sizes and modification times
+   before and after **two full intervals of the old schedule**. Include
+   upload time. A new run or object needs investigation even if the object
+   count stays constant under retention. If the old timer is still active,
+   submit the pause again with its original expression and repeat the check.
+3. Edit `schedule` in the manifest, review `deploy --dry-run` and deploy.
+   For a paused job Epsylon reasserts the old pause and reads it back
+   before changing the expression. It checks the resulting configuration
+   before deleting duplicates. Check both intervals again. Resume separately
+   in Dokploy with the new expression and confirm a scheduled upload.
+4. If verification fails, check read and update permissions and the same job
+   in Dokploy before retrying. Keep the saved database ID. Never create
+   a replacement to resolve an uncertain response.
+
+`data.backup.executionWarning` in `deploy --json` and `status --json` flags
+a reported pause. A schedule edit also produces a warning in the deployment
+result. Epsylon cannot observe the scheduler or bucket directly. See the
+[0.8 rehearsal](dogfood/0.8-runbook.md#backup-timers) for a short live check.
 
 ## `status`
 

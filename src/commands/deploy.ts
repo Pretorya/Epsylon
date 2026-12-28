@@ -426,6 +426,7 @@ function writeHuman(
       `${verb} backup schedule ${result.backup.uuid} (${result.backup.schedule}) to S3 storage ${result.backup.storage}.\n`,
     );
   }
+  if (result.backup?.executionWarning) io.writeErr(`Warning: ${result.backup.executionWarning}\n`);
   for (const uuid of result.backup?.deleted ?? []) {
     io.writeOut(`Deleted duplicate backup schedule ${uuid}.\n`);
   }

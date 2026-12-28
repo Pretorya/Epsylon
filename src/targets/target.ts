@@ -36,6 +36,8 @@ export interface DatabaseChange {
 }
 
 export interface BackupChange {
+  /** Reported schedule state alone cannot establish whether the scheduler ran. */
+  executionWarning?: string;
   /** The schedule Epsylon keeps (ADR-0011). */
   uuid: string;
   /** Id of the host's S3 storage it uploads to. */
@@ -47,6 +49,8 @@ export interface BackupChange {
 }
 
 export interface BackupStatus {
+  /** Reported schedule state alone cannot establish whether the scheduler ran. */
+  executionWarning?: string;
   /** `null` when the storage or the schedule is not found on the host. */
   uuid: string | null;
   storage: string;
