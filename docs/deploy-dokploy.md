@@ -343,6 +343,14 @@ or removing test resources.
 
 ## `status`
 
+For a database-backed health check, use a public path on the application
+domain. This example rejects redirects and keeps the live server and TLS
+checks. See the [probe options](deploy.md#status) for the JSON fields.
+
+```sh
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204 --json
+```
+
 `status`, `--probe`, `--drift` and `--strict` work as in the
 [Coolify guide](deploy.md#status), with these differences:
 

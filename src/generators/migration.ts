@@ -537,7 +537,9 @@ function environmentSection(manifest: ManifestV1): string {
       "",
       "### Prisma Accelerate",
       "",
-      "The managed Postgres database uses a direct `postgres://` URL. Remove `withAccelerate()` and its extension, replace `@prisma/client/edge` with `@prisma/client` in the Node.js runtime, and point the datasource at `DATABASE_URL`. Regenerate the client with `prisma generate` without `--no-engine`, then rebuild and test a database query.",
+      "Epsylon supplies a direct Postgres URL. A Prisma Accelerate client can reject it with `P6001`. For a direct connection, review every `@prisma/client/edge` import, including middleware. Keep database access in the Node.js runtime.",
+      "",
+      "With Prisma 6, use `@prisma/client` and `DATABASE_URL`. Remove `withAccelerate()`, its extension and any `cacheStrategy` query options. Run `prisma generate` without `--no-engine`. Review SQL migration history separately before deployment, then rebuild and test a database query.",
     );
   }
   return `${lines.join("\n")}\n`;

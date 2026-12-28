@@ -432,6 +432,8 @@ it("refreshes Vercel and Accelerate notes while keeping user flags (#194, #195)"
   const guide = readFileSync(join(cwd, ".epsylon/MIGRATION.md"), "utf8");
   expect(guide).toContain("VERCEL_REGION");
   expect(guide).toContain("@prisma/client/edge");
+  expect(guide).toContain("P6001");
+  expect(guide).toContain("cacheStrategy");
   expect(guide).toContain("prisma generate");
   writeFileSync(source, "process.env.APP_KEY");
   expect((await run("init", "--cwd", cwd, "--update")).exitCode).toBe(0);

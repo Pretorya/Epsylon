@@ -84,9 +84,12 @@ it("limits SQL to reviewed pins and checks history before running jobs", () => {
   expect(review(apps.find((a) => a.repo === "boxyhq/saas-starter-kit")).blocked).toBe(
     "unsafe-db-push",
   );
-  expect(review(apps.find((a) => a.repo === "prisma/nextjs-prisma-postgres-demo")).blocked).toBe(
-    "missing-migration-history",
-  );
+  const demo = apps.find((a) => a.repo === "prisma/nextjs-prisma-postgres-demo");
+  expect(review(demo)).toEqual({
+    blocked: "missing-migration-history",
+    externalDependency: "Prisma Accelerate",
+  });
+  expect(exercise({ app: demo }).calls).toHaveLength(0);
   const dir = mkdtempSync(join(tmpdir(), "epsylon-history-"));
   try {
     expect(review(umami, dir).blocked).toBe("missing-migration-history");

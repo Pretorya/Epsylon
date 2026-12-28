@@ -263,9 +263,9 @@ if (database) {
   if (!samples.length) throw Error("Unknown sample");
   for (const app of samples) {
     process.stdout.write(`${app.repo} postgres\n`);
-    const { blocked } = review(app);
+    const decision = review(app);
     const row = { repo: app.repo, sha: app.sha };
-    if (blocked) row.blocked = blocked;
+    if (decision.blocked) Object.assign(row, decision);
     else {
       let run;
       try {

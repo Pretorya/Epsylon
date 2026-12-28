@@ -75,8 +75,10 @@ use synthetic build values.
   [the runner](../../scripts/benchmark/run.mjs) adds a read-only route
   to the temporary copy using the app's Drizzle client. The public home
   page alone does not demonstrate a query. The route expects no users.
-- BoxyHQ requires an unsafe `db push`. The Prisma demo lacks committed
-  migration history. Taxonomy uses MySQL. Each has a separate blocker.
+- BoxyHQ requires an unsafe `db push`. Taxonomy uses MySQL.
+- The [Prisma demo](prisma-accelerate-0.8.md) lacks migration history
+  and depends on Prisma Accelerate. The separate Node.js experiment
+  changes the client and queries. The pinned app remains skipped.
 - Chatbot, Next-js-Boilerplate and next-saas-stripe-starter have no
   reviewed SQL and probe pair in this profile. They remain unverified.
 
