@@ -803,6 +803,7 @@ Probe shop.example.com: ready.
   DNS: 203.0.113.7
   Server (Coolify server 203.0.113.7): 203.0.113.7
   Points to the server: yes
+  GET / (expected 2xx/3xx)
   HTTPS: HTTP 200
   Certificate: valid, issued by Let's Encrypt R11, expires 2027-03-01T00:00:00.000Z
 ```
@@ -813,7 +814,7 @@ Probe shop.example.com: ready.
 - **Serveur** : l'adresse que Coolify donne pour le serveur de l'application.
   Pour la machine de Coolify elle-même (`host.docker.internal`), la sonde
   utilise l'hôte de `COOLIFY_URL` et l'indique.
-- **HTTPS** : `GET /`, sans suivre les redirections, doit répondre 2xx ou 3xx
+- **HTTPS** : par défaut, `GET /`, sans suivre les redirections, doit répondre 2xx ou 3xx
   avec un certificat valable pour ce nom d'hôte. Tant que le DNS ne pointe pas
   vers le serveur, le proxy de Coolify ne peut pas obtenir de certificat.
 
@@ -823,6 +824,35 @@ Si le nom d'hôte n'est pas prêt, la commande sort en erreur 1 avec
 `addresses`, `server` (`host`, `source`, `addresses`), `pointsToServer`,
 `https` (`status` et `certificate` : `issuer`, `validTo`, `valid`, `error` ;
 ou `error`) et `ok`.
+
+Pour vérifier une lecture en base, choisissez une route publique qui renvoie
+un code d’erreur si la requête échoue. La sonde vérifie le code HTTP.
+
+```bash
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204 --json
+```
+
+Les deux options nécessitent `--probe`. Cet exemple utilise le premier
+domaine de l’application. Pour en choisir un autre, passez
+`--probe shop.example.com`. Le chemin commence par une seule barre oblique
+et comporte au plus 2 048 caractères. Utilisez des lettres ASCII, des
+chiffres, `-`, `_`, `.`, `~` et une seule barre oblique entre les segments.
+Les segments `.` et `..`, les URL, les séquences d’échappement, les
+paramètres de requête et les fragments sont refusés. Choisissez un chemin
+public sans secret, car il figure dans le résultat.
+
+`--expect-status` remplace la règle par défaut par une liste de codes de
+200 à 599 séparés par des virgules. Dans cet exemple, un code 307 entraîne
+un échec. Utilisez `200,307` pour accepter cette redirection. La sonde ne
+la suit jamais. La requête HTTPS est limitée à dix secondes. Les contrôles
+du DNS, du serveur et du certificat restent actifs.
+
+Dans le JSON, `data.probe.path` et `expectedStatuses` indiquent le chemin
+et les codes acceptés (un tableau ou `"2xx/3xx"` par défaut).
+`https.status` donne le code reçu, le cas échéant. `failureReason` vaut
+`null` en cas de succès. Une erreur de requête figure dans `https.error`.
+La sonde omet les en-têtes et le corps de la réponse. Une option invalide
+entraîne une sortie 1 avec `DEPLOY_PREREQUISITE`.
 
 ### `status --drift` : Coolify correspond-il encore au manifeste ?
 

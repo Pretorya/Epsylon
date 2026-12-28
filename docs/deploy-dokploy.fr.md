@@ -363,6 +363,15 @@ envois avant de changer l’horaire ou de supprimer les ressources de test.
 
 ## `status`
 
+Pour contrôler une route qui interroge la base, choisissez un chemin public
+sur le domaine de l’application. Cet exemple refuse les redirections et
+conserve les contrôles du serveur réel et du certificat. Les
+[options de la sonde](deploy.fr.md#status) détaillent le résultat JSON.
+
+```sh
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204 --json
+```
+
 `status`, `--probe`, `--drift` et `--strict` fonctionnent comme dans le
 [guide Coolify](deploy.fr.md#status), avec ces différences :
 

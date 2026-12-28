@@ -5,7 +5,8 @@ import type { TLSSocket } from "node:tls";
 import type { ServerHost } from "../targets/target.js";
 
 /** What `status --probe` reports for one hostname. It reads DNS and HTTPS and changes nothing. */
-export interface ProbeResult {
+export interface ProbeResult extends ProbeSettings {
+  failureReason: string | null;
   hostname: string;
   /** A and AAAA records of the hostname. */
   addresses: string[];
@@ -31,45 +32,119 @@ export type HttpsResult =
 
 export interface ProbeDependencies {
   resolve: (hostname: string) => Promise<string[]>;
-  https: (hostname: string, timeoutMs: number) => Promise<HttpsResult>;
+  https: (hostname: string, timeoutMs: number, path: string) => Promise<HttpsResult>;
 }
 
 const TIMEOUT_MS = 10_000;
 
-export const realProbe: ProbeDependencies = { resolve: resolveAddresses, https: probeHttps };
+export interface ProbeSettings {
+  path: string;
+  expectedStatuses: number[] | "2xx/3xx";
+}
+
+export function probeSettings(path = "/", codes?: string): ProbeSettings | string {
+  // Keep the request target in origin form. Never echo a rejected value.
+  if (
+    path.length > 2048 ||
+    !/^\/[a-zA-Z0-9._~/-]*$/.test(path) ||
+    path.includes("//") ||
+    path.split("/").some((part) => part === "." || part === "..")
+  )
+    return "Use a public --probe-path starting with / and no host, query, fragment, escapes or dot segments.";
+  if (codes === undefined) return { path, expectedStatuses: "2xx/3xx" };
+  const statuses = codes.split(",");
+  if (!statuses.every((value) => /^[2-5]\d{2}$/.test(value)))
+    return "Use --expect-status with comma-separated HTTP codes from 200 to 599.";
+  return { path, expectedStatuses: [...new Set(statuses.map(Number))] };
+}
+
+function expectedText(statuses: ProbeSettings["expectedStatuses"]): string {
+  return typeof statuses === "string" ? statuses : statuses.join(", ");
+}
+
+export const realProbe: ProbeDependencies = {
+  resolve: resolveAddresses,
+  https: (hostname, timeout, path) => probeHttps(hostname, timeout, 443, path),
+};
 
 export async function probeHostname(
   hostname: string,
   server: ServerHost,
   deps: ProbeDependencies = realProbe,
+  settings: ProbeSettings = { path: "/", expectedStatuses: "2xx/3xx" },
 ): Promise<ProbeResult> {
   const [addresses, serverAddresses, https] = await Promise.all([
     deps.resolve(hostname),
     server.source === "unavailable" ? ([] as string[]) : deps.resolve(server.host),
-    deps.https(hostname, TIMEOUT_MS),
+    deps.https(hostname, TIMEOUT_MS, settings.path),
   ]);
   const pointsToServer =
     addresses.length > 0 && addresses.every((address) => serverAddresses.includes(address));
-  const httpsOk =
-    "status" in https && https.status >= 200 && https.status < 400 && https.certificate.valid;
+  const reasons: string[] = [];
+  if (server.source === "unavailable") reasons.push(server.note ?? "server address unverifiable");
+  else if (!pointsToServer) {
+    reasons.push(
+      addresses.length === 0
+        ? `${hostname} has no A or AAAA record`
+        : `${hostname} resolves to ${addresses.join(", ")}, not only to the server (${serverAddresses.join(", ") || server.host})`,
+    );
+  }
+  if ("error" in https) reasons.push(`HTTPS failed: ${https.error}`);
+  else {
+    const expected = settings.expectedStatuses;
+    const matches =
+      typeof expected === "string"
+        ? https.status >= 200 && https.status < 400
+        : expected.includes(https.status);
+    if (!matches)
+      reasons.push(
+        `GET ${settings.path} answered HTTP ${https.status}, expected ${expectedText(expected)}`,
+      );
+    if (!https.certificate.valid)
+      reasons.push(
+        `the certificate is not trusted (${https.certificate.error ?? "unknown reason"})`,
+      );
+  }
   return {
+    ...settings,
+    failureReason: reasons.length ? reasons.join("; ") : null,
     hostname,
     addresses,
     server: { ...server, addresses: serverAddresses },
     pointsToServer,
     https,
-    ok: pointsToServer && httpsOk,
+    ok: reasons.length === 0,
   };
 }
 
-/** Bare hostname from a domain or URL the host reports (`https://app.example.com`). */
-export function hostnameOf(value: string): string {
+/** A host API may return a URL instead of a bare domain. */
+function parseDomain(value: string): URL | null {
   const trimmed = value.trim();
   try {
-    return new URL(/^[a-z]+:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`).hostname;
+    const url = new URL(/^[a-z]+:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    if (
+      !["https:", "http:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      !url.hostname
+    )
+      return null;
+    return url;
   } catch {
-    return trimmed;
+    return null;
   }
+}
+
+export function hostnameOf(value: string, hostOnly = false): string | null {
+  if (hostOnly && !/^(?:https?:\/\/)?[^/?#@\\\s]+\/?$/i.test(value.trim())) return null;
+  return parseDomain(value)?.hostname ?? null;
+}
+
+/** Omit credentials, paths and query strings from host-supplied domains. */
+export function displayDomain(value: string): string {
+  const url = parseDomain(value);
+  if (!url) return "[invalid domain]";
+  return /^https?:\/\//i.test(value.trim()) ? url.origin : url.host;
 }
 
 /** Human lines, one per check. */
@@ -85,6 +160,7 @@ export function describeProbe(result: ProbeResult, hostLabel: string): string[] 
         ]),
   ];
   if (result.server.note) lines.push(`  ${result.server.note}`);
+  lines.push(`  GET ${result.path} (expected ${expectedText(result.expectedStatuses)})`);
   if ("error" in result.https) {
     lines.push(`  HTTPS: ${result.https.error}`);
   } else {
@@ -101,25 +177,32 @@ export async function resolveAddresses(hostname: string): Promise<string[]> {
   if (isIP(hostname) !== 0) {
     return [hostname];
   }
+  const resolver = new dns.Resolver({ timeout: TIMEOUT_MS, tries: 1 });
   const [v4, v6] = await Promise.all([
-    dns.resolve4(hostname).catch(() => [] as string[]),
-    dns.resolve6(hostname).catch(() => [] as string[]),
+    resolver.resolve4(hostname).catch(() => [] as string[]),
+    resolver.resolve6(hostname).catch(() => [] as string[]),
   ]);
   return [...v4, ...v6];
 }
 
-/** `GET /` over HTTPS without following redirects; the certificate is read even when untrusted. */
-export function probeHttps(hostname: string, timeoutMs: number, port = 443): Promise<HttpsResult> {
+/** GET over HTTPS without following redirects; the certificate is read even when untrusted. */
+export function probeHttps(
+  hostname: string,
+  timeoutMs: number,
+  port = 443,
+  path = "/",
+): Promise<HttpsResult> {
   return new Promise((resolve) => {
+    const deadline = AbortSignal.timeout(timeoutMs);
     const req = request(
       {
         host: hostname,
         servername: hostname,
         port,
-        path: "/",
+        path,
         method: "GET",
         rejectUnauthorized: false,
-        timeout: timeoutMs,
+        signal: deadline,
         headers: { "user-agent": "epsylon-status-probe" },
       },
       (res) => {
@@ -138,14 +221,17 @@ export function probeHttps(hostname: string, timeoutMs: number, port = 443): Pro
             error: authError === null || authError === undefined ? null : String(authError),
           },
         });
-        res.resume();
+        res.destroy();
       },
     );
-    req.on("timeout", () => {
-      req.destroy(new Error(`no answer within ${timeoutMs / 1000} s`));
-    });
-    req.on("error", (error) => {
-      resolve({ error: error.message });
+    req.on("error", (error: NodeJS.ErrnoException) => {
+      // Request errors may include a URL, response bytes or header values.
+      if (deadline.aborted) resolve({ error: `no answer within ${timeoutMs / 1000} s` });
+      else
+        resolve({
+          error:
+            error.code && /^[A-Z0-9_]+$/.test(error.code) ? error.code : "HTTPS request failed",
+        });
     });
     req.end();
   });

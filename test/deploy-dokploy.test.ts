@@ -1666,7 +1666,11 @@ describe("Dokploy workload status (#215)", () => {
       const cwd = await remoteProject();
       expect((await deploy(cwd, { wait: true })).code).toBe(0);
       dokploy.calls = [];
-      const result = await status(cwd, options, env);
+      const result = await status(
+        cwd,
+        { ...options, probePath: "/api/ready", expectStatus: "200" },
+        env,
+      );
       expect(result.code, result.stdout).toBe(0);
       const { data } = JSON.parse(result.stdout);
       expect(data.placements).toEqual(
@@ -1680,6 +1684,8 @@ describe("Dokploy workload status (#215)", () => {
       expect(data.drift).toEqual({ items: [], skipped: [] });
       expect(data.probe).toMatchObject({
         hostname: HOST,
+        path: "/api/ready",
+        expectedStatuses: [200],
         server: { source: "server", host: WORKLOAD_IP },
         ok: true,
       });

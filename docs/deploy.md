@@ -746,6 +746,7 @@ Probe shop.example.com: ready.
   DNS: 203.0.113.7
   Server (Coolify server 203.0.113.7): 203.0.113.7
   Points to the server: yes
+  GET / (expected 2xx/3xx)
   HTTPS: HTTP 200
   Certificate: valid, issued by Let's Encrypt R11, expires 2027-03-01T00:00:00.000Z
 ```
@@ -756,7 +757,7 @@ Probe shop.example.com: ready.
 - **Server**: the address Coolify reports for the application's server. For
   Coolify's own machine (`host.docker.internal`) the probe uses the host of
   `COOLIFY_URL` instead and says so.
-- **HTTPS**: `GET /` without following redirects must answer 2xx or 3xx with a
+- **HTTPS**: by default, `GET /` without following redirects must answer 2xx or 3xx with a
   certificate trusted for that hostname. Until DNS points at the server, the
   Coolify proxy cannot get a certificate for it.
 
@@ -765,6 +766,31 @@ hostname is not ready the command exits 1 with `PROBE_FAILED` and the reasons.
 With `--json`, `data.probe` holds `hostname`, `addresses`, `server` (`host`,
 `source`, `addresses`), `pointsToServer`, `https` (`status` and `certificate`:
 `issuer`, `validTo`, `valid`, `error`; or `error`) and `ok`.
+
+To check a database read, choose a public route that returns a failure
+status when its query fails. The probe checks the HTTP status only.
+
+```bash
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204 --json
+```
+
+Both options require `--probe`. The example uses the first application
+domain. To choose another, pass `--probe shop.example.com`. The path must
+start with one slash and use at most 2,048 characters. Use ASCII letters,
+digits, `-`, `_`, `.`, `~` and single slashes between segments. Avoid `.`
+and `..` segments. URLs, escapes, query strings and fragments are rejected.
+Choose a public path without secrets because the result includes it.
+
+`--expect-status` replaces the default with a comma-separated list of
+codes from 200 to 599. The example fails on 307. Use `200,307` to accept
+that redirect explicitly. The probe never follows it. HTTPS has a ten-second
+deadline. DNS, server and certificate checks still apply.
+
+In JSON, `data.probe.path` and `expectedStatuses` give the effective
+path and accepted codes (an array or `"2xx/3xx"` by default).
+`https.status` holds the observed code when available. `failureReason`
+is null on success. A request failure sets `https.error`. The probe omits
+response headers and bodies. Invalid options exit 1 with `DEPLOY_PREREQUISITE`.
 
 ### `status --drift`: does Coolify still match the manifest?
 
