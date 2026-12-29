@@ -8,9 +8,9 @@ technical GDPR checks along the way. Deploy locally with self-hosted
 Dokploy or select an [existing server](docs/deploy-dokploy.md#server-selection)
 on self-hosted Dokploy or Dokploy Cloud.
 
-Try the [0.8.0 candidate](docs/release/0.8.0.md) from source.
-Install the published version with `npm install -g epsylon`
-on Node.js 24 or later. Run `epsylon doctor` before generating files and
+Install [Epsylon 0.8.0](docs/release/0.8.0.md) with
+`npm install -g epsylon@0.8.0` on Node.js 24 or later.
+Run `epsylon doctor` before generating files and
 `epsylon deploy --dry-run` to preview changes using authenticated reads.
 See the [Coolify guide](docs/deploy.md) ([français](docs/deploy.fr.md))
 for environment variables and `target.coolify.applicationUuid`. For Dokploy,
