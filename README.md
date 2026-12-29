@@ -8,7 +8,8 @@ technical GDPR checks along the way. Deploy locally with self-hosted
 Dokploy or select an [existing server](docs/deploy-dokploy.md#server-selection)
 on self-hosted Dokploy or Dokploy Cloud.
 
-Install [Epsylon 0.7.0](docs/release/0.7.0.md) with `npm install -g epsylon`
+Try the [0.8.0 candidate](docs/release/0.8.0.md) from source.
+Install the published version with `npm install -g epsylon`
 on Node.js 24 or later. Run `epsylon doctor` before generating files and
 `epsylon deploy --dry-run` to preview changes using authenticated reads.
 See the [Coolify guide](docs/deploy.md) ([français](docs/deploy.fr.md))
@@ -51,8 +52,17 @@ before applying it. This mode leaves `epsylon.yaml` alone.
 
 When upgrading, keep your saved service IDs and review
 `epsylon init --update --dry-run`. A migration hidden in an install or
-build script can now stop `plan`. Follow the [upgrade steps](docs/release/0.7.0.md#upgrade-from-05-or-06)
+build script can now stop `plan`. Follow the [upgrade steps](docs/release/upgrade-0.8.md)
 before deploying.
+
+With 0.8, choose a public route that reads the database and fails when
+expected data is missing. Adapt this optional check to your application.
+Requiring HTTP 200 rejects a redirect to a sign-in page.
+
+```sh
+epsylon deploy --wait --probe --probe-path /api/health --expect-status 200
+epsylon status --probe --probe-path /api/health --expect-status 200
+```
 
 ## pnpm workspaces
 

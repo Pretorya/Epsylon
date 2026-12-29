@@ -9,11 +9,14 @@ Ce guide couvre ce qui est propre à Dokploy. Les commandes, `--env-file`,
 
 ## Ce qui est pris en charge
 
-Epsylon 0.7 déploie en local sur Dokploy auto-hébergé ou sur
+Epsylon 0.8 déploie en local sur Dokploy auto-hébergé ou sur
 un serveur existant géré par Dokploy auto-hébergé ou Dokploy Cloud.
-Nous avons testé la v0.31.12 en local et par SSH, puis Cloud v0.32.0
-sur un VPS dédié. Le [compte rendu des essais](dogfood/0.7-runbook.md)
-détaille chaque mode. Pour une application locale existante,
+Consultez les [essais de la 0.8](dogfood/0.8-runbook.md) pour les versions,
+le placement et les limites des contrôles sur chaque hébergement. La
+[répétition de la 0.7](dogfood/0.7-runbook.md) décrit les essais précédents
+sur Cloud v0.32.0. Les [essais sur Cloud v0.32.1](dogfood/0.8-runbook.md#cloud-timer-observations)
+détaillent la pause et la modification de l’horaire en deux opérations
+distinctes. Pour une application locale existante,
 [conservez les identifiants](release/upgrade-0.8.fr.md)
 et omettez `serverId`. Modifier ce champ ne déplace pas vos données.
 

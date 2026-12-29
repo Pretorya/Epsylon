@@ -2,6 +2,21 @@
 
 All notable changes to the published npm package are documented here.
 
+## [0.8.0] - Unreleased
+
+Read the [release notes](docs/release/0.8.0.md) and the
+[upgrade checklist](docs/release/upgrade-0.8.md) before updating a deployment.
+
+### Added
+
+- `doctor` checks standalone Next.js settings, Prisma engine and Alpine compatibility, and database access during builds or prerendering. Review the proposed change with `init --fix-next`. Applying it requires the matching preview ID (#235–#238).
+- Choose an HTTP route and accepted status codes for `status --probe` and `deploy --wait --probe`. Failed waits include startup diagnostics and a suggested next step when evidence is available (#242–#244).
+
+### Changed
+
+- Dokploy rechecks backup ownership and configuration around updates. Editing a paused schedule keeps it paused. Verify the actual timer independently in job history and S3 (#245).
+- Documented PostgreSQL recovery, the upgrade matrix, and the ten-app comparison. Eight configured images built. All ten untouched builds remain blocked or failed (#239–#241, #246–#249).
+
 ## [0.7.0] - 2026-12-28
 
 Use `epsylon doctor` to check an app locally and `epsylon deploy --dry-run`
@@ -194,6 +209,7 @@ First usable release for migrating a Vercel-style Next.js app to Coolify on sove
 - Normalize duplicated `EPSYLON_GIT_REPOSITORY` values.
 - Send GitHub `owner/repo` slug to Coolify to avoid doubled clone URLs.
 
+[0.8.0]: docs/release/0.8.0.md
 [0.7.0]: docs/release/0.7.0.md
 [0.6.0]: docs/release/0.6.0.md
 [0.5.0]: https://github.com/Pretorya/Epsylon/releases/tag/v0.5.0

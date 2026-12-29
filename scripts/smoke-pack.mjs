@@ -34,6 +34,7 @@ try {
     run("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", work], { cwd: root }),
   );
   const files = packed.files.map((file) => file.path);
+  check(packed.name === "epsylon" && packed.version === version, "tarball name and version match");
   check(files.includes("dist/cli.js"), "tarball contains dist/cli.js");
   check(
     files.filter((path) => path.startsWith("rules/") && path.endsWith(".yaml")).length >= ruleCount,
@@ -62,6 +63,22 @@ try {
 
   const app = join(work, "app");
   cpSync(join(root, "test", "fixtures", "next-postgres-vercel-minimal"), app, { recursive: true });
+  const config = join(app, "next.config.mjs");
+  const original = readFileSync(config, "utf8");
+  function fixNext(...args) {
+    return JSON.parse(run(bin, ["init", "--cwd", app, "--fix-next", "--json", ...args])).data;
+  }
+  const preview = fixNext();
+  check(
+    preview.action === "preview" && preview.previewId && readFileSync(config, "utf8") === original,
+    "installed CLI previews standalone output without writing",
+  );
+  check(
+    fixNext("--apply", preview.previewId).action === "applied" &&
+      readFileSync(config, "utf8").includes('output: "standalone"') &&
+      fixNext().action === "unchanged",
+    "installed CLI applies the reviewed fix once",
+  );
   for (const command of ["doctor", "init", "plan"]) {
     const envelope = JSON.parse(run(bin, [command, "--cwd", app, "--json"]));
     check(envelope.status === "success", `installed epsylon ${command} succeeds on the fixture`);

@@ -19,6 +19,11 @@ From this repository, `pnpm install && pnpm build` then `node dist/cli.js`, or
 For 0.5, 0.6 and 0.7 projects, see the
 [0.8 upgrade steps and compatibility matrix](release/upgrade-0.8.md).
 
+The [0.8 rehearsal](dogfood/0.8-runbook.md) uses a Prisma route that
+requires 42 rows at the expected revision. If a migration fails, check its
+history and the deployment ID first. The previous application can still
+return HTTP 200. Running a probe does not trigger a deployment.
+
 ## Local diagnostics
 
 Use `epsylon doctor` before `init` or after changing dependencies. For either
@@ -115,7 +120,7 @@ See the [Prisma target matrix](https://www.prisma.io/docs/orm/v6/reference/prism
 for other architectures. The Alpine OpenSSL 3 target requires Prisma CLI
 4.8.0 or later on x86-64 and 4.10.0 or later on ARM64. An exclusive target for the wrong C library or a
 known conflicting OpenSSL version is an error. `native` depends on the
-generation environment. [Taxonomy](spikes/public-apps-0.7.md) hit a missing
+generation environment. [Taxonomy](spikes/public-apps-0.8.md) hit a missing
 `libssl.so.1.1` with Prisma 4.13. This is a risk on current Alpine because
 [OpenSSL detection can fall back to 1.1](https://www.prisma.io/docs/orm/reference/system-requirements).
 Upgrade the CLI and client together, refresh the lock and regenerate on the
@@ -164,7 +169,7 @@ Every command accepts `--json` (one JSON object on stdout, no human prose) and
 
 For Dokploy, `target.dokploy.serverId: null` selects local deployment on a
 self-hosted instance that allows it. A quoted ID such as `"srv_eu_1"` selects
-an existing active deployment server in Epsylon 0.7. Set it before
+an existing active deployment server in Epsylon 0.8. Set it before
 `deploy --dry-run` on Dokploy Cloud or a remote-only instance.
 The app, database and migration worker must share one server and environment.
 If placement differs, restore the original selection before retrying. See

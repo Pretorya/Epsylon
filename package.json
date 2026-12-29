@@ -1,6 +1,6 @@
 {
   "name": "epsylon",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Migrate Next.js apps from Vercel to Coolify or Dokploy in the EU with Docker Compose, Postgres, deployment previews and technical GDPR checks.",
   "keywords": [
     "vercel",
