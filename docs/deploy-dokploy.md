@@ -9,11 +9,13 @@ reports technical gaps only.
 
 ## What is supported
 
-Epsylon 0.7 supports local deployment on self-hosted Dokploy and
+Epsylon 0.8 supports local deployment on self-hosted Dokploy and
 deployment to an existing server on self-hosted Dokploy or Dokploy Cloud.
-We tested v0.31.12 locally and over SSH, and Cloud v0.32.0 on a dedicated
-VPS. The [release rehearsal](dogfood/0.7-runbook.md) records each mode
-separately. For an existing local app, [keep your IDs](release/upgrade-0.8.md)
+See the [0.8 rehearsal](dogfood/0.8-runbook.md) for versions, placement
+and verification limits per host. The [0.7 rehearsal](dogfood/0.7-runbook.md)
+records the earlier Cloud v0.32.0 tests. See the [Cloud v0.32.1 timer checks](dogfood/0.8-runbook.md#cloud-timer-observations)
+for the separate pause and schedule edit procedure. For an existing local
+app, [keep your IDs](release/upgrade-0.8.md)
 and leave `serverId` unset. Changing it does not move your data.
 
 Swarm stacks are not supported. Epsylon does not move an application from

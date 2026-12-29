@@ -16,7 +16,7 @@ fi
 
 echo "--- $1 ---"
 work="$(mktemp -d)"
-project="epsylon-e2e-$1-$$"
+project="epsylon-e2e-$1-$$-$RANDOM"
 app_dir="$work"
 if [[ "$1" = pnpm-turbo* ]]; then
   app_dir="$work/apps/web"
@@ -40,10 +40,10 @@ cleanup() {
   fi
   if [ -f "$work/network.yml" ]; then
     docker image rm "$project-builder" >/dev/null 2>&1 || true
-    "${migrate[@]}" down --remove-orphans >/dev/null 2>&1 || true
+    "${migrate[@]}" down --rmi local --remove-orphans >/dev/null 2>&1 || true
   fi
   if [ -f "$app_dir/.epsylon/docker-compose.yml" ]; then
-    "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
+    "${compose[@]}" down --volumes --rmi local --remove-orphans >/dev/null 2>&1 || true
   fi
   rm -rf "$work"
   exit "$status"

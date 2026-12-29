@@ -1,6 +1,6 @@
 # Prisma Postgres demo and direct PostgreSQL
 
-**Decision for [#242](https://github.com/Pretorya/Epsylon/issues/242)**
+**Decision for [#241](https://github.com/Pretorya/Epsylon/issues/241)**
 
 The [pinned application](https://github.com/prisma/nextjs-prisma-postgres-demo/tree/46c82a2d42053ca6d65608263bd3f9b6a06b9f3b)
 requires an application migration to use Epsylon's direct PostgreSQL URL.

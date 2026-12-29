@@ -9,7 +9,8 @@ Déployez en local avec Dokploy auto-hébergé ou choisissez un
 [serveur existant](docs/deploy-dokploy.fr.md) sur Dokploy auto-hébergé
 ou Dokploy Cloud.
 
-Installez [Epsylon 0.7.0](docs/release/0.7.0.md) avec `npm install -g epsylon`
+Testez la [version candidate 0.8.0](docs/release/0.8.0.md) depuis les sources.
+Installez la version publiée avec `npm install -g epsylon`
 (Node.js 24 ou plus). Lancez `epsylon doctor` avant de générer les fichiers.
 Pour prévisualiser les changements, `epsylon deploy --dry-run` interroge
 l’hébergeur en lecture seule avec vos identifiants. Le parcours
@@ -58,8 +59,18 @@ avant de l’appliquer. Ce mode laisse `epsylon.yaml` intact.
 Lors de la mise à niveau, conservez vos identifiants de services et vérifiez
 le résultat de `epsylon init --update --dry-run`. Une migration dans un
 script d’installation ou de build peut désormais bloquer `plan`. Consultez
-les [étapes de mise à niveau](docs/release/0.7.0.md#upgrade-from-05-or-06)
+les [étapes de mise à niveau](docs/release/upgrade-0.8.fr.md)
 avant de déployer.
+
+Avec la 0.8, choisissez une route publique qui lit la base et renvoie une
+erreur si les données attendues manquent. Adaptez ce contrôle facultatif
+à votre application. Une redirection vers une page de connexion échoue
+si vous exigez un code 200.
+
+```sh
+epsylon deploy --wait --probe --probe-path /api/health --expect-status 200
+epsylon status --probe --probe-path /api/health --expect-status 200
+```
 
 ## Espaces de travail pnpm
 
