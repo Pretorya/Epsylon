@@ -14,7 +14,7 @@ un serveur existant géré par Dokploy auto-hébergé ou Dokploy Cloud.
 Nous avons testé la v0.31.12 en local et par SSH, puis Cloud v0.32.0
 sur un VPS dédié. Le [compte rendu des essais](dogfood/0.7-runbook.md)
 détaille chaque mode. Pour une application locale existante,
-[conservez les identifiants](release/0.7.0.md#upgrade-from-05-or-06)
+[conservez les identifiants](release/upgrade-0.8.fr.md)
 et omettez `serverId`. Modifier ce champ ne déplace pas vos données.
 
 Les stacks Swarm ne sont pas prises en charge. Epsylon ne déplace pas une
