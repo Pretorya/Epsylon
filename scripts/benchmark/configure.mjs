@@ -1,9 +1,20 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+// Read once before any builds so a long replay cannot pick up a changed file.
+export function reviewedLock(path) {
+  const lock = readFileSync(path);
+  if (
+    createHash("sha256").update(lock).digest("hex") !==
+    "90f5e2857d65f70af5beff5ce4df90f3e32050d14ff46282f5954f682fb1d90e"
+  )
+    throw Error("Review the ixartz npm lock before replaying the comparison");
+  return lock;
+}
+
 // Exact edits to the pinned sources. Abort on drift instead of silently omitting a step.
-export function configure({ repo }, cwd, manifest) {
+export function configure({ repo }, cwd, manifest, comparison) {
   const adjustments = [];
   const edit = (file, from, to) => {
     const path = join(cwd, file);
@@ -23,6 +34,7 @@ export function configure({ repo }, cwd, manifest) {
     adjustments.push(`Synthetic build inputs: ${names.join(", ")}`);
   };
   const standalone = (file = "next.config.ts", key = "const nextConfig: NextConfig = {") => {
+    if (comparison?.applied) return;
     edit(file, key, `${key}\n  output: "standalone",`);
     adjustments.push(`Enable standalone output in ${file}`);
   };
@@ -50,6 +62,14 @@ export function configure({ repo }, cwd, manifest) {
       standalone("next.config.ts", "const baseConfig: NextConfig = {");
       edit("package.json", "run-s db:migrate build:next", "next build");
       adjustments.push("Move drizzle-kit migrate to the detected migration job");
+      if (comparison) {
+        writeFileSync(join(cwd, "package-lock.json"), comparison.lock);
+        adjustments.push(
+          "Refresh the npm lock for Next 16.5.0 with scripts disabled, keep npm ci",
+          "Use synthetic Clerk publishable key and info logging",
+        );
+        secrets("CLERK_SECRET_KEY", "DATABASE_URL");
+      }
       break;
     case "spliit-app/spliit":
       edit("package.json", '"postinstall": "prisma migrate deploy && prisma generate",', "");
@@ -127,7 +147,7 @@ export function configure({ repo }, cwd, manifest) {
   return adjustments;
 }
 
-export function inputs(app, manifest, mode) {
+export function inputs(app, manifest, mode, comparison) {
   const values = {};
   for (const { name, secret, build } of manifest.environment.variables) {
     if (name.startsWith("NEXT_PUBLIC_") && !secret) values[name] = "https://example.invalid";
@@ -148,6 +168,10 @@ export function inputs(app, manifest, mode) {
   if (mode === "configured" && app.root) {
     values.NEXT_PUBLIC_SELF_HOSTED = "true";
     values.NEXT_PUBLIC_COOKIE_DOMAIN = "example.invalid";
+  }
+  if (comparison && mode === "configured" && app.repo === "ixartz/Next-js-Boilerplate") {
+    values.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = `pk_test_${Buffer.from("clerk.example.invalid$").toString("base64")}`;
+    values.NEXT_PUBLIC_LOGGING_LEVEL = "info";
   }
   return values;
 }

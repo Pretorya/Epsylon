@@ -19,7 +19,7 @@ import {
   sensitiveLog,
 } from "./deploy-health.js";
 import { dokployFailure, nestedFailure } from "./fixtures/deployment-failures.js";
-import { upgrades, verifyUpgrade } from "./manifest-upgrade.js";
+import { upgrades, verifyUpgrade, workspaceUpgrade } from "./manifest-upgrade.js";
 
 const KEY = "dokploy-api-key";
 const SECRET = "hunter2";
@@ -314,16 +314,27 @@ beforeEach(() => {
   dokploy = new FakeDokploy();
 });
 
-describe("local Dokploy upgrades", () => {
-  it.each(upgrades)(
-    "reuses $version resources without a server selection before and after init --update",
-    async (sample) => {
-      const local = { serverId: null, environmentId: "env-1" };
-      dokploy.compose = { ...local, composeId: COMPOSE, appName: "shop", env: "" };
+describe("Dokploy upgrades", () => {
+  it.each([
+    ...upgrades.map((sample) => ({ sample, mode: "local" })),
+    { sample: workspaceUpgrade, mode: "remote" },
+    { sample: workspaceUpgrade, mode: "cloud" },
+  ])(
+    "reuses $sample.version resources on $mode before and after init --update",
+    async ({ sample, mode }) => {
+      const remote = mode !== "local";
+      dokploy.cloud = mode === "cloud";
+      const placement = { serverId: remote ? "srv_1" : null, environmentId: "env-1" };
+      dokploy.compose = { ...placement, composeId: COMPOSE, appName: "shop", env: "" };
       if (sample.worker)
-        dokploy.migration = { ...local, composeId: "worker", appName: "shop-migrations", env: "" };
+        dokploy.migration = {
+          ...placement,
+          composeId: "worker",
+          appName: "shop-migrations",
+          env: "",
+        };
       dokploy.postgres = {
-        ...local,
+        ...placement,
         postgresId: POSTGRES,
         appName: "shop-db",
         dockerImage: `postgres:${sample.major}-alpine`,
@@ -331,8 +342,8 @@ describe("local Dokploy upgrades", () => {
         applicationStatus: "done",
       };
       dokploy.domains = [{ host: HOST, https: true, enabled: true, serviceName: "app" }];
-      await verifyUpgrade(sample, "dokploy", dokploy.fetch, deployEnv());
-      expect(dokploy.procedures()).not.toContain("server.one");
+      await verifyUpgrade(sample, "dokploy", dokploy.fetch, deployEnv(), remote);
+      expect(dokploy.procedures().includes("server.one")).toBe(remote);
       expect(dokploy.procedures("POST").filter((p) => p.endsWith(".create"))).toEqual([]);
       const ids = sample.worker ? ["worker", COMPOSE] : [COMPOSE];
       expect(

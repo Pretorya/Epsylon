@@ -17,10 +17,8 @@ epsylon --help
 Depuis ce dépôt, `pnpm install && pnpm build` puis `node dist/cli.js`, ou
 `pnpm dev`, lancent les mêmes commandes.
 
-Si vous passez de la 0.5 ou de la 0.6 à la 0.7, conservez les identifiants
-de l’application et de la base. Suivez les [étapes de mise à niveau](release/0.7.0.md#upgrade-from-05-or-06)
-avant de régénérer les fichiers. Même si le build précédent a réussi, `plan`
-peut désormais bloquer une migration appelée indirectement par un script.
+Pour passer de la 0.5, 0.6 ou 0.7 à la 0.8, suivez le
+[guide de mise à niveau et sa matrice de compatibilité](release/upgrade-0.8.fr.md).
 
 ## Diagnostic local
 

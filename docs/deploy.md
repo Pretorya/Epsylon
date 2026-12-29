@@ -16,10 +16,8 @@ epsylon --help
 From this repository, `pnpm install && pnpm build` then `node dist/cli.js`, or
 `pnpm dev`, run the same commands.
 
-Upgrading from 0.5 or 0.6? Keep the saved application and database IDs.
-Follow the [0.7 upgrade steps](release/0.7.0.md#upgrade-from-05-or-06)
-before regenerating files. In particular, `plan` can now stop on an
-indirect migration in a package script, even when the previous build passed.
+For 0.5, 0.6 and 0.7 projects, see the
+[0.8 upgrade steps and compatibility matrix](release/upgrade-0.8.md).
 
 ## Local diagnostics
 
