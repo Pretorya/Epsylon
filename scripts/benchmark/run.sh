@@ -2,9 +2,12 @@
 # Run only on a disposable Linux Docker host with no production access.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-if [[ ${1:-} != --allow-public-builds || $# -lt 2 || $# -gt 4 || -z ${2:-} || ( $# -gt 2 && ${3:-} != --postgres ) ]]; then
-  echo 'Usage: bash scripts/benchmark/run.sh --allow-public-builds NEW_OUTPUT_DIRECTORY [--postgres [owner/repo]]' >&2
+if [[ ${1:-} != --allow-public-builds || $# -lt 2 || $# -gt 4 || -z ${2:-} || ( $# -gt 2 && ${3:-} != --postgres && ${3:-} != --comparison ) ]]; then
+  echo 'Usage: bash scripts/benchmark/run.sh --allow-public-builds NEW_OUTPUT_DIRECTORY [--postgres [owner/repo] | --comparison REVIEWED_IXARTZ_LOCK]' >&2
   exit 2
+fi
+if [[ ${3:-} == --comparison ]]; then
+  test -f "${4:-}" || { echo 'Supply the reviewed ixartz package-lock.json.' >&2; exit 2; }
 fi
 unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH BUILDX_BUILDER
 test -f dist/cli.js || { echo "Run pnpm build first." >&2; exit 1; }
@@ -50,4 +53,7 @@ docker buildx create --name "$name" --driver docker-container \
   --driver-opt network="$name" --driver-opt memory=14g \
   --driver-opt "env.HTTPS_PROXY=$proxy" --driver-opt "env.HTTP_PROXY=$proxy" \
   --buildkitd-flags '--oci-worker-net=host' --bootstrap
+# A private caller umask must not make public assets unreadable by the image user.
+# Both source and output directories are already private (0700).
+umask 022
 node scripts/benchmark/run.mjs "$1" "$work" "$out" "$name" "$proxy" "${@:3}"

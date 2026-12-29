@@ -4,7 +4,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import apps from "./apps.json" with { type: "json" };
-import { configure, inputs } from "./configure.mjs";
+import { configure, inputs, reviewedLock } from "./configure.mjs";
 import { markers, postgresRun, review } from "./postgres.mjs";
 import { eligible, migrationSkipped, report } from "./report.mjs";
 
@@ -66,7 +66,27 @@ function checkout({ repo, sha }, root) {
   }
 }
 
-function startup(tag, values, result) {
+// Runs in the container. Return a status and a predicate, never the Location or body.
+async function offlineProbe() {
+  for (let i = 0; i < 20; i++) {
+    try {
+      const response = await fetch("http://127.0.0.1:3000/", {
+        redirect: "manual",
+        signal: AbortSignal.timeout(3000),
+      });
+      const guest =
+        new URL(response.headers.get("location") || "/", response.url).pathname ===
+        "/api/auth/guest";
+      console.log(JSON.stringify([response.status, guest]));
+      process.exit(0);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+  process.exit(1);
+}
+
+function startup(tag, values, result, app) {
   const runtime = { ...env, ...values };
   const pass = Object.keys(values).flatMap((name) => ["-e", name]);
   try {
@@ -92,12 +112,14 @@ function startup(tag, values, result) {
       result.startup = "failed";
       return;
     }
-    const probe = `for(let i=0;i<20;i++){try{const r=await fetch("http://127.0.0.1:3000/",{redirect:"manual",signal:AbortSignal.timeout(3000)});console.log(r.status);process.exit(0)}catch{await new Promise(r=>setTimeout(r,500))}}process.exit(1)`;
+    const probe = `await (${offlineProbe.toString()})()`;
     const response = run("docker", ["exec", tag, "node", "--input-type=module", "-e", probe]);
-    result.startup =
-      response.status === 0 && /^\d{3}$/.test(response.stdout.trim())
-        ? Number(response.stdout)
-        : "failed";
+    const [code, guest] =
+      response.status === 0 && /^\[\d{3},(?:true|false)\]$/.test(response.stdout.trim())
+        ? JSON.parse(response.stdout)
+        : ["failed", false];
+    result.startup = code;
+    if (comparison && app.repo === "vercel/chatbot") result.guestRedirect = code === 307 && guest;
     if (result.startup === "failed" || result.startup >= 400) {
       // Only include known error names. A stack trace can contain build inputs.
       const { stdout, stderr } = run("docker", ["logs", "--tail", "100", tag]);
@@ -109,6 +131,36 @@ function startup(tag, values, result) {
 }
 
 const database = profile === "--postgres";
+const comparison = profile === "--comparison";
+const lock = comparison ? reviewedLock(selected) : undefined;
+
+// Only the two pinned literal configs produced this exact reviewed insertion.
+function standaloneEdit(app, cwd) {
+  const fix = (...args) =>
+    JSON.parse(
+      checked(process.execPath, [
+        resolve("dist/cli.js"),
+        "init",
+        "--cwd",
+        cwd,
+        "--json",
+        "--fix-next",
+        ...args,
+      ]),
+    ).data;
+  if (!["nextjs/saas-starter", "prisma/nextjs-prisma-postgres-demo"].includes(app.repo))
+    return false;
+  const preview = fix();
+  if (
+    preview.action !== "preview" ||
+    preview.diff !==
+      '--- a/next.config.ts\n+++ b/next.config.ts\n@@ -3,0 +4,1 @@\n+  output: "standalone",\n'
+  )
+    throw Error("Review the Next.js config change");
+  if (fix("--apply", preview.previewId).action !== "applied") throw Error("Edit failed");
+  return true;
+}
+
 function benchmark(app, mode) {
   const key = `${app.sha.slice(0, 12)}-${database ? "postgres" : mode}`;
   const root = join(work, key);
@@ -144,7 +196,10 @@ function benchmark(app, mode) {
   const path = join(cwd, "epsylon.yaml");
   const manifest = parse(readFileSync(path, "utf8"));
   if (mode === "configured") {
-    result.adjustments = configure(app, cwd, manifest);
+    const applied = comparison && standaloneEdit(app, cwd);
+    if (applied)
+      result.automatic = ["init --fix-next --apply: standalone output in next.config.ts"];
+    result.adjustments = configure(app, cwd, manifest, comparison ? { applied, lock } : undefined);
     if (database && app.repo === "nextjs/saas-starter") {
       const route = join(cwd, "app/api/epsylon-benchmark");
       mkdirSync(route);
@@ -187,7 +242,7 @@ export async function GET() {
       throw Error("Missing migration stage");
     result.migration = JSON.parse(command);
   }
-  const values = inputs(app, manifest, mode);
+  const values = inputs(app, manifest, mode, comparison);
   const base = dockerfile.match(/^FROM (node:\d+-alpine) AS base/m)?.[1];
   if (!base) throw Error("Unexpected base image");
   const tag = `${builder}-${key}`;
@@ -228,14 +283,14 @@ export async function GET() {
   try {
     result.build = build();
     if (result.build !== 0) return result;
-    startup(tag, values, result);
+    startup(tag, values, result, app);
     if (!database) return result;
     if (!eligible(app, result)) return { ...result, blocked: "unreviewed-migration-or-build" };
     if (app.repo === "umami-software/umami") {
       values.APP_SECRET = randomBytes(32).toString("hex");
       result.adjustments.push("Supply disposable APP_SECRET at runtime only");
       result.runtimeControl = {};
-      startup(tag, values, result.runtimeControl);
+      startup(tag, values, result.runtimeControl, app);
     }
     result.migrationBuild = build(true);
     if (result.migrationBuild !== 0) return result;
@@ -316,7 +371,7 @@ if (database) {
       writeFileSync(join(out, `${key}.json`), `${JSON.stringify(result, null, 2)}\n`);
     }
   }
-  const results = report(out);
+  const results = report(out, comparison ? 8 : 6);
   writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
   process.stdout.write(
     `Images: ${results.original} original, ${results.configured} configured, goal ${results.goal} of ${results.total}\n`,
