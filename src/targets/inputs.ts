@@ -122,13 +122,16 @@ export function publicHttpsUrl(raw: string, domainEnv: string): string {
   if (
     trimmed === "" ||
     trimmed.includes("/") ||
-    trimmed.includes(" ") ||
     trimmed.includes("@") ||
-    trimmed.includes("?")
+    /[?#\\\s]/.test(trimmed)
   ) {
     throw new DeployPrerequisiteError(`${domainEnv} must be a hostname, without a path.`);
   }
-  return `https://${trimmed}`;
+  try {
+    return `https://${new URL(`https://${trimmed}`).host}`;
+  } catch {
+    throw new DeployPrerequisiteError(`${domainEnv} is not a valid hostname.`);
+  }
 }
 
 /**

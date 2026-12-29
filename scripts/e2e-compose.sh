@@ -16,7 +16,7 @@ fi
 
 echo "--- $1 ---"
 work="$(mktemp -d)"
-project="epsylon-e2e-$1-$$"
+project="epsylon-e2e-$1-$$-$RANDOM"
 app_dir="$work"
 if [[ "$1" = pnpm-turbo* ]]; then
   app_dir="$work/apps/web"
@@ -40,10 +40,10 @@ cleanup() {
   fi
   if [ -f "$work/network.yml" ]; then
     docker image rm "$project-builder" >/dev/null 2>&1 || true
-    "${migrate[@]}" down --remove-orphans >/dev/null 2>&1 || true
+    "${migrate[@]}" down --rmi local --remove-orphans >/dev/null 2>&1 || true
   fi
   if [ -f "$app_dir/.epsylon/docker-compose.yml" ]; then
-    "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
+    "${compose[@]}" down --volumes --rmi local --remove-orphans >/dev/null 2>&1 || true
   fi
   rm -rf "$work"
   exit "$status"
@@ -68,6 +68,12 @@ case "$1" in
     ;;
   *) echo "Unknown app: $1" >&2; exit 1 ;;
 esac
+# Prove the reviewed standalone edit builds a runnable image in both layouts.
+if [[ "$1" = next-postgres-app || "$1" = pnpm-turbo ]]; then
+  sed -i '/^  output:/d; /^  outputFileTracingRoot:/d; /^import { resolve }/d' "$app_dir/next.config.mjs"
+  preview="$(node "$cli" init --cwd "$app_dir" --fix-next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).data.previewId')"
+  node "$cli" init --cwd "$app_dir" --fix-next --apply "$preview"
+fi
 node "$cli" init --cwd "$app_dir" --target "$target"
 if [ "$1" = prisma-npm ]; then
   sed -i '/name: E2E_BUILD_TOKEN/a\      build: true' "$work/epsylon.yaml"

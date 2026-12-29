@@ -9,14 +9,18 @@ import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { createTarget } from "../targets/create.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../targets/errors.js";
+import { type Diagnostic, describeDiagnostic } from "../targets/failures.js";
 import type { BackupStatus, CronTaskStatus, DeploymentSummary } from "../targets/target.js";
+import { healthDiagnostic, probeOutcome } from "./deploy-health.js";
 import { MANIFEST_MISSING } from "./plan.js";
 import {
   describeProbe,
+  displayDomain,
   hostnameOf,
   type ProbeDependencies,
   type ProbeResult,
   probeHostname,
+  probeSettings,
 } from "./probe.js";
 import { stepByName } from "./steps.js";
 
@@ -25,6 +29,8 @@ interface StatusOptions {
   cwd?: string;
   /** `true` probes the application's first domain; a string names another hostname. */
   probe?: string | boolean;
+  probePath?: string;
+  expectStatus?: string;
   /** Compare the application with `epsylon.yaml` (#143). */
   drift?: boolean;
   /** With `drift`, exit 1 when there is any difference. */
@@ -53,6 +59,11 @@ export function registerStatus(program: Command, io: ProgramIO): void {
     .option(
       "--probe [hostname]",
       "check that the hostname (default: the application's domain) resolves to the server and answers HTTPS with a trusted certificate",
+    )
+    .option("--probe-path <path>", "with --probe, GET a public path on the same host (default: /)")
+    .option(
+      "--expect-status <codes>",
+      "with --probe, accept these comma-separated HTTP codes (default: 2xx/3xx)",
     )
     .option("--drift", "list what differs between epsylon.yaml and the deployed application")
     .option("--strict", "with --drift, exit 1 when anything differs (for CI)")
@@ -84,6 +95,21 @@ export async function runStatus(
     return fail(io, json, "DEPLOY_PREREQUISITE", "--strict only works with --drift.");
   }
 
+  const probing = options.probe !== undefined && options.probe !== false;
+  if (!probing && (options.probePath !== undefined || options.expectStatus !== undefined))
+    return fail(
+      io,
+      json,
+      "DEPLOY_PREREQUISITE",
+      "--probe-path and --expect-status require --probe.",
+    );
+  const settings = probeSettings(options.probePath, options.expectStatus);
+  if (typeof settings === "string") return fail(io, json, "DEPLOY_PREREQUISITE", settings);
+  const selectedHost =
+    typeof options.probe === "string" ? hostnameOf(options.probe, true) : undefined;
+  if (selectedHost === null)
+    return fail(io, json, "DEPLOY_PREREQUISITE", "Pass a valid hostname to --probe.");
+
   try {
     const manifest = readManifestFile(manifestPath);
     const host = manifestHost(manifest);
@@ -113,11 +139,8 @@ export async function runStatus(
           )
         : undefined;
     let probe: ProbeResult | undefined;
-    if (options.probe !== undefined && options.probe !== false) {
-      const hostname =
-        typeof options.probe === "string"
-          ? hostnameOf(options.probe)
-          : firstHost(application.domains);
+    if (probing) {
+      const hostname = selectedHost ?? firstHost(application.domains);
       if (hostname === null) {
         return fail(
           io,
@@ -127,15 +150,28 @@ export async function runStatus(
         );
       }
       const server = await target.serverHost(input, application.serviceUuid);
-      probe = await probeHostname(hostname, server, deps.probe);
+      probe = await probeHostname(hostname, server, deps.probe, settings);
     }
     const probeFailed = probe !== undefined && !probe.ok;
+    let diagnostic: Diagnostic | undefined;
+    if (probe && !probe.ok) {
+      // A custom hostname can refer to an entirely different deployment.
+      const current = application.domains.some((domain) => hostnameOf(domain) === probe?.hostname);
+      diagnostic = await healthDiagnostic(
+        { outcome: probeOutcome(probe), attempts: 1, probe },
+        current && last?.status === "finished"
+          ? (ms) =>
+              target.startupDiagnostic(input, application.serviceUuid, last.deploymentUuid, ms)
+          : undefined,
+      );
+    }
+    const domains = probing ? application.domains.map(displayDomain) : [...application.domains];
 
     if (json) {
       const data: JsonObject = {
         host: host.id,
         applicationUuid: application.serviceUuid,
-        domains: [...application.domains],
+        domains,
         lastDeployment:
           last === null
             ? null
@@ -149,6 +185,7 @@ export async function runStatus(
         backup: backup === null ? null : (JSON.parse(JSON.stringify(backup)) as JsonObject),
       };
       if (application.placements) data.placements = application.placements.map((p) => ({ ...p }));
+      if (diagnostic) data.diagnostic = diagnostic;
       if (probe !== undefined) {
         data.probe = JSON.parse(JSON.stringify(probe)) as JsonObject;
       }
@@ -182,9 +219,7 @@ export async function runStatus(
           `Placement of ${p.resource} ${p.id}: ${observed}${expected}.${p.unverifiable ? ` Unverifiable. ${p.unverifiable}` : ""}\n`,
         );
       }
-      io.writeOut(
-        `Domains: ${application.domains.length === 0 ? "none" : application.domains.join(", ")}\n`,
-      );
+      io.writeOut(`Domains: ${domains.length === 0 ? "none" : domains.join(", ")}\n`);
       io.writeOut(`Last deployment: ${describe(last)}\n`);
       for (const task of crons) {
         io.writeOut(`Cron ${task.path} (${task.schedule}): ${describeCron(task)}\n`);
@@ -197,11 +232,13 @@ export async function runStatus(
       }
       if (backup !== null) {
         io.writeOut(`${describeBackup(backup, host.label)}\n`);
+        if (backup.executionWarning) io.writeErr(`Warning: ${backup.executionWarning}\n`);
       }
       if (probe !== undefined) {
         io.writeOut(`${describeProbe(probe, host.label).join("\n")}\n`);
         if (probeFailed) {
           io.writeErr(`${probeMessage(probe)}\n`);
+          if (diagnostic) io.writeErr(`${describeDiagnostic(diagnostic)}\n`);
         }
       }
       if (drift !== undefined) {
@@ -251,26 +288,7 @@ function firstHost(domains: readonly string[]): string | null {
 }
 
 function probeMessage(probe: ProbeResult): string {
-  const reasons: string[] = [];
-  if (probe.server.source === "unavailable")
-    reasons.push(probe.server.note ?? "server address unverifiable");
-  else if (!probe.pointsToServer) {
-    reasons.push(
-      probe.addresses.length === 0
-        ? `${probe.hostname} has no A or AAAA record`
-        : `${probe.hostname} resolves to ${probe.addresses.join(", ")}, not only to the server (${probe.server.addresses.join(", ") || probe.server.host})`,
-    );
-  }
-  if ("error" in probe.https) {
-    reasons.push(`HTTPS failed: ${probe.https.error}`);
-  } else if (probe.https.status < 200 || probe.https.status >= 400) {
-    reasons.push(`HTTPS answered ${probe.https.status}`);
-  } else if (!probe.https.certificate.valid) {
-    reasons.push(
-      `the certificate is not trusted (${probe.https.certificate.error ?? "unknown reason"})`,
-    );
-  }
-  return `${probe.hostname} is not ready: ${reasons.join("; ")}.`;
+  return `${probe.hostname} is not ready: ${probe.failureReason}.`;
 }
 
 function driftMessage(count: number, hostLabel: string, placement: boolean): string {

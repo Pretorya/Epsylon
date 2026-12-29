@@ -15,8 +15,9 @@ export function migrationSkipped(log) {
 }
 
 /** The reviewed command must be present in the generated migration stage.
- * The benchmark never runs migrations or takes an HTTP response as evidence of one. */
+ * The offline score never treats an HTTP response as evidence of migration. */
 export function eligible(app, run) {
+  if (!["original", "configured"].includes(run.mode)) return false;
   if (
     run.init !== 0 ||
     run.plan !== 0 ||
@@ -27,17 +28,21 @@ export function eligible(app, run) {
     app.migration === "blocked"
   )
     return false;
-  if (app.risk && run.mode === "original") return false;
+  if (run.mode === "original" && (app.risk || run.adjustments?.length || run.automatic?.length))
+    return false;
   const expected = app.migration ? commands[app.migration] : null;
   return expected !== undefined && JSON.stringify(run.migration) === JSON.stringify(expected);
 }
 
-export function report(out) {
+export function report(out, goal = 6) {
   const rows = apps.map((app) => {
     function read(mode) {
       const key = `${app.sha.slice(0, 12)}-${mode}`;
       const result = JSON.parse(readFileSync(join(out, `${key}.json`), "utf8"));
-      if (result.mode !== mode || (mode === "original" && result.adjustments.length))
+      if (
+        result.mode !== mode ||
+        (mode === "original" && (result.adjustments.length || result.automatic?.length))
+      )
         throw Error(`Unexpected variant for ${app.repo}`);
       if (app.risk && mode === "original") {
         const plan = JSON.parse(readFileSync(join(out, `${key}.plan.json`), "utf8"));
@@ -59,8 +64,8 @@ export function report(out) {
     baseline: rows.filter((row) => row.built06).length,
     original: rows.filter((row) => row.original.counted).length,
     configured,
-    goal: 6,
-    goalMet: configured >= 6,
+    goal,
+    goalMet: configured >= goal,
     rows,
   };
 }

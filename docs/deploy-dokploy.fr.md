@@ -9,12 +9,15 @@ Ce guide couvre ce qui est propre à Dokploy. Les commandes, `--env-file`,
 
 ## Ce qui est pris en charge
 
-Epsylon 0.7 déploie en local sur Dokploy auto-hébergé ou sur
+Epsylon 0.8 déploie en local sur Dokploy auto-hébergé ou sur
 un serveur existant géré par Dokploy auto-hébergé ou Dokploy Cloud.
-Nous avons testé la v0.31.12 en local et par SSH, puis Cloud v0.32.0
-sur un VPS dédié. Le [compte rendu des essais](dogfood/0.7-runbook.md)
-détaille chaque mode. Pour une application locale existante,
-[conservez les identifiants](release/0.7.0.md#upgrade-from-05-or-06)
+Consultez les [essais de la 0.8](dogfood/0.8-runbook.md) pour les versions,
+le placement et les limites des contrôles sur chaque hébergement. La
+[répétition de la 0.7](dogfood/0.7-runbook.md) décrit les essais précédents
+sur Cloud v0.32.0. Les [essais sur Cloud v0.32.1](dogfood/0.8-runbook.md#cloud-timer-observations)
+détaillent la pause et la modification de l’horaire en deux opérations
+distinctes. Pour une application locale existante,
+[conservez les identifiants](release/upgrade-0.8.fr.md)
 et omettez `serverId`. Modifier ce champ ne déplace pas vos données.
 
 Les stacks Swarm ne sont pas prises en charge. Epsylon ne déplace pas une
@@ -102,6 +105,27 @@ de réessayer. Si les journaux sont inaccessibles ou ambigus, retrouvez
 l’identifiant indiqué dans **Deployments** sur l’application Compose web ou
 de migration. Le [guide Coolify](deploy.fr.md#diagnostiquer-un-échec) couvre
 aussi le fichier de verrouillage, Prisma Client et les variables manquantes.
+
+### Vérifier la santé de l’application
+
+```sh
+epsylon deploy --wait --probe --probe-path /api/health/readiness --expect-status 200,204
+```
+
+La sonde utilise le nouvel identifiant Compose web et le serveur réel
+de l’application, y compris sur Dokploy Cloud. Elle intervient après un
+déploiement réussi et utilise le temps d’attente restant. Un échec du
+déploiement renvoie `DEPLOY_FAILED`. Un échec de la sonde renvoie
+`PROBE_FAILED` et conserve les identifiants et l’état terminé. Les deux
+entraînent une sortie 1. Consultez `data.health` pour le DNS et TLS, puis
+`data.diagnostic` pour l’étape, les indices et la prochaine vérification.
+
+Après un code 5xx, la lecture facultative `deployment.readLogs` cible cet
+identifiant de déploiement. Ce journal peut ne couvrir que le build.
+Consultez le conteneur actif pour les erreurs à l’exécution, notamment
+Prisma `P1001` et les variables absentes. Un accès restreint conserve
+l’erreur initiale. Voir les [contrôles après déploiement](deploy.fr.md#vérifier-lapplication-après-le-déploiement)
+pour les limites, le diagnostic et la vérification sans redéploiement.
 
 ## Choix du serveur
 
@@ -353,15 +377,49 @@ Ne rattachez aucune tâche au service de migration ni au panneau de contrôle.
    possibilité de restaurer les données. Testez la restauration séparément.
    Ne journalisez ni en-têtes, ni URL de connexion, ni identifiants de stockage.
 
-Avec Dokploy Cloud v0.32.0, suspendez une sauvegarde **avant** de modifier
-son horaire. Gardez l’expression en cours lors de la mise en pause, puis
-surveillez les deux échéances suivantes dans l’historique et le bucket.
-Lors de l’essai de la 0.7, une modification simultanée de l’horaire et de
-l’état a laissé la tâche active malgré `enabled: false`. Dans ce cas,
-répétez la mise en pause avec l’ancienne expression. Vérifiez l’arrêt des
-envois avant de changer l’horaire ou de supprimer les ressources de test.
+### Modifier l’horaire d’une sauvegarde en sécurité
+
+Sur Dokploy Cloud v0.32.0, une modification simultanée de l’horaire et de
+l’état a laissé l’ancienne tâche active malgré `enabled: false`. Sur Cloud
+comme en auto-hébergement, cet état décrit la configuration déclarée.
+`status` affiche séparément la dernière exécution, qui peut avoir réussi
+avant la suspension.
+
+1. Notez les identifiants de la base, de la tâche et de la destination,
+   la rétention, le fuseau et l’expression en cours. Dans Dokploy,
+   **suspendez la tâche sans modifier l’expression**. Évitez les modifications
+   concurrentes. Laissez les transferts en cours se terminer.
+2. Comparez l’historique des exécutions et les clés, tailles et dates des
+   objets S3 avant et après **deux échéances complètes de l’ancien horaire**.
+   Prévoyez le délai de transfert. La rétention peut masquer une nouvelle
+   sauvegarde si vous comptez seulement les objets. Si l’ancienne tâche tourne
+   encore, répétez la suspension avec son expression initiale et recommencez
+   le contrôle.
+3. Modifiez `schedule` dans le manifeste, vérifiez `deploy --dry-run` puis
+   déployez. Pour une tâche suspendue, Epsylon réapplique la pause avec
+   l’ancienne expression et relit son état avant de modifier l’horaire.
+   Il vérifie la configuration obtenue avant de supprimer les doublons.
+   Observez à nouveau deux échéances. Réactivez séparément la tâche dans
+   Dokploy avec la nouvelle expression et vérifiez le prochain envoi planifié.
+4. En cas d’échec, vérifiez les droits de lecture et de modification ainsi
+   que la tâche dans Dokploy avant de réessayer. Gardez l’identifiant
+   enregistré de la base. Évitez de recréer une tâche en cas de réponse ambiguë.
+
+`data.backup.executionWarning` dans `deploy --json` et `status --json` signale
+une suspension déclarée. Un changement d’horaire produit aussi un avertissement
+au déploiement. Epsylon ne peut observer directement ni le planificateur ni
+le bucket. Voir le [test de la 0.8](dogfood/0.8-runbook.md#backup-timers).
 
 ## `status`
+
+Pour contrôler une route qui interroge la base, choisissez un chemin public
+sur le domaine de l’application. Cet exemple refuse les redirections et
+conserve les contrôles du serveur réel et du certificat. Les
+[options de la sonde](deploy.fr.md#status) détaillent le résultat JSON.
+
+```sh
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204 --json
+```
 
 `status`, `--probe`, `--drift` et `--strict` fonctionnent comme dans le
 [guide Coolify](deploy.fr.md#status), avec ces différences :

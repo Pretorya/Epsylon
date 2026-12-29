@@ -4,12 +4,20 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDeploy } from "../src/commands/deploy.js";
 import { MANIFEST_MISSING } from "../src/commands/plan.js";
+import type { ProbeDependencies } from "../src/commands/probe.js";
 import { writeManifestFile } from "../src/manifest/document.js";
 import { coolifyBlock } from "../src/manifest/host.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { buildProgram } from "../src/program.js";
 import { CoolifyTarget } from "../src/targets/coolify/index.js";
 import { DEPLOY_FAILED, DEPLOY_PREREQUISITE } from "../src/targets/errors.js";
+import {
+  diagnosticCases,
+  fakeHealth,
+  healthFlags,
+  invalidHealthOptions,
+  sensitiveLog,
+} from "./deploy-health.js";
 import { coolifyFailure, nestedFailure } from "./fixtures/deployment-failures.js";
 
 const SERVICE = "123e4567-e89b-12d3-a456-426614174000";
@@ -1001,6 +1009,138 @@ describe("epsylon deploy", () => {
     );
   });
 
+  it("uses the remaining budget for the configured path after a single Coolify deploy", async () => {
+    const { fetch, calls } = recordedFetch(happyPath());
+    const health = fakeHealth(503, 204);
+    const result = await deploy(
+      writeProject(sampleManifest()),
+      baseEnv(),
+      fetch,
+      true,
+      healthFlags,
+      health.probe,
+    );
+    expect(result.code, result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout).data).toMatchObject({
+      deploymentUuid: DEPLOYMENT,
+      serviceUuid: SERVICE,
+      wait: {
+        deploymentStatus: "finished",
+        probe: { url: "https://app.example.com/api/ready", status: 204 },
+      },
+      health: {
+        outcome: "ready",
+        attempts: 2,
+        probe: { pointsToServer: true, expectedStatuses: [200, 204], ok: true },
+      },
+    });
+    expect(health.calls).toEqual(
+      [7000, 2000].map((timeout) => ({ hostname: "app.example.com", timeout, path: "/api/ready" })),
+    );
+    expect(calls.filter((c) => c.url.includes("/deploy?uuid="))).toHaveLength(1);
+    expect(calls.some((c) => c.url.includes("/logs") || c.url === "https://app.example.com")).toBe(
+      false,
+    );
+  });
+
+  it.each(diagnosticCases)(
+    "retains Coolify deployment success on HTTP 500 and diagnoses %s",
+    async (log, stage, step) => {
+      const { fetch, calls } = recordedFetch((call) =>
+        call.url.includes("/logs?")
+          ? { status: log === "denied" ? 403 : 200, json: { logs: `${sensitiveLog}\\n${log}` } }
+          : happyPath()(call),
+      );
+      const health = fakeHealth(500);
+      const result = await deploy(
+        writeProject(sampleManifest()),
+        baseEnv(),
+        fetch,
+        true,
+        healthFlags,
+        health.probe,
+      );
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        status: "error",
+        errors: [{ code: "PROBE_FAILED" }],
+        data: {
+          serviceUuid: SERVICE,
+          deploymentUuid: DEPLOYMENT,
+          wait: { deploymentStatus: "finished", probe: { status: 500 } },
+          health: { outcome: "failed", attempts: 2, probe: { https: { status: 500 } } },
+          diagnostic: {
+            stage,
+            evidence: expect.stringContaining("HTTP 500"),
+            nextStep: expect.stringContaining(step),
+            ...(log === "denied" ? { logs: "unavailable" } : {}),
+          },
+        },
+      });
+      expect(result.stdout + result.stderr).not.toMatch(
+        /synthetic-|hunter2|super-secret-token|private-value|postgresql:|APP_SECRET/,
+      );
+      expect(calls.filter((c) => c.url.includes("/logs?")).map((c) => c.url)).toEqual([
+        `https://manifest.example.com/api/v1/applications/${SERVICE}/logs?lines=100&service_name=app`,
+      ]);
+      expect(calls.filter((c) => c.url.includes("/deploy?uuid="))).toHaveLength(1);
+    },
+  );
+
+  it("checks Coolify probe options before writes and never probes a failed deployment", async () => {
+    const { fetch, calls } = recordedFetch((call) =>
+      call.url.endsWith(`/deployments/${DEPLOYMENT}`)
+        ? { json: coolifyFailure }
+        : happyPath()(call),
+    );
+    const cwd = writeProject(sampleManifest());
+    const health = fakeHealth();
+    for (const flags of invalidHealthOptions) {
+      const bad = await deploy(cwd, baseEnv(), fetch, true, flags, health.probe);
+      expect(JSON.parse(bad.stdout).errors[0].code).toBe(DEPLOY_PREREQUISITE);
+      expect(bad.stdout).not.toContain("private");
+    }
+    const port = await deploy(
+      cwd,
+      baseEnv({ COOLIFY_DOMAIN: "app.example.com:8443" }),
+      fetch,
+      true,
+      healthFlags,
+      health.probe,
+    );
+    expect(port.code).toBe(1);
+    expect(calls).toHaveLength(0);
+    const failed = await deploy(cwd, baseEnv(), fetch, true, healthFlags, health.probe);
+    expect(JSON.parse(failed.stdout)).toMatchObject({
+      errors: [{ code: DEPLOY_FAILED }],
+      data: {
+        deploymentUuid: DEPLOYMENT,
+        wait: { deploymentStatus: "failed" },
+        health: { outcome: "not-run" },
+        diagnostic: { stage: "deployment" },
+      },
+    });
+    expect(health.calls).toHaveLength(0);
+  });
+
+  it("keeps a failed legacy URL check separate from a successful deployment in text", async () => {
+    const { fetch } = recordedFetch((call) => {
+      if (call.url === "https://app.example.com")
+        return { status: 500, json: { error: sensitiveLog } };
+      if (call.url.includes("/logs?")) return { json: { logs: `P1001 ${sensitiveLog}` } };
+      return happyPath()(call);
+    });
+    const result = await deploy(writeProject(sampleManifest()), baseEnv(), fetch, false, {
+      wait: true,
+      timeout: "1",
+    });
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain(`Deployment ${DEPLOYMENT} finished`);
+    expect(result.stderr).toContain("Stage: database");
+    expect(result.stderr).toContain("P1001");
+    expect(result.stderr).not.toMatch(/private-value|hunter2|synthetic/);
+  });
+
   it("--wait follows the deployment and probes the public URL", async () => {
     const cwd = writeProject(sampleManifest());
     const { fetch, calls } = recordedFetch(happyPath());
@@ -1242,9 +1382,11 @@ async function deploy(
   fetchImpl: typeof globalThis.fetch,
   json = false,
   extra: Partial<Parameters<typeof runDeploy>[0]> = {},
+  probe?: ProbeDependencies,
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   let stdout = "";
   let stderr = "";
+  let now = 0;
   const code = await runDeploy(
     { cwd, ...(json ? { json: true } : {}), ...extra },
     {
@@ -1255,7 +1397,17 @@ async function deploy(
         stderr += text;
       },
     },
-    { fetch: fetchImpl, env, clock: { now: () => 0, sleep: async () => {} } },
+    {
+      fetch: fetchImpl,
+      env,
+      ...(probe ? { probe } : {}),
+      clock: {
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+        },
+      },
+    },
   );
   return { stdout, stderr, code };
 }

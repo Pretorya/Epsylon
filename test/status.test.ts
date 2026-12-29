@@ -78,7 +78,15 @@ async function status(
   fetchImpl: typeof fetch,
   json = false,
   env = ENV,
-  probeOptions: { probe?: string | boolean; deps?: ProbeDependencies } = {},
+  {
+    deps,
+    ...probeOptions
+  }: {
+    probe?: string | boolean;
+    probePath?: string;
+    expectStatus?: string;
+    deps?: ProbeDependencies;
+  } = {},
 ) {
   let stdout = "";
   let stderr = "";
@@ -86,13 +94,13 @@ async function status(
     {
       cwd,
       ...(json ? { json: true } : {}),
-      ...(probeOptions.probe === undefined ? {} : { probe: probeOptions.probe }),
+      ...probeOptions,
     },
     { writeOut: (text) => (stdout += text), writeErr: (text) => (stderr += text) },
     {
       fetch: fetchImpl,
       env,
-      ...(probeOptions.deps === undefined ? {} : { probe: probeOptions.deps }),
+      ...(deps === undefined ? {} : { probe: deps }),
     },
   );
   return { stdout, stderr, code };
@@ -270,11 +278,179 @@ describe("epsylon status", () => {
       const envelope = JSON.parse(json.stdout);
       expect(envelope.status).toBe("success");
       expect(envelope.data.probe).toMatchObject({
+        path: "/",
+        expectedStatuses: "2xx/3xx",
+        failureReason: null,
+        https: { status: 200 },
         hostname: "app.example.com",
         server: { host: "coolify.example.test", source: "coolify-url" },
         pointsToServer: true,
         ok: true,
       });
+    });
+
+    it.each([
+      [200, "200,204", 0],
+      [307, "200", 1],
+      [307, "200,307", 0],
+      [500, "200,204", 1],
+      [307, undefined, 0],
+    ] as const)(
+      "checks GET on the selected host for HTTP %i with %s",
+      async (actual, codes, exit) => {
+        const { fetch } = fetchWith((url) =>
+          url.endsWith(`/applications/${APP}`)
+            ? {
+                json: {
+                  uuid: APP,
+                  fqdn: "https://app.example.com",
+                  destination: { server: { ip: "203.0.113.7" } },
+                },
+              }
+            : coolify(url),
+        );
+        const requests: unknown[] = [];
+        const deps: ProbeDependencies = {
+          resolve: async () => ["203.0.113.7"],
+          https: async (...args) => {
+            requests.push(args);
+            return { ...READY, status: actual };
+          },
+        };
+        const options = {
+          probe: "shop.example.com",
+          probePath: "/api/health/readiness",
+          ...(codes ? { expectStatus: codes } : {}),
+          deps,
+        };
+        const cwd = project(APP);
+        const result = await status(cwd, fetch, true, ENV, options);
+        expect(requests).toEqual([["shop.example.com", 10000, "/api/health/readiness"]]);
+        expect(result.code).toBe(exit);
+        expect(result.stderr).toBe("");
+        const { data, errors } = JSON.parse(result.stdout);
+        expect(data.probe).toMatchObject({
+          ok: exit === 0,
+          path: options.probePath,
+          expectedStatuses: codes ? codes.split(",").map(Number) : "2xx/3xx",
+          https: { status: actual },
+          failureReason: exit ? expect.stringContaining(`answered HTTP ${actual}`) : null,
+        });
+        const human = await status(cwd, fetch, false, ENV, options);
+        expect(human.code).toBe(exit);
+        expect(human.stdout).toContain(
+          `GET /api/health/readiness (expected ${codes?.replace(",", ", ") ?? "2xx/3xx"})`,
+        );
+        expect(human.stdout).toContain(`HTTPS: HTTP ${actual}`);
+        if (exit) {
+          expect(errors[0].code).toBe(PROBE_FAILED);
+          expect(errors[0].message).toContain(data.probe.failureReason);
+          expect(human.stderr).toContain(data.probe.failureReason);
+        }
+      },
+    );
+
+    it("omits host-supplied credentials, paths and queries in text and JSON", async () => {
+      const { fetch } = fetchWith((url) =>
+        url.endsWith(`/applications/${APP}`)
+          ? {
+              json: {
+                uuid: APP,
+                fqdn: "https://app.example.com/private-value?token=private-value,https://private-value@other.example.com",
+                destination: { server: { ip: "203.0.113.7" } },
+              },
+            }
+          : coolify(url),
+      );
+      const deps = probeDeps({
+        "app.example.com": ["203.0.113.7"],
+        "203.0.113.7": ["203.0.113.7"],
+      });
+      for (const json of [true, false]) {
+        const result = await status(project(APP), fetch, json, ENV, { probe: true, deps });
+        expect(result.code).toBe(0);
+        expect(result.stdout).toContain("app.example.com");
+        expect(result.stdout + result.stderr).not.toContain("private-value");
+      }
+    });
+
+    it("keeps the HTTP diagnosis on a 500 without matching deployment logs", async () => {
+      const { fetch, urls } = fetchWith(coolify);
+      const result = await status(project(APP), fetch, true, ENV, {
+        probe: "other.example.com",
+        deps: {
+          resolve: async () => ["203.0.113.7"],
+          https: async () => ({ ...READY, status: 500 }),
+        },
+      });
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        data: { diagnostic: { stage: "http", evidence: expect.stringContaining("500") } },
+        errors: [{ code: PROBE_FAILED }],
+      });
+      expect(urls.some((url) => url.includes("/logs"))).toBe(false);
+    });
+
+    it("reports a timed out probe without inventing an HTTP status", async () => {
+      const { fetch } = fetchWith(coolify);
+      const result = await status(project(APP), fetch, true, ENV, {
+        probe: true,
+        probePath: "/ready",
+        expectStatus: "204",
+        deps: {
+          resolve: async () => ["203.0.113.7"],
+          https: async () => ({ error: "no answer within 10 s" }),
+        },
+      });
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        data: {
+          probe: {
+            ok: false,
+            path: "/ready",
+            expectedStatuses: [204],
+            https: { error: "no answer within 10 s" },
+            failureReason: expect.stringContaining("no answer within 10 s"),
+          },
+        },
+        errors: [{ code: PROBE_FAILED }],
+      });
+    });
+
+    it("rejects unsafe targets and invalid options before host access without reflecting input", async () => {
+      const { fetch, urls } = fetchWith(coolify);
+      const cwd = project(APP);
+      for (const options of [
+        { probePath: "/ready" },
+        { expectStatus: "200" },
+        { probe: "https://user:private-value@app.example.com" },
+        { probe: "//private-value.invalid" },
+        { probe: "app.example.com/private-value" },
+        ...[
+          "",
+          "api/ready",
+          "https://private-value.invalid",
+          "//private-value.invalid",
+          "/\\private-value",
+          "/%2fprivate-value",
+          "/a/../private-value",
+          "/a/./b",
+          "/a?token=private-value",
+          "/a#private-value",
+          "/a\r\nHost: private-value",
+          "/has space",
+          "/a\n",
+          `/${"a".repeat(2048)}`,
+        ].map((probePath) => ({ probe: true, probePath })),
+        ...["", "200,", "2xx", "0xC8", "199", "600", "200.0", "200,private-value", "200\n"].map(
+          (expectStatus) => ({ probe: true, expectStatus }),
+        ),
+      ]) {
+        const result = await status(cwd, fetch, true, ENV, options);
+        expect(result.code).toBe(1);
+        expect(JSON.parse(result.stdout).errors[0].code).toBe(DEPLOY_PREREQUISITE);
+        expect(result.stdout + result.stderr).not.toContain("private-value");
+      }
+      expect(urls).toEqual([]);
     });
 
     it("uses the server address Coolify reports, and exits 1 with PROBE_FAILED when not ready", async () => {

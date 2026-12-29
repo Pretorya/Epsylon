@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -45,6 +45,7 @@ describe("probeHostname", () => {
       "  DNS: 203.0.113.7",
       "  Server (Coolify URL host coolify.example.com): 203.0.113.7",
       "  Points to the server: yes",
+      "  GET / (expected 2xx/3xx)",
       "  HTTPS: HTTP 200",
       "  Certificate: valid, issued by Let's Encrypt R11, expires 2027-03-01T00:00:00.000Z",
     ]);
@@ -71,6 +72,30 @@ describe("probeHostname", () => {
     );
     expect(none.pointsToServer).toBe(false);
     expect(describeProbe(none, "Coolify")[1]).toBe("  DNS: no A or AAAA record");
+  });
+
+  it("still requires a trusted certificate and correct placement for an explicitly accepted status", async () => {
+    const result = await probeHostname(
+      "shop.example.com",
+      { host: "server", source: "server" },
+      fakes(
+        { "shop.example.com": ["203.0.113.1"], server: ["203.0.113.2"] },
+        {
+          status: 307,
+          certificate: {
+            issuer: null,
+            validTo: null,
+            valid: false,
+            error: "SELF_SIGNED_CERT_IN_CHAIN",
+          },
+        },
+      ),
+      { path: "/ready", expectedStatuses: [307] },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.failureReason).toContain("resolves to");
+    expect(result.failureReason).toContain("SELF_SIGNED_CERT_IN_CHAIN");
+    expect(result.failureReason).not.toContain("answered HTTP");
   });
 
   it("is not ready on an untrusted certificate, an error status or no HTTPS answer", async () => {
@@ -148,11 +173,17 @@ describe("real DNS and HTTPS", () => {
         ],
         { stdio: "ignore" },
       );
+      const paths: (string | undefined)[] = [];
       const server = createServer(
         { key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "cert.pem")) },
-        (_req, res) => {
-          res.writeHead(301, { location: "/home" });
-          res.end();
+        (req, res) => {
+          paths.push(req.url);
+          if (req.url === "/silent") return;
+          res.writeHead(301, {
+            location: "/home?token=private-value",
+            "set-cookie": "private-value",
+          });
+          res.end("private-value");
         },
       );
       await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -167,8 +198,16 @@ describe("real DNS and HTTPS", () => {
           expect(result.certificate.error).toContain("SELF_SIGNED");
           expect(result.certificate.validTo).toMatch(/^\d{4}-\d{2}-\d{2}T/);
         }
+        const health = await probeHttps("localhost", 5000, port, "/api/ready");
+        expect(health).toMatchObject({ status: 301 });
+        expect(JSON.stringify(health)).not.toContain("private-value");
+        expect(paths).toEqual(["/", "/api/ready"]);
+        await expect(probeHttps("localhost", 100, port, "/silent")).resolves.toEqual({
+          error: "no answer within 0.1 s",
+        });
       } finally {
         await new Promise((done) => server.close(done));
+        rmSync(dir, { recursive: true, force: true });
       }
       const refused = await probeHttps("localhost", 5_000, port);
       expect(refused).toHaveProperty("error");

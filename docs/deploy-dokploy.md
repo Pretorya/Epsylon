@@ -9,11 +9,13 @@ reports technical gaps only.
 
 ## What is supported
 
-Epsylon 0.7 supports local deployment on self-hosted Dokploy and
+Epsylon 0.8 supports local deployment on self-hosted Dokploy and
 deployment to an existing server on self-hosted Dokploy or Dokploy Cloud.
-We tested v0.31.12 locally and over SSH, and Cloud v0.32.0 on a dedicated
-VPS. The [release rehearsal](dogfood/0.7-runbook.md) records each mode
-separately. For an existing local app, [keep your IDs](release/0.7.0.md#upgrade-from-05-or-06)
+See the [0.8 rehearsal](dogfood/0.8-runbook.md) for versions, placement
+and verification limits per host. The [0.7 rehearsal](dogfood/0.7-runbook.md)
+records the earlier Cloud v0.32.0 tests. See the [Cloud v0.32.1 timer checks](dogfood/0.8-runbook.md#cloud-timer-observations)
+for the separate pause and schedule edit procedure. For an existing local
+app, [keep your IDs](release/upgrade-0.8.md)
 and leave `serverId` unset. Changing it does not move your data.
 
 Swarm stacks are not supported. Epsylon does not move an application from
@@ -100,6 +102,25 @@ SQL and migration history before retrying. When logs are unavailable or
 ambiguous, open **Deployments** on the web or migration Compose application
 and match the reported deployment ID. See also the [Coolify guide](deploy.md#diagnose-a-failed-deployment)
 for lockfile, Prisma Client and missing variable examples.
+
+### Verify application health
+
+```sh
+epsylon deploy --wait --probe --probe-path /api/health/readiness --expect-status 200,204
+```
+
+The check uses the new web Compose ID and the live workload server,
+including on Dokploy Cloud. It runs only after a successful deployment
+and shares the remaining wait budget. A deployment failure returns
+`DEPLOY_FAILED`. A failed check returns `PROBE_FAILED` and preserves
+the IDs and finished state. Both exit 1. Check `data.health` for pending
+DNS or TLS and `data.diagnostic` for the stage, evidence and next step.
+
+After a 5xx the optional `deployment.readLogs` read targets this deployment
+ID. These logs may cover only the build. Check the live container for
+runtime errors, especially Prisma `P1001` and missing variables. Restricted
+log access never replaces the initial failure. See the [health workflow](deploy.md#verify-the-application-after-deployment)
+for retry limits, troubleshooting and verification without redeploying.
 
 ## Server selection
 
@@ -333,15 +354,44 @@ container. Do not attach jobs to the migration worker or control plane.
    job status alone proves neither delivery nor recoverability. Test a restore
    separately. Do not log headers, connection strings or destination credentials.
 
-On Dokploy Cloud v0.32.0, pause a backup **before** changing its schedule.
-Keep the running expression when pausing, then check the next two expected
-run times in the job history and bucket. In the 0.7 rehearsal, changing
-the expression and disabling the backup in one request left the old job
-running despite `enabled: false`. If this happens, submit the pause again
-with the old expression. Verify that uploads stop before editing the schedule
-or removing test resources.
+### Changing a backup schedule safely
+
+On Dokploy Cloud v0.32.0 a combined pause and schedule change left the old
+timer running despite `enabled: false`. Treat the enabled flag as reported
+configuration on Cloud and self-hosted instances. `status` shows the most
+recent run separately. A paused job can have a successful last run.
+
+1. Record the Postgres, job and destination IDs, retention, time zone and
+   old expression. In Dokploy, **pause with the running expression unchanged**.
+   Avoid concurrent edits. Allow any in-flight backup to finish.
+2. Compare the job history and the S3 keys, sizes and modification times
+   before and after **two full intervals of the old schedule**. Include
+   upload time. A new run or object needs investigation even if the object
+   count stays constant under retention. If the old timer is still active,
+   submit the pause again with its original expression and repeat the check.
+3. Edit `schedule` in the manifest, review `deploy --dry-run` and deploy.
+   For a paused job Epsylon reasserts the old pause and reads it back
+   before changing the expression. It checks the resulting configuration
+   before deleting duplicates. Check both intervals again. Resume separately
+   in Dokploy with the new expression and confirm a scheduled upload.
+4. If verification fails, check read and update permissions and the same job
+   in Dokploy before retrying. Keep the saved database ID. Never create
+   a replacement to resolve an uncertain response.
+
+`data.backup.executionWarning` in `deploy --json` and `status --json` flags
+a reported pause. A schedule edit also produces a warning in the deployment
+result. Epsylon cannot observe the scheduler or bucket directly. See the
+[0.8 rehearsal](dogfood/0.8-runbook.md#backup-timers) for a short live check.
 
 ## `status`
+
+For a database-backed health check, use a public path on the application
+domain. This example rejects redirects and keeps the live server and TLS
+checks. See the [probe options](deploy.md#status) for the JSON fields.
+
+```sh
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204 --json
+```
 
 `status`, `--probe`, `--drift` and `--strict` work as in the
 [Coolify guide](deploy.md#status), with these differences:

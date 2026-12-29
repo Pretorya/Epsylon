@@ -1,9 +1,11 @@
 import { isFunction, matchesPattern, type Node, traverse } from "@babel/types";
+import { type DatabaseQuery, queryDetector } from "./database-queries.js";
 import { parseSource } from "./javascript.js";
 import { BUILD, scriptChain } from "./package-scripts.js";
 
 type Evidence = {
   source: string;
+  queryPhase?: DatabaseQuery["phase"];
   reason: string;
   confidence: "confirmed" | "possible";
 };
@@ -36,7 +38,7 @@ export function buildScripts(cwd: string, inputs: BuildInputs) {
         if (name)
           record(inputs, name, {
             source: `package.json scripts.${script}`,
-            reason: "build script",
+            reason: required ? "build validation" : "build script",
             confidence: required ? "confirmed" : "possible",
           });
       }
@@ -143,15 +145,18 @@ export function inspectSource(
   script: boolean,
   application: boolean,
   inputs: BuildInputs,
+  queries: DatabaseQuery[],
   reference: (name: string, fallback: boolean) => void,
-): string | undefined {
-  const page = /^(?:src\/)?app\/(?:.*\/)?(?:page|layout)\.[jt]sx?$/.test(path);
+): void {
+  const route =
+    application &&
+    /^(?:src\/)?(?:app\/(?:.*\/)?(?:page|layout|route)|pages\/.+)\.[jt]sx?$/.test(path);
   const config = /^next\.config\.[cm]?[jt]s$/.test(path);
   const validation = /(?:^|\/)(?:env|check-env|validate-env)(?:\.[\w-]+)?\.[cm]?[jt]sx?$/.test(
     path,
   );
-  if (!script && !validation && !text.includes(".env") && !(page && text.includes("prisma.")))
-    return;
+  const candidate = (route || config || script) && /\b(?:prisma|db|pool|client)\s*\./.test(text);
+  if (!script && !validation && !text.includes(".env") && !candidate) return;
   const ast = parseSource(path, text);
   if (!ast) {
     // Unsupported syntax should not break the existing inventory.
@@ -162,10 +167,7 @@ export function inspectSource(
     }
     return;
   }
-  const dynamic = /\bdynamic\s*=\s*['"]force-dynamic['"]|\b(?:unstable_noStore|noStore)\s*\(/.test(
-    text,
-  );
-  let query: string | undefined;
+  const query = candidate ? queryDetector(ast.program, path, script || config, queries) : undefined;
   traverse(ast, (node, ancestors) => {
     if (
       node.type === "CallExpression" &&
@@ -186,17 +188,8 @@ export function inspectSource(
           record(inputs, arg.value, { source, reason: "build validation", confidence: "possible" });
       }
     }
-    if (
-      page &&
-      !dynamic &&
-      (!path.includes("[") || text.includes("generateStaticParams")) &&
-      node.type === "CallExpression" &&
-      node.callee.type === "MemberExpression" &&
-      node.callee.object.type === "MemberExpression" &&
-      node.callee.object.object.type === "Identifier" &&
-      node.callee.object.object.name === "prisma"
-    )
-      query ??= source;
+    if (node.type === "CallExpression" || node.type === "TaggedTemplateExpression")
+      query?.(node, ancestors, source);
     const name = readName(node);
     if (!name) return;
     const parent = ancestors.at(-1)?.node;
@@ -212,7 +205,7 @@ export function inspectSource(
       /^(?:src\/)?(?:app|pages)\//.test(path) && ancestors.some((a) => staticFunction(a.node));
     let reason: string;
     if (script) reason = guard ? "build validation" : "build script";
-    else if (config && topLevel) reason = "Next.js configuration";
+    else if (config && topLevel) reason = guard ? "build validation" : "Next.js configuration";
     else if (staticHook) reason = "Next.js static rendering";
     else if (topLevel && (guard || validation)) reason = "module-level validation";
     else if (name.startsWith("NEXT_PUBLIC_")) reason = "Next.js public variable";
@@ -220,5 +213,4 @@ export function inspectSource(
     const confirmed = (script || config) && guard && ancestors.at(-3)?.node.type === "Program";
     record(inputs, name, { source, reason, confidence: confirmed ? "confirmed" : "possible" });
   });
-  return query;
 }

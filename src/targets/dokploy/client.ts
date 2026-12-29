@@ -1,7 +1,13 @@
 import { imageMajor } from "../../manifest/postgres.js";
 import { dokployIdSchema } from "../../manifest/schema.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
-import { failureHint, networkReason } from "../failures.js";
+import {
+  type Diagnostic,
+  diagnoseLogs,
+  failureHint,
+  networkReason,
+  startupDiagnostic,
+} from "../failures.js";
 import { dokployApiRoot } from "./inputs.js";
 
 /** An environment of a project: where an application is created. */
@@ -382,15 +388,34 @@ export class DokployClient {
     return parseDeployments(await this.get("deployment.allByCompose", { composeId }));
   }
 
-  async deploymentHint(deploymentId: string): Promise<string> {
+  async deploymentDiagnostic(
+    deploymentId: string,
+    startup = false,
+    timeoutMs = 5000,
+  ): Promise<Diagnostic | undefined> {
     try {
       // One bounded, optional read. Never retry diagnostics or recheck authentication.
       const procedure = "deployment.readLogs";
       const query = new URLSearchParams({ deploymentId, tail: "100" });
-      return failureHint(await this.sendOnce("GET", procedure, `${procedure}?${query}`));
+      const logs = await this.sendOnce(
+        "GET",
+        procedure,
+        `${procedure}?${query}`,
+        undefined,
+        timeoutMs,
+      );
+      if (!logs) return undefined;
+      if (startup) return startupDiagnostic(logs);
+      return (
+        diagnoseLogs(logs) ?? {
+          stage: "deployment",
+          evidence: "Dokploy reported a failed deployment.",
+          logs: "inconclusive",
+          nextStep: "Inspect the first failing step in the deployment logs.",
+        }
+      );
     } catch {
-      // Older versions or restricted keys may not expose deployment logs.
-      return "";
+      return undefined;
     }
   }
 
@@ -493,13 +518,16 @@ export class DokployClient {
     procedure: string,
     path: string,
     body?: Record<string, unknown>,
+    logTimeout = 5000,
   ): Promise<unknown> {
     let response: Response;
     let answer: string;
     try {
       response = await this.fetchImpl(`${this.apiRoot}/${path}`, {
         method,
-        ...(procedure === "deployment.readLogs" ? { signal: AbortSignal.timeout(5000) } : {}),
+        ...(procedure === "deployment.readLogs"
+          ? { signal: AbortSignal.timeout(logTimeout), redirect: "error" as const }
+          : {}),
         headers: {
           Accept: "application/json",
           "x-api-key": this.apiKey,
@@ -677,17 +705,27 @@ function parsePostgres(
           : null
         : jobList(body.backups, "backupId", { postgresId: id }).map(({ id: backupId, entry }) => {
             const destinationId = text(entry.destinationId);
-            if (!destinationId)
-              throw new DeployFailedError("Dokploy returned an incomplete backup list.");
+            const schedule = text(entry.schedule);
+            const database = text(entry.database);
+            if (
+              !destinationId ||
+              typeof entry.enabled !== "boolean" ||
+              !schedule ||
+              typeof entry.prefix !== "string" ||
+              !database
+            )
+              throw new DeployFailedError(
+                "Dokploy returned an incomplete backup list. Check backup read permissions and the schedule in Dokploy before retrying.",
+              );
             return {
               id: backupId,
               destinationId,
-              schedule: text(entry.schedule) ?? "",
-              enabled: entry.enabled === true,
+              schedule,
+              enabled: entry.enabled,
               keepLatestCount:
                 typeof entry.keepLatestCount === "number" ? entry.keepLatestCount : null,
-              database: text(entry.database) ?? "",
-              prefix: text(entry.prefix) ?? "",
+              database,
+              prefix: entry.prefix,
               serviceName: text(entry.serviceName),
               metadata: entry.metadata ?? null,
             };

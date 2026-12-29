@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { isPostgresUrl } from "../manifest/environment.js";
 import { type BuildInputs, buildScripts, inspectSource } from "./build-inputs.js";
+import type { DatabaseQuery } from "./database-queries.js";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const EXAMPLE_FILES = [".env.example", ".env.local.example"] as const;
@@ -10,6 +11,7 @@ const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
 
 export interface EnvUsage {
   buildInputs: BuildInputs;
+  databaseQueries: DatabaseQuery[];
   /** Names from example files or Prisma configuration. Values are discarded. */
   declared: ReadonlySet<string>;
   /** Names read in source through `process.env` or `import.meta.env`. */
@@ -44,7 +46,7 @@ export function scanEnv(cwd: string): EnvUsage {
   const application = new Set<string>();
   const buildInputs: BuildInputs = new Map();
   const scripts = buildScripts(cwd, buildInputs);
-  let query: string | undefined;
+  const databaseQueries: DatabaseQuery[] = [];
   let prismaAccelerate = false;
   const databaseProviders = new Set<string>();
   for (const file of listSourceFiles(cwd)) {
@@ -71,7 +73,7 @@ export function scanEnv(cwd: string): EnvUsage {
     if (!tooling && /['"]@prisma\/extension-accelerate['"]|\bwithAccelerate\s*\(/.test(text)) {
       prismaAccelerate = true;
     }
-    const found = inspectSource(path, text, script, !tooling, buildInputs, (name, fallback) => {
+    inspectSource(path, text, script, !tooling, buildInputs, databaseQueries, (name, fallback) => {
       referenced.add(name);
       if (!tooling && !fallback) application.add(name);
       else if (
@@ -81,7 +83,6 @@ export function scanEnv(cwd: string): EnvUsage {
       )
         declared.add(name);
     });
-    query ??= found;
   }
 
   // Prisma can be the only consumer of a direct URL.
@@ -107,22 +108,32 @@ export function scanEnv(cwd: string): EnvUsage {
       }
     }
   }
+  const query = databaseQueries.find((q) => q.phase === "prerender" || q.phase === "build-query");
   if (
     query &&
     (application.has("DATABASE_URL") || declared.has("DATABASE_URL")) &&
     !buildInputs.has("DATABASE_URL")
   ) {
     buildInputs.set("DATABASE_URL", {
-      source: query,
-      reason: "Prisma query during possible prerendering",
+      source: query.source,
+      reason: query.evidence,
+      queryPhase: query.phase,
       confidence: "possible",
     });
   }
-  return { declared, referenced, application, prismaAccelerate, databaseProviders, buildInputs };
+  return {
+    declared,
+    referenced,
+    application,
+    prismaAccelerate,
+    databaseProviders,
+    buildInputs,
+    databaseQueries,
+  };
 }
 
 /** Keep quoted URLs intact when removing examples in comments. */
-function withoutComments(text: string): string {
+export function withoutComments(text: string): string {
   return text.replace(
     /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
     (token) => (token.startsWith("/") ? " " : token),

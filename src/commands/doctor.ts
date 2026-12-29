@@ -3,16 +3,21 @@ import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import { hasCompose, localExecutable } from "../detectors/local-tools.js";
 import { migrationMessage, migrationRisks } from "../detectors/migrations.js";
+import { inspectNextConfig } from "../detectors/next-config.js";
+import { prismaPackages } from "../detectors/prisma.js";
+import { assessPrisma, prismaImages } from "../detectors/prisma-compatibility.js";
 import { UnsupportedStackError, workspaceApps } from "../detectors/stack.js";
 import { acceptsNodeVersion } from "../detectors/toolchain.js";
 import { workspaceRoot } from "../detectors/workspace.js";
+import { nodeImage } from "../generators/docker.js";
 import type { ProgramIO } from "../io.js";
 import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { EXIT_ERROR, EXIT_SUCCESS, type JsonObject, writeJsonEnvelope } from "../output/json.js";
-import { buildDiagnostics, buildMessages } from "./build-inputs.js";
+import { buildDiagnostics, buildMessages, databaseAccess } from "./build-inputs.js";
 import { buildManifest, detectionWarnings } from "./init.js";
 import { installDiagnostics } from "./install.js";
+import { nextConfigMessage } from "./next-config.js";
 import { stepByName } from "./steps.js";
 
 type Options = { cwd?: string; json?: boolean };
@@ -108,7 +113,7 @@ export function runDoctor(options: Options, io: ProgramIO): number {
         : "Cannot inspect this project. Check directory access, package.json and workspace configuration.";
     add("project", "error", "init", `${reason} Run epsylon doctor --cwd <Next.js app>.`);
   }
-  for (const id of ["package-manager", "lockfile", "build-inputs", "migrations"]) {
+  for (const id of ["package-manager", "lockfile", "build-inputs", "migrations", "next-config"]) {
     if (!checks.some((check) => check.id === id))
       add(id, "skipped", "project analysis", "Resolve the project error and rerun epsylon doctor.");
   }
@@ -223,12 +228,46 @@ function inspectProject(
       `Cannot verify resolutions statically. In a clean copy run ${tool.check} at the ${tool.root}.`,
     );
 
+  const { config, findings } = inspectNextConfig(cwd);
+  data.nextConfig = { file: config.file, findings };
+  const safe = findings.every((f) => f.state === "compatible" || f.state === "missing");
+  for (const finding of findings) {
+    const { state } = finding;
+    const status = state === "compatible" ? "pass" : state === "incompatible" ? "error" : "warning";
+    const hint =
+      safe && state === "missing"
+        ? " Preview with epsylon init --fix-next in the app directory."
+        : "";
+    add("next-config", status, "image build", nextConfigMessage(config.file, finding) + hint);
+  }
+
+  const packages = prismaPackages(cwd, tools, tool.lockfile);
+  if (packages.length) {
+    const images = prismaImages(cwd, nodeImage(manifest.stack));
+    const findings = packages.map((pkg) => assessPrisma(pkg, images));
+    data.prisma = { images, findings };
+    for (const finding of findings)
+      add("prisma-engine", finding.status, "image build and runtime", finding.message);
+  }
+
   const inputs = buildDiagnostics(buildInputs, manifest);
   if (inputs.length) data.buildInputs = inputs;
   for (const message of buildMessages(inputs))
     add("build-inputs", "warning", "image build", message);
   if (!inputs.length) add("build-inputs", "pass", "image build", "No build inputs detected.");
   const risks = migrationRisks(cwd);
+  const access = databaseAccess(inputs, detected.databaseQueries, risks);
+  if (access.length) data.databaseAccess = access;
+  for (const finding of access) {
+    // Existing build-input and migration checks already render these locations.
+    if (["migration", "validation", "build-input"].includes(finding.phase)) continue;
+    add(
+      "database-access",
+      finding.phase === "runtime" ? "pass" : "warning",
+      finding.phase,
+      `${finding.source} (${finding.confidence}): ${finding.evidence}. ${finding.action}`,
+    );
+  }
   if (risks.length) data.migrationRisks = risks;
   for (const risk of risks) add("migrations", "error", "plan", migrationMessage(risk));
   if (!risks.length)

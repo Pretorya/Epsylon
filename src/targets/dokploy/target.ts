@@ -69,7 +69,7 @@ import {
   requireApiKey,
   requireGitSource,
 } from "./inputs.js";
-import { inspectPlacement } from "./inspection.js";
+import { inspectPlacement, workloadAddress } from "./inspection.js";
 import { creationFields, resolvePlacement, verifyPlacement } from "./placement.js";
 
 export interface DokployTargetOptions {
@@ -184,9 +184,11 @@ export class DokployTarget implements Target {
         detail: "Dokploy omitted the backup list. Check backup read permissions before deploying.",
       });
     } else if (backup) {
+      const jobs = backupPlan(database, backup);
+      if (jobs.executionWarning) warnings.push(jobs.executionWarning);
       changes.push(
         ...backupChanges(
-          backupPlan(database, backup),
+          jobs,
           `${backup.destinationId} (${backup.schedule}, keep ${backup.keepLast})`,
         ),
         {
@@ -271,11 +273,40 @@ export class DokployTarget implements Target {
     }
     const status = knownStatus(deployment);
     if (status !== "failed") return { status };
-    return { status, hint: await client.deploymentHint(deploymentId) };
+    return {
+      status,
+      readDiagnostic: (ms) => client.deploymentDiagnostic(deploymentId, false, ms),
+      diagnostic: {
+        stage: "deployment",
+        evidence: "Dokploy reported a failed deployment.",
+        nextStep: "Check deployment.readLogs access and open this deployment in Dokploy.",
+        logs: "unavailable",
+      },
+    };
   }
 
-  async serverHost(input: TargetDeployInput): Promise<ServerHost> {
-    return (this.observations.get(input) ?? (await this.observe(input, true))).server;
+  async startupDiagnostic(
+    input: TargetDeployInput,
+    _applicationId: string,
+    deploymentId: string,
+    timeoutMs: number,
+  ) {
+    return this.clientFor(input).deploymentDiagnostic(deploymentId, true, timeoutMs);
+  }
+
+  async serverHost(input: TargetDeployInput, applicationId: string): Promise<ServerHost> {
+    const snapshot = this.observations.get(input);
+    if (snapshot?.application.id === applicationId) return snapshot.server;
+    // On first deploy the original manifest has no Compose ID yet.
+    const client = this.clientFor(input);
+    const app = await client.findCompose(applicationId);
+    if (app?.id !== applicationId || app.serverId === undefined)
+      return {
+        host: "",
+        source: "unavailable",
+        note: "Check the Compose ID and server read access.",
+      };
+    return workloadAddress(client, app.serverId);
   }
 
   async cronTasks(input: TargetDeployInput, applicationId: string): Promise<CronTaskStatus[]> {
@@ -529,7 +560,7 @@ export class DokployTarget implements Target {
     await client.deployCompose(id, title);
     const requested = input.deploymentIdTimeoutSeconds ?? DEPLOYMENT_ID_TIMEOUT_SECONDS;
     const timeout =
-      input.manifest.database.migrations && input.migration
+      (input.manifest.database.migrations || input.verifyHealth) && input.migration
         ? Math.min(
             requested,
             Math.max(0, (input.migration.deadline - input.migration.clock.now()) / 1000),
@@ -574,7 +605,7 @@ export class DokployTarget implements Target {
       if (this.clock.now() >= deadline) {
         return null;
       }
-      await this.clock.sleep(DEPLOYMENT_ID_POLL_MS);
+      await this.clock.sleep(Math.min(DEPLOYMENT_ID_POLL_MS, deadline - this.clock.now()));
     }
   }
 

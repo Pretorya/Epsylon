@@ -42,6 +42,8 @@ describe("epsylon", () => {
       "--force",
       "--update",
       "--dry-run",
+      "--fix-next",
+      "--apply",
       "--target",
       "--cwd",
     ]);
@@ -52,11 +54,22 @@ describe("epsylon", () => {
       "--cwd",
       "--dry-run",
       "--wait",
+      "--probe",
+      "--probe-path",
+      "--expect-status",
       "--take-over-domain",
       "--env-file",
       "--create-database",
       "--timeout",
     ]);
-    expect(flags("status")).toEqual(["--json", "--cwd", "--probe", "--drift", "--strict"]);
+    expect(flags("status")).toEqual([
+      "--json",
+      "--cwd",
+      "--probe",
+      "--probe-path",
+      "--expect-status",
+      "--drift",
+      "--strict",
+    ]);
   });
 });

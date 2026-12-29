@@ -1,6 +1,6 @@
 import { imageMajor } from "../../manifest/postgres.js";
 import { DeployFailedError, DeployPrerequisiteError } from "../errors.js";
-import { failureHint, networkReason } from "../failures.js";
+import { diagnoseLogs, failureHint, networkReason, startupDiagnostic } from "../failures.js";
 import { directUrlFallbacks } from "../inputs.js";
 import { coolifyApiRoot } from "./inputs.js";
 
@@ -435,6 +435,19 @@ export class CoolifyClient {
     await this.send("DELETE", `${applicationPath(applicationUuid)}?${query}`);
   }
 
+  async startupDiagnostic(applicationId: string, serviceName: string, timeoutMs: number) {
+    const query = new URLSearchParams({ lines: "100", service_name: serviceName });
+    const body = await this.sendOnce(
+      "GET",
+      `${applicationPath(applicationId)}/logs?${query}`,
+      undefined,
+      timeoutMs,
+    );
+    const logs = isRecord(body) ? body.logs : body;
+    if (!logs) return undefined;
+    return startupDiagnostic(logs);
+  }
+
   /** `GET /api/v1/deployments/{uuid}`: the deployment's `status`. */
   async deploymentStatus(deploymentUuid: string) {
     const body = await this.send("GET", `/deployments/${encodeURIComponent(deploymentUuid)}`);
@@ -443,7 +456,16 @@ export class CoolifyClient {
     }
     return {
       status: body.status,
-      hint: body.status === "failed" ? failureHint([body.error, body.message, body.logs]) : "",
+      ...(body.status === "failed"
+        ? {
+            diagnostic: diagnoseLogs([body.error, body.message, body.logs]) ?? {
+              stage: "deployment" as const,
+              evidence: "The host reported a failed deployment.",
+              nextStep: "Inspect the failed deployment and the first failing build step.",
+              logs: body.logs ? ("inconclusive" as const) : ("unavailable" as const),
+            },
+          }
+        : {}),
     };
   }
 
@@ -570,7 +592,12 @@ export class CoolifyClient {
     }
   }
 
-  private async sendOnce(method: string, path: string, body?: unknown): Promise<unknown> {
+  private async sendOnce(
+    method: string,
+    path: string,
+    body?: unknown,
+    logTimeout?: number,
+  ): Promise<unknown> {
     const headers: Record<string, string> = {
       Accept: "application/json",
       Authorization: `Bearer ${this.token}`,
@@ -583,6 +610,9 @@ export class CoolifyClient {
     try {
       response = await this.fetchImpl(`${this.apiRoot}${path}`, {
         method,
+        ...(logTimeout
+          ? { signal: AbortSignal.timeout(logTimeout), redirect: "error" as const }
+          : {}),
         headers,
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });

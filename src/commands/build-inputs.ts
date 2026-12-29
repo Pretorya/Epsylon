@@ -1,4 +1,6 @@
 import type { BuildInputs } from "../detectors/build-inputs.js";
+import type { DatabaseQuery } from "../detectors/database-queries.js";
+import type { MigrationRisk } from "../detectors/migrations.js";
 import { kvUrlNames } from "../generators/docker.js";
 import { isPlatformVariable, isPostgresUrl } from "../manifest/environment.js";
 import { HOST_CREDENTIAL_VARIABLES } from "../manifest/host.js";
@@ -40,9 +42,10 @@ export function buildDiagnostics(inputs: BuildInputs, manifest: ManifestV1) {
         ? "Supply the opted-in build secret on every deploy."
         : "Server variables default to runtime only. If needed, set build: true and supply the secret with deploy --env-file. Never use a public argument.";
     }
-    if (isPostgresUrl(name))
+    if (evidence.queryPhase) action += ` ${queryActions[evidence.queryPhase]}`;
+    else if (isPostgresUrl(name))
       action +=
-        " A URL alone cannot make a database reachable during prerendering. Move queries to request time or use an isolated database reachable from the builder.";
+        " Check the variable before testing network access. A URL alone cannot make the database reachable.";
     return [{ name, kind, ...evidence, action: declare + action }];
   });
 }
@@ -57,4 +60,45 @@ export function buildMessages(inputs: ReturnType<typeof buildDiagnostics>) {
     groups.set(input.action, list);
   }
   return Array.from(groups, ([action, names]) => `Build inputs: ${names.join(", ")}. ${action}`);
+}
+
+const queryActions = {
+  prerender:
+    "Move the query to request time if the page needs live data. For static output, use an isolated database reachable from the builder. A URL alone cannot establish connectivity.",
+  "build-query":
+    "Move the read out of the build or module initialization. If required for generation, use an isolated database reachable from the builder.",
+  runtime: "Keep credentials at runtime. Check database connectivity from the running app.",
+  uncertain:
+    "Trace callers and check the route rendering mode before granting database access to a build.",
+};
+
+/** Keep query locations even if another check already accounts for the URL. */
+export function databaseAccess(
+  inputs: ReturnType<typeof buildDiagnostics>,
+  queries: DatabaseQuery[],
+  risks: MigrationRisk[],
+) {
+  const validations = inputs.filter((i) => isPostgresUrl(i.name) && !i.queryPhase);
+  return [
+    ...validations.map((i) => ({
+      source: i.source,
+      phase: ["build validation", "module-level validation", "environment schema"].includes(
+        i.reason,
+      )
+        ? "validation"
+        : "build-input",
+      evidence: `${i.name} (${i.reason})`,
+      confidence: i.confidence,
+      action:
+        "Check the variable name and validation guard first. A variable check alone does not establish a database connection.",
+    })),
+    ...queries.map((q) => ({ ...q, confidence: "possible", action: queryActions[q.phase] })),
+    ...risks.map((r) => ({
+      source: r.path,
+      phase: "migration",
+      evidence: `${r.kind} migration hook`,
+      confidence: r.kind === "direct" ? "confirmed" : "possible",
+      action: r.action,
+    })),
+  ];
 }

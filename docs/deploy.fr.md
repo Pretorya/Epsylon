@@ -17,10 +17,13 @@ epsylon --help
 Depuis ce dépôt, `pnpm install && pnpm build` puis `node dist/cli.js`, ou
 `pnpm dev`, lancent les mêmes commandes.
 
-Si vous passez de la 0.5 ou de la 0.6 à la 0.7, conservez les identifiants
-de l’application et de la base. Suivez les [étapes de mise à niveau](release/0.7.0.md#upgrade-from-05-or-06)
-avant de régénérer les fichiers. Même si le build précédent a réussi, `plan`
-peut désormais bloquer une migration appelée indirectement par un script.
+Pour passer de la 0.5, 0.6 ou 0.7 à la 0.8, suivez le
+[guide de mise à niveau et sa matrice de compatibilité](release/upgrade-0.8.fr.md).
+
+La [répétition de la 0.8](dogfood/0.8-runbook.md) utilise une route Prisma
+qui exige 42 lignes à la révision attendue. Si une migration échoue,
+vérifiez d’abord son historique et l’identifiant du déploiement. L’ancienne
+application peut encore répondre 200. Une sonde ne relance aucun déploiement.
 
 ## Diagnostic local
 
@@ -58,6 +61,107 @@ Tout résultat `error` entraîne le code de sortie **1** et figure dans
 contrôles ignorés. Un diagnostic réussi ne garantit pas la réussite du build
 ou du déploiement.
 
+### Mode standalone de Next.js
+
+Le Dockerfile copie `.next/standalone`. Le contrôle `next-config` analyse
+`next.config.js`, `.mjs`, `.ts` ou `.mts` dans l’application choisie sans importer le
+fichier. Dans `doctor --json`, `data.nextConfig.file` et `findings` indiquent
+le réglage, son état, les indices et la correction proposée. Un réglage
+compatible passe le contrôle. Une option absente ou indéterminée produit
+un avertissement. Une incompatibilité avérée, par exemple un export statique ou un `distDir` personnalisé,
+produit une erreur. Vérifiez que vous souhaitez utiliser un serveur Node
+avant de renoncer à l’export statique.
+
+Pour un serveur Node, utilisez `output: "standalone"`. Pour une application
+d’un monorepo pnpm, donnez aussi à `outputFileTracingRoot` le chemin absolu
+de la racine du monorepo. Depuis `apps/web`, utilisez
+`resolve(import.meta.dirname, "../..")` avec `resolve` importé de `node:path`
+en module ES ou `require("node:path").resolve(__dirname, "../..")` en
+CommonJS. Les paquets partagés restent ainsi dans l’image et le serveur
+se trouve dans `.next/standalone/apps/web/server.js`. Une variable
+d’environnement ou `process.cwd()` ne suffit pas à confirmer cette racine
+par analyse statique.
+
+Enregistrez vos modifications locales. Lancez ces commandes dans le dossier
+de l’application ou ajoutez le même `--cwd apps/web` à chacune.
+
+```bash
+epsylon doctor
+epsylon init --fix-next
+# Remplacez PREVIEW_ID par l’identifiant du diff que vous avez vérifié
+epsylon init --fix-next --apply PREVIEW_ID
+epsylon doctor
+```
+
+`--fix-next` seul ou avec `--dry-run` affiche un diff unifié sans écrire.
+Sur les lignes scindées, `[unchanged]` masque le contenu conservé pour
+protéger les valeurs sensibles. Avec `--json`, consultez `data.action`,
+`data.diff` et `data.previewId`. La commande revérifie la proposition avant
+d’écrire. Si elle a changé, relancez la prévisualisation. Une fois la
+correction appliquée, les exécutions suivantes indiquent `unchanged`.
+Lancez `init` séparément pour le manifeste.
+
+L’outil ajoute les options manquantes à un objet exporté directement ou
+via une constante simple, ou crée `next.config.mjs`. Traitez manuellement
+les fonctions d’enrobage, les décompositions d’objets, les clés calculées,
+les choix contradictoires, les fichiers multiples et les liens. Pour annuler,
+retirez uniquement les lignes et l’import ajoutés ou supprimez le nouveau
+fichier si vous ne l’avez pas modifié depuis. Vérifiez le démarrage avec
+le build généré. Dans les comparatifs, comptez ces corrections parmi les
+changements de configuration.
+
+### Moteurs Prisma et Docker
+
+Si Prisma est détecté, `doctor --json` fournit `data.prisma.images` et
+`data.prisma.findings`. Vérifiez les chemins du paquet et du schéma, les
+versions résolues, le générateur et `binaryTargets`. Le diagnostic utilise
+les fichiers de verrouillage npm et pnpm, y compris pour les dépendances
+compilées du monorepo, puis les versions exactes déclarées. Une version
+absente, une expression calculée ou une image non reconnue reste indéterminée.
+
+Le contrôle suit les étapes de build et d’exécution de `.epsylon/Dockerfile`
+si ce fichier existe. Un nouveau `plan` utilise la version de Node du
+manifeste sur Alpine aux deux étapes et écrase les retouches du Dockerfile.
+Vérifiez l’architecture, les bibliothèques et les fichiers générés dans les
+images réellement utilisées.
+
+| Famille d’image | Exemple de moteur natif pour x86-64 |
+| --- | --- |
+| Alpine 3.17+ avec musl et OpenSSL 3 | `linux-musl-openssl-3.0.x` |
+| Debian Bookworm avec glibc et OpenSSL 3 | `debian-openssl-3.0.x` |
+
+Consultez la [matrice Prisma](https://www.prisma.io/docs/orm/v6/reference/prisma-schema-reference#binarytargets-options)
+pour les autres architectures. Avec Alpine et OpenSSL 3, la cible x86-64
+exige au minimum la CLI Prisma 4.8.0 et la cible ARM64 la version 4.10.0.
+Une cible exclusive pour la mauvaise
+bibliothèque C ou un conflit avéré de version OpenSSL produit une erreur.
+`native` dépend du milieu de génération. [Taxonomy](spikes/public-apps-0.8.md)
+a échoué avec Prisma 4.13 faute de `libssl.so.1.1`. Sur Alpine récent,
+[la détection d’OpenSSL peut se rabattre sur la version 1.1](https://www.prisma.io/docs/orm/reference/system-requirements).
+Mettez à niveau la CLI et le client ensemble, actualisez le verrouillage et
+régénérez le client sur la plateforme cible. Évitez les bibliothèques
+obsolètes. Sans moteur natif, vérifiez séparément l’adaptateur et les outils
+de migration. MySQL et SQLite restent à gérer en dehors d’Epsylon.
+Le diagnostic ne modifie ni le fournisseur ni les dépendances.
+
+### Accès à la base pendant le build
+
+Lisez `data.databaseAccess` avec `data.buildInputs` et `data.migrationRisks`.
+Chaque entrée indique l’emplacement, la phase, le degré de certitude,
+les indices et la suite à donner. Une validation confirmée identifie une
+exigence du code. Le diagnostic ne l’exécute pas et ne teste pas le réseau.
+
+| Phase | Vérification |
+| --- | --- |
+| `validation` / `build-input` | Vérifiez le nom de la variable et le script qui l’utilise. Une URL valide peut pointer vers une base inaccessible. |
+| `build-query` / `prerender` | Examinez le script, le module ou la route indiquée. Déplacez les lectures de données actualisées au moment de la requête, par exemple avec [connection()](https://nextjs.org/docs/app/api-reference/functions/connection) avant la lecture. Si la génération statique exige des données, utilisez une base isolée accessible depuis le conteneur de build. Réservez les secrets aux builds de confiance. |
+| `runtime` | Vérifiez la connexion depuis l’application démarrée. Gardez les identifiants à l’exécution. |
+| `uncertain` | Examinez les fonctions intermédiaires, les paramètres dynamiques et le cache. L’analyse reconnaît les appels directs courants et ne suit pas tous les imports. |
+| `migration` | Retirez les mutations de l’installation et du build. Vérifiez la commande de migration avant de déployer. `plan` continue de bloquer les scripts à risque. |
+
+Le rapport peut indiquer à la fois une validation et une requête pour
+la même URL. Aucun de ces indices n’active les secrets de build.
+
 ## Ordre
 
 ```bash
@@ -81,7 +185,7 @@ sans texte autour) et `--cwd <chemin>`.
 
 Avec Dokploy, `target.dokploy.serverId: null` sélectionne la machine locale
 si l’instance auto-hébergée le permet. Un identifiant entre guillemets comme
-`"srv_eu_1"` sélectionne un serveur de déploiement actif avec Epsylon 0.7.
+`"srv_eu_1"` sélectionne un serveur de déploiement actif avec Epsylon 0.8.
 Sur Dokploy Cloud ou une instance qui exige un serveur distant,
 renseignez-le avant `deploy --dry-run`. L’application, la base et le service de
 migration doivent partager le même serveur et le même environnement.
@@ -436,6 +540,75 @@ l'erreur indique alors le nombre de tentatives. Les écritures (`POST`, `PATCH`,
 `DELETE`) ne sont envoyées qu'une fois : Coolify a pu appliquer une requête
 dont la réponse s'est perdue, relancez donc `deploy`.
 
+### Vérifier l’application après le déploiement
+
+```sh
+epsylon deploy --wait --probe --probe-path /api/health/readiness --expect-status 200,204 --timeout 600 --json
+```
+
+Choisissez une route publique qui lit la base et renvoie une erreur si
+la requête échoue. Avec `--probe`, Epsylon attend la fin de ce déploiement,
+puis applique au domaine déployé les mêmes contrôles DNS, serveur, TLS et
+HTTP que `status --probe`. Cette sonde remplace la requête habituelle sur
+`/`. Le déploiement détermine l’hôte. Par défaut, la sonde accepte les
+codes 2xx et 3xx sur `/`. Elle ne suit aucune redirection. L’exemple
+refuse une redirection vers une page de connexion.
+
+Les options de chemin et de codes nécessitent `--wait --probe`. Le chemin
+figure dans le rapport. N’y placez aucun secret. Les mêmes restrictions
+que pour [status](#status) s’appliquent. Une combinaison invalide, y
+compris avec `--dry-run`, entraîne une sortie 1 avec `DEPLOY_PREREQUISITE`
+avant toute écriture chez l’hébergeur.
+
+La sonde utilise le temps restant de `--timeout`. Elle effectue au plus
+12 tentatives espacées de cinq secondes, avec dix secondes maximum par
+requête HTTPS. Elle s’arrête au premier succès. En cas d’échec, la commande
+ne redéploie rien et ne restaure aucune version antérieure. La seule
+réponse HTTP ne permet pas d’identifier la révision qui sert la requête.
+
+| Résultat | Code de sortie et vérifications |
+| --- | --- |
+| `ready` | 0. Le déploiement est terminé et la sonde a réussi. |
+| `not-run` | 1, `DEPLOY_FAILED`. Vérifiez l’identifiant du déploiement. Si le déploiement a échoué, a été annulé, ignoré ou reste à confirmer, une ancienne instance ne peut pas valider la commande. |
+| `dns-pending` ou `certificate-pending` | 1, `PROBE_FAILED`. Vérifiez tous les enregistrements A et AAAA, le point d’entrée public et l’émission du certificat. |
+| `unavailable` ou `timeout` | 1, `PROBE_FAILED`. Vérifiez les droits de lecture du serveur, le nom public et le délai restant. |
+| `failed` | 1, `PROBE_FAILED`. Contrôlez la route, les codes attendus et les journaux de l’application. |
+
+En cas d’échec pendant l’attente, retrouvez `data.serviceUuid` et
+`data.deploymentUuid` quand ils ont été attribués. `data.wait.deploymentStatus`
+donne l’état chez l’hébergeur. `data.health` ajoute `outcome`, `attempts`
+et le dernier résultat `probe` avec les champs de `status --probe`.
+Une sonde à `null` signifie qu’aucun résultat n’est disponible.
+Pour relancer uniquement le contrôle, exécutez
+
+```sh
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204
+```
+
+### Diagnostiquer une application indisponible
+
+Consultez `data.diagnostic.stage`, `evidence` et `nextStep` ou les lignes
+correspondantes dans le terminal. Un déploiement terminé peut répondre 500.
+Pour une erreur 5xx persistante, Epsylon peut demander une fois les 100
+dernières lignes du service web Coolify. Avec `status --probe`, cette
+lecture concerne uniquement un domaine rattaché dont le dernier déploiement
+est terminé. Vérifiez les horaires, car les journaux peuvent couvrir
+d’anciennes requêtes. Le rapport contient des conseils prédéfinis et les
+codes observés. Il omet les journaux bruts, les en-têtes et les corps de réponse.
+
+| Étape | Vérification |
+| --- | --- |
+| `deployment` | Ouvrez le déploiement indiqué et recherchez la première étape du build en échec. |
+| `migration` | Vérifiez la tâche de migration et l’historique SQL avant de relancer le déploiement web. |
+| `startup` | Pour `EADDRINUSE`, vérifiez la commande de démarrage et le processus qui écoute sur le port 3000. |
+| `database` | Pour Prisma `P1001`, vérifiez l’hôte privé de la base, son port et le réseau depuis l’application. Pour `P6001`, vérifiez le protocole et le client généré. |
+| `environment` | Comparez les noms requis à l’exécution dans `epsylon.yaml`, le fichier d’environnement et le conteneur. |
+| `http` ou `unknown` | Contrôlez le routage et l’heure de la requête. Un code 500 seul ne permet pas de conclure à une panne de base de données. |
+
+Si `diagnostic.logs` vaut `unavailable` ou `inconclusive`, vérifiez les
+droits de lecture et consultez le panneau de l’hébergeur. Un refus d’accès
+conserve l’échec initial et son code de sortie.
+
 ### Nom d'hôte déjà utilisé
 
 Quand `COOLIFY_DOMAIN` est déjà rattaché à une autre ressource Coolify, Coolify
@@ -702,6 +875,7 @@ Probe shop.example.com: ready.
   DNS: 203.0.113.7
   Server (Coolify server 203.0.113.7): 203.0.113.7
   Points to the server: yes
+  GET / (expected 2xx/3xx)
   HTTPS: HTTP 200
   Certificate: valid, issued by Let's Encrypt R11, expires 2027-03-01T00:00:00.000Z
 ```
@@ -712,7 +886,7 @@ Probe shop.example.com: ready.
 - **Serveur** : l'adresse que Coolify donne pour le serveur de l'application.
   Pour la machine de Coolify elle-même (`host.docker.internal`), la sonde
   utilise l'hôte de `COOLIFY_URL` et l'indique.
-- **HTTPS** : `GET /`, sans suivre les redirections, doit répondre 2xx ou 3xx
+- **HTTPS** : par défaut, `GET /`, sans suivre les redirections, doit répondre 2xx ou 3xx
   avec un certificat valable pour ce nom d'hôte. Tant que le DNS ne pointe pas
   vers le serveur, le proxy de Coolify ne peut pas obtenir de certificat.
 
@@ -722,6 +896,35 @@ Si le nom d'hôte n'est pas prêt, la commande sort en erreur 1 avec
 `addresses`, `server` (`host`, `source`, `addresses`), `pointsToServer`,
 `https` (`status` et `certificate` : `issuer`, `validTo`, `valid`, `error` ;
 ou `error`) et `ok`.
+
+Pour vérifier une lecture en base, choisissez une route publique qui renvoie
+un code d’erreur si la requête échoue. La sonde vérifie le code HTTP.
+
+```bash
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204 --json
+```
+
+Les deux options nécessitent `--probe`. Cet exemple utilise le premier
+domaine de l’application. Pour en choisir un autre, passez
+`--probe shop.example.com`. Le chemin commence par une seule barre oblique
+et comporte au plus 2 048 caractères. Utilisez des lettres ASCII, des
+chiffres, `-`, `_`, `.`, `~` et une seule barre oblique entre les segments.
+Les segments `.` et `..`, les URL, les séquences d’échappement, les
+paramètres de requête et les fragments sont refusés. Choisissez un chemin
+public sans secret, car il figure dans le résultat.
+
+`--expect-status` remplace la règle par défaut par une liste de codes de
+200 à 599 séparés par des virgules. Dans cet exemple, un code 307 entraîne
+un échec. Utilisez `200,307` pour accepter cette redirection. La sonde ne
+la suit jamais. La requête HTTPS est limitée à dix secondes. Les contrôles
+du DNS, du serveur et du certificat restent actifs.
+
+Dans le JSON, `data.probe.path` et `expectedStatuses` indiquent le chemin
+et les codes acceptés (un tableau ou `"2xx/3xx"` par défaut).
+`https.status` donne le code reçu, le cas échéant. `failureReason` vaut
+`null` en cas de succès. Une erreur de requête figure dans `https.error`.
+La sonde omet les en-têtes et le corps de la réponse. Une option invalide
+entraîne une sortie 1 avec `DEPLOY_PREREQUISITE`.
 
 ### `status --drift` : Coolify correspond-il encore au manifeste ?
 

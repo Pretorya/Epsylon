@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { POSTGRES_DB } from "../../generators/docker.js";
 import { dokployBlock, manifestHost } from "../../manifest/host.js";
 import type { ManifestV1 } from "../../manifest/schema.js";
@@ -54,7 +55,43 @@ export function backupPlan(database: DokployPostgres | null, spec: BackupSpec) {
   const [kept, ...duplicates] = database ? ownBackups(database, spec.destinationId) : [];
   const changed =
     !!kept && (kept.schedule !== spec.schedule || kept.keepLatestCount !== spec.keepLast);
-  return { kept, duplicates, changed };
+  const executionWarning =
+    kept && (!kept.enabled || kept.schedule !== spec.schedule)
+      ? executionNotice(kept.enabled)
+      : undefined;
+  return { kept, duplicates, changed, executionWarning };
+}
+
+function executionNotice(enabled: boolean): string {
+  return (
+    (enabled ? "Dokploy reports an enabled schedule." : "Dokploy reports a paused schedule.") +
+    " Execution is unverified. Check job history and S3 objects over two old schedule intervals. If the old job still runs, pause it with the original expression before editing or resuming."
+  );
+}
+
+/** backup.update replaces enabled too. Refuse a stale snapshot instead of undoing a panel edit. */
+async function verifyJobs(
+  client: DokployClient,
+  database: DokployPostgres,
+  destinationId: string,
+  expected: DokployBackup[],
+) {
+  const current = await client.findPostgres(database.id);
+  if (
+    !current ||
+    current.id !== database.id ||
+    current.serverId !== database.serverId ||
+    current.environmentId !== database.environmentId ||
+    current.externalPort !== null ||
+    !isDeepStrictEqual(
+      new Map(ownBackups(current, destinationId).map((job) => [job.id, job])),
+      new Map(expected.map((job) => [job.id, job])),
+    )
+  ) {
+    throw new DeployPrerequisiteError(
+      "Cannot verify the Dokploy database and backup configuration. Check the job ID, destination, retention and enabled state. Pause or resume separately from schedule edits, then check job history and S3 over two old schedule intervals before retrying.",
+    );
+  }
 }
 
 /**
@@ -67,15 +104,42 @@ export async function syncBackup(
   database: DokployPostgres,
   spec: BackupSpec,
 ): Promise<BackupChange> {
-  const { kept, duplicates, changed } = backupPlan(database, spec);
+  const { kept, duplicates, changed, executionWarning } = backupPlan(database, spec);
   const deleted: string[] = [];
-  const base = { storage: spec.destinationId, schedule: spec.schedule, deleted };
+  const base = {
+    storage: spec.destinationId,
+    schedule: spec.schedule,
+    deleted,
+    ...(executionWarning ? { executionWarning } : {}),
+  };
+  const verify = (job?: DokployBackup) =>
+    verifyJobs(client, database, spec.destinationId, job ? [job, ...duplicates] : []);
+  if (!kept || changed || duplicates.length) await verify(kept);
   if (kept === undefined) {
     const id = await createBackup(client, database, spec);
+    await verify({
+      id,
+      destinationId: spec.destinationId,
+      database: POSTGRES_DB,
+      prefix: PREFIX,
+      schedule: spec.schedule,
+      enabled: true,
+      keepLatestCount: spec.keepLast,
+      serviceName: null,
+      metadata: null,
+    });
     return { uuid: id, action: "created", ...base };
   }
   if (changed) {
-    await client.updateBackup({ ...kept, schedule: spec.schedule, keepLatestCount: spec.keepLast });
+    if (!kept.enabled && kept.schedule !== spec.schedule) {
+      // Cloud v0.32.0 can leave the old timer running after a combined edit (#245).
+      // Reassert the pause at its original expression. Only the operator can resume it.
+      await client.updateBackup(kept);
+      await verify(kept);
+    }
+    const updated = { ...kept, schedule: spec.schedule, keepLatestCount: spec.keepLast };
+    await client.updateBackup(updated);
+    await verify(updated);
   }
   // Keep the other jobs intact if Dokploy refuses the update.
   for (const duplicate of duplicates) {
@@ -101,6 +165,7 @@ export async function backupStatus(
     storage: destinationId,
     schedule: schedule.schedule,
     enabled: schedule.enabled,
+    ...(!schedule.enabled ? { executionWarning: executionNotice(false) } : {}),
     // Dokploy reports neither the size nor the file of a run.
     lastRun:
       last === undefined

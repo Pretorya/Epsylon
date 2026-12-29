@@ -1,0 +1,205 @@
+{
+  "schemaVersion": 1,
+  "profile": "postgres",
+  "verified": 4,
+  "rows": [
+    {
+      "repo": "nextjs/saas-starter",
+      "sha": "6e33e58b1e553a41fe22e6b941a7229a002de361",
+      "offline": {
+        "startup": 200,
+        "errors": []
+      },
+      "adjustments": [
+        "Enable standalone output in next.config.ts",
+        "Fetch Stripe pricing at request time",
+        "Synthetic build inputs: POSTGRES_URL, STRIPE_SECRET_KEY",
+        "Add a benchmark-only route reading users with the app's Drizzle client"
+      ],
+      "steps": {
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "migrationBuild": 0
+      },
+      "postgres": {
+        "image": "mirror.gcr.io/library/postgres:18-alpine",
+        "ready": true,
+        "migrations": 1,
+        "expectedMigrations": 1,
+        "expectedRoot": [
+          200
+        ],
+        "expectedRedirect": null,
+        "path": "/api/epsylon-benchmark",
+        "expectedStatus": 200,
+        "operation": "users",
+        "root": 200,
+        "redirectOK": true,
+        "status": 200,
+        "data": true,
+        "errors": [],
+        "cleanup": true,
+        "verified": true
+      }
+    },
+    {
+      "repo": "vercel/chatbot",
+      "sha": "a8989b522fa3672a2ae52f053105e40993b36ca1",
+      "blocked": "unreviewed-pin-or-job"
+    },
+    {
+      "repo": "ixartz/Next-js-Boilerplate",
+      "sha": "bdb82ed7a8527830f67c11cd9964d57386f30d97",
+      "blocked": "unreviewed-pin-or-job"
+    },
+    {
+      "repo": "spliit-app/spliit",
+      "sha": "f293974bb3f0da063c1ced76a4abeb48eddee1e3",
+      "offline": {
+        "startup": 200,
+        "errors": []
+      },
+      "adjustments": [
+        "Move migrate deploy to the Prisma job with DATABASE_URL fallback and generate the custom client before next build",
+        "Synthetic build inputs: POSTGRES_PRISMA_URL, POSTGRES_URL_NON_POOLING"
+      ],
+      "steps": {
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "migrationBuild": 0
+      },
+      "postgres": {
+        "image": "mirror.gcr.io/library/postgres:18-alpine",
+        "ready": true,
+        "migrations": 28,
+        "expectedMigrations": 28,
+        "expectedRoot": [
+          200
+        ],
+        "expectedRedirect": null,
+        "path": "/api/health/readiness",
+        "expectedStatus": 200,
+        "operation": "readiness",
+        "root": 200,
+        "redirectOK": true,
+        "status": 200,
+        "data": true,
+        "errors": [],
+        "cleanup": true,
+        "verified": true
+      }
+    },
+    {
+      "repo": "prisma/nextjs-prisma-postgres-demo",
+      "sha": "46c82a2d42053ca6d65608263bd3f9b6a06b9f3b",
+      "blocked": "missing-migration-history"
+    },
+    {
+      "repo": "umami-software/umami",
+      "sha": "71b7be542490e6b7b342e4cf6873af592fbc1833",
+      "offline": {
+        "startup": 500,
+        "errors": [
+          "APP_SECRET must be set"
+        ]
+      },
+      "runtimeControl": {
+        "startup": 200
+      },
+      "adjustments": [
+        "Replace check:db in build with a separate Prisma migrate deploy job. Omit optional GeoLite download",
+        "Synthetic build inputs: DATABASE_URL, SKIP_BUILD_GEO",
+        "Supply disposable APP_SECRET at runtime only"
+      ],
+      "steps": {
+        "init": 0,
+        "plan": 0,
+        "check": 0,
+        "build": 0,
+        "migrationBuild": 0
+      },
+      "postgres": {
+        "image": "mirror.gcr.io/library/postgres:18-alpine",
+        "ready": true,
+        "migrations": 27,
+        "expectedMigrations": 27,
+        "expectedRoot": [
+          200
+        ],
+        "expectedRedirect": null,
+        "path": "/api/share/epsylon-missing",
+        "expectedStatus": 404,
+        "operation": "share",
+        "root": 200,
+        "redirectOK": true,
+        "status": 404,
+        "data": true,
+        "errors": [],
+        "cleanup": true,
+        "verified": true
+      }
+    },
+    {
+      "repo": "boxyhq/saas-starter-kit",
+      "sha": "abc9b686823cbfb4973c79bc36fea37a3244be6c",
+      "blocked": "unsafe-db-push"
+    },
+    {
+      "repo": "mickasmt/next-saas-stripe-starter",
+      "sha": "c6df229ae73c207e87356d5e592779c511a9b56d",
+      "blocked": "unreviewed-pin-or-job"
+    },
+    {
+      "repo": "lukevella/rallly",
+      "sha": "969fc6ecdbf21f27697ca29260a8a8f0ebbfd07f",
+      "offline": {
+        "startup": 500,
+        "errors": [
+          "PrismaClientKnownRequestError",
+          "P1001"
+        ]
+      },
+      "adjustments": [
+        "Trace from workspace root. Enable self-hosting and use a bare cookie domain. Preserve vercel.json db:deploy as a separate workspace job",
+        "Synthetic build inputs: DATABASE_URL, SECRET_PASSWORD, SUPPORT_EMAIL"
+      ],
+      "steps": {
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "migrationBuild": 0
+      },
+      "postgres": {
+        "image": "mirror.gcr.io/library/postgres:18-alpine",
+        "ready": true,
+        "migrations": 186,
+        "expectedMigrations": 186,
+        "expectedRoot": [
+          200,
+          307
+        ],
+        "expectedRedirect": "/login",
+        "path": "/login",
+        "expectedStatus": 200,
+        "operation": "instance_licenses",
+        "root": 200,
+        "redirectOK": true,
+        "status": 200,
+        "data": true,
+        "errors": [],
+        "cleanup": true,
+        "verified": true
+      }
+    },
+    {
+      "repo": "shadcn-ui/taxonomy",
+      "sha": "298a8857c7128a0d121e7f699dfd729f23b3966d",
+      "blocked": "unsupported-mysql"
+    }
+  ]
+}

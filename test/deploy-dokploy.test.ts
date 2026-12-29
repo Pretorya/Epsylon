@@ -4,14 +4,22 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runDeploy } from "../src/commands/deploy.js";
 import { runPlan } from "../src/commands/plan.js";
+import type { ProbeDependencies } from "../src/commands/probe.js";
 import { runStatus } from "../src/commands/status.js";
 import { readManifestFile, writeManifestFile } from "../src/manifest/document.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { createTarget } from "../src/targets/create.js";
 import { readEnvText } from "../src/targets/dokploy/env-text.js";
 import { projectFiles } from "./deploy-files.js";
+import {
+  diagnosticCases,
+  fakeHealth,
+  healthFlags,
+  invalidHealthOptions,
+  sensitiveLog,
+} from "./deploy-health.js";
 import { dokployFailure, nestedFailure } from "./fixtures/deployment-failures.js";
-import { upgrades, verifyUpgrade } from "./manifest-upgrade.js";
+import { upgrades, verifyUpgrade, workspaceUpgrade } from "./manifest-upgrade.js";
 
 const KEY = "dokploy-api-key";
 const SECRET = "hunter2";
@@ -79,12 +87,15 @@ class FakeDokploy {
   deployments: Deployment[] = [];
   postgres: Record<string, unknown> | null = null;
   backups: Record<string, unknown>[] = [];
+  // The scheduler can disagree with postgres.one on Cloud v0.32.0 (#245).
+  timers = new Map<unknown, unknown>();
   hideBackups = false;
   backupRuns: Deployment[] = [];
   schedules: Record<string, unknown>[] = [];
   /** Lists of deployments answered before the new one appears. */
   queueReads = 0;
   finalStatus = "done";
+  log = dokployFailure;
   /** Deployments someone else starts at the same time. */
   concurrent = 0;
   failures = new Map<string, { status: number; body: unknown }>();
@@ -211,6 +222,7 @@ class FakeDokploy {
           );
         }
         this.backups.push({ ...body, backupId: `backup-${this.backups.length + 1}` });
+        this.timers.set(this.backups.at(-1)?.backupId, body.schedule);
         return Response.json(this.backups.at(-1));
       case "backup.update": {
         const missing = BACKUP_FIELDS.filter((field) => !(field in body));
@@ -225,12 +237,16 @@ class FakeDokploy {
             { status: 400 },
           );
         }
+        if (body.enabled) this.timers.set(body.backupId, body.schedule);
+        else if (this.timers.get(body.backupId) === body.schedule)
+          this.timers.delete(body.backupId);
         this.backups = this.backups.map((backup) =>
           backup.backupId === body.backupId ? { ...backup, ...body } : backup,
         );
         return new Response("");
       }
       case "backup.remove":
+        this.timers.delete(body.backupId);
         this.backups = this.backups.filter((backup) => backup.backupId !== body.backupId);
         return Response.json({});
       case "schedule.list":
@@ -278,7 +294,7 @@ class FakeDokploy {
         return Response.json({ success: true, message: "Deployment queued" });
       }
       case "deployment.readLogs":
-        return Response.json(dokployFailure);
+        return Response.json(this.log);
       case "deployment.allByCompose":
         if (this.queued.length > 0 && this.queueReads === 0) {
           this.deployments = [...this.queued, ...this.deployments];
@@ -298,16 +314,27 @@ beforeEach(() => {
   dokploy = new FakeDokploy();
 });
 
-describe("local Dokploy upgrades", () => {
-  it.each(upgrades)(
-    "reuses $version resources without a server selection before and after init --update",
-    async (sample) => {
-      const local = { serverId: null, environmentId: "env-1" };
-      dokploy.compose = { ...local, composeId: COMPOSE, appName: "shop", env: "" };
+describe("Dokploy upgrades", () => {
+  it.each([
+    ...upgrades.map((sample) => ({ sample, mode: "local" })),
+    { sample: workspaceUpgrade, mode: "remote" },
+    { sample: workspaceUpgrade, mode: "cloud" },
+  ])(
+    "reuses $sample.version resources on $mode before and after init --update",
+    async ({ sample, mode }) => {
+      const remote = mode !== "local";
+      dokploy.cloud = mode === "cloud";
+      const placement = { serverId: remote ? "srv_1" : null, environmentId: "env-1" };
+      dokploy.compose = { ...placement, composeId: COMPOSE, appName: "shop", env: "" };
       if (sample.worker)
-        dokploy.migration = { ...local, composeId: "worker", appName: "shop-migrations", env: "" };
+        dokploy.migration = {
+          ...placement,
+          composeId: "worker",
+          appName: "shop-migrations",
+          env: "",
+        };
       dokploy.postgres = {
-        ...local,
+        ...placement,
         postgresId: POSTGRES,
         appName: "shop-db",
         dockerImage: `postgres:${sample.major}-alpine`,
@@ -315,8 +342,8 @@ describe("local Dokploy upgrades", () => {
         applicationStatus: "done",
       };
       dokploy.domains = [{ host: HOST, https: true, enabled: true, serviceName: "app" }];
-      await verifyUpgrade(sample, "dokploy", dokploy.fetch, deployEnv());
-      expect(dokploy.procedures()).not.toContain("server.one");
+      await verifyUpgrade(sample, "dokploy", dokploy.fetch, deployEnv(), remote);
+      expect(dokploy.procedures().includes("server.one")).toBe(remote);
       expect(dokploy.procedures("POST").filter((p) => p.endsWith(".create"))).toEqual([]);
       const ids = sample.worker ? ["worker", COMPOSE] : [COMPOSE];
       expect(
@@ -657,6 +684,7 @@ describe("Dokploy workload placement (#214)", () => {
       const failed = await deploy(cwd, { wait: true, json: true });
       expect(failed.code).toBe(1);
       expect(failed.stdout).toContain("Database migration failed");
+      expect(JSON.parse(failed.stdout).data.diagnostic.stage).toBe("migration");
       expect(
         dokploy.calls.filter((c) => c.procedure === "compose.deploy").map((c) => c.body.composeId),
       ).toEqual(["worker"]);
@@ -1448,6 +1476,176 @@ describe("remote Dokploy jobs (#216)", () => {
   );
 });
 
+describe.each([true, false])("backup safety (#245, Cloud=%s)", (cloud) => {
+  const options = { json: true };
+  const old = "* * * * *";
+  const next = "0 3 * * *";
+  const writes = () => dokploy.calls.filter((c) => c.procedure === "backup.update");
+  async function setup() {
+    dokploy.cloud = cloud;
+    const cwd = await remoteProject(backupManifest());
+    expect((await deploy(cwd, options)).code).toBe(0);
+    await operatorEdit(true, old);
+    dokploy.calls = [];
+    return cwd;
+  }
+
+  async function operatorEdit(enabled: boolean, schedule: string) {
+    const response = await dokploy.fetch("https://dokploy.example.com/api/backup.update", {
+      method: "POST",
+      headers: { "x-api-key": KEY },
+      body: JSON.stringify({
+        ...dokploy.backups[0],
+        metadata: null,
+        serviceName: null,
+        enabled,
+        schedule,
+      }),
+    });
+    expect(response.ok).toBe(true);
+  }
+
+  it("reconciles an accepted create after the verification read was denied", async () => {
+    dokploy.cloud = cloud;
+    const cwd = await remoteProject(backupManifest());
+    dokploy.onCall = ({ procedure }) => {
+      if (procedure === "backup.create")
+        dokploy.failures.set("postgres.one", { status: 403, body: { message: SECRET } });
+    };
+    const failed = await deploy(cwd, options);
+    expect(failed.code).toBe(1);
+    expect(failed.stdout).toContain("permissions");
+    expect(failed.stdout).not.toContain(SECRET);
+    expect(dokploy.compose).toBeNull();
+    delete dokploy.onCall;
+    dokploy.failures.clear();
+    const retry = await deploy(cwd, options);
+    expect(retry.code, retry.stdout).toBe(0);
+    expect(JSON.parse(retry.stdout).data.backup).toMatchObject({
+      uuid: "backup-1",
+      action: "unchanged",
+    });
+    expect(dokploy.procedures().filter((p) => p === "backup.create")).toHaveLength(1);
+    expect(dokploy.backups).toHaveLength(1);
+  });
+
+  it("never interprets a missing enabled flag as a pause", async () => {
+    const cwd = await setup();
+    delete dokploy.backups[0]?.enabled;
+    expect((await deploy(cwd, options)).code).toBe(1);
+    expect(dokploy.procedures("POST")).toEqual([]);
+  });
+
+  it("reports a combined edit as unverified even when the API matches the manifest", async () => {
+    const cwd = await setup();
+    await operatorEdit(false, next);
+    expect(dokploy.timers.get("backup-1")).toBe(old);
+    dokploy.backupRuns = [
+      { deploymentId: "late", status: "done", createdAt: "2026-12-26T22:30:04Z", title: SECRET },
+    ];
+    const report = await status(cwd, options);
+    expect(JSON.parse(report.stdout).data.backup).toMatchObject({
+      enabled: false,
+      schedule: next,
+      lastRun: { status: "success" },
+      executionWarning: expect.stringContaining("two old schedule intervals"),
+    });
+    expect(report.stdout).not.toContain(SECRET);
+    expect((await status(cwd, {})).stderr).toContain("Execution is unverified");
+    dokploy.calls = [];
+    const result = await deploy(cwd, options);
+    expect(JSON.parse(result.stdout).data.backup).toMatchObject({
+      action: "unchanged",
+      executionWarning: expect.stringContaining("original expression"),
+    });
+    expect(writes()).toHaveLength(0);
+    // Without the old expression only the operator can stop this timer.
+    await operatorEdit(false, old);
+    expect(dokploy.timers.size).toBe(0);
+  });
+
+  it("confirms a pause separately, verifies the edit and preserves a manual resume", async () => {
+    const cwd = await setup();
+    await operatorEdit(false, old);
+    dokploy.calls = [];
+    const preview = await deploy(cwd, { dryRun: true });
+    expect(preview.stderr).toContain("Execution is unverified");
+    expect(dokploy.procedures("POST")).toEqual([]);
+    const result = await deploy(cwd, {});
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stderr).toContain("Execution is unverified");
+    const common = {
+      backupId: "backup-1",
+      enabled: false,
+      destinationId: DESTINATION,
+      database: "epsylon",
+      keepLatestCount: 7,
+    };
+    expect(writes().map((c) => c.body)).toMatchObject([
+      { ...common, schedule: old },
+      { ...common, schedule: next },
+    ]);
+    expect(dokploy.backups).toMatchObject([{ ...common, postgresId: POSTGRES, schedule: next }]);
+    expect(dokploy.timers.size).toBe(0);
+    await operatorEdit(true, next);
+    dokploy.calls = [];
+    expect((await deploy(cwd, options)).code).toBe(0);
+    expect(writes()).toHaveLength(0);
+    expect(dokploy.timers.get("backup-1")).toBe(next);
+  });
+
+  it.each(["concurrent", "permission", "missing", "readback", "retention"] as const)(
+    "stops before rollout on %s and reconciles the same job on retry",
+    async (failure) => {
+      const cwd = await setup();
+      await operatorEdit(false, old);
+      dokploy.calls = [];
+      let reads = 0;
+      dokploy.onCall = ({ procedure }) => {
+        if (procedure === "postgres.one") {
+          reads++;
+          if (reads === 2 && failure === "concurrent") {
+            Object.assign(dokploy.backups[0] ?? {}, { enabled: true });
+            dokploy.timers.set("backup-1", old);
+          }
+          if (reads === 2 && failure === "missing") dokploy.hideBackups = true;
+          if (reads === 3 && failure === "readback")
+            dokploy.failures.set("postgres.one", { status: 403, body: { message: SECRET } });
+          if (reads === 4 && failure === "retention")
+            Object.assign(dokploy.backups[0] ?? {}, { keepLatestCount: 2 });
+        }
+        if (procedure === "backup.update" && failure === "permission" && writes().length === 2)
+          dokploy.failures.set(procedure, { status: 403, body: { message: SECRET } });
+      };
+      const result = await deploy(cwd, options);
+      expect(result.code).toBe(1);
+      expect(result.stdout).not.toContain(SECRET);
+      expect(result.stdout).toMatch(/permissions|enabled state/);
+      expect(dokploy.procedures("POST")).toEqual(
+        Array(
+          failure === "concurrent" || failure === "missing" ? 0 : failure === "readback" ? 1 : 2,
+        ).fill("backup.update"),
+      );
+      delete dokploy.onCall;
+      dokploy.hideBackups = false;
+      dokploy.failures.clear();
+      expect((await deploy(cwd, options)).code).toBe(0);
+      expect(dokploy.procedures("POST")).not.toContain("backup.create");
+      expect(dokploy.backups).toMatchObject([
+        {
+          backupId: "backup-1",
+          postgresId: POSTGRES,
+          destinationId: DESTINATION,
+          schedule: next,
+          keepLatestCount: 7,
+          enabled: failure === "concurrent",
+        },
+      ]);
+      expect(dokploy.timers.get("backup-1")).toBe(failure === "concurrent" ? next : undefined);
+    },
+  );
+});
+
 describe("backups on Dokploy (#164)", () => {
   it("creates the schedule before it touches the application", async () => {
     const cwd = await project(backupManifest());
@@ -1666,7 +1864,11 @@ describe("Dokploy workload status (#215)", () => {
       const cwd = await remoteProject();
       expect((await deploy(cwd, { wait: true })).code).toBe(0);
       dokploy.calls = [];
-      const result = await status(cwd, options, env);
+      const result = await status(
+        cwd,
+        { ...options, probePath: "/api/ready", expectStatus: "200" },
+        env,
+      );
       expect(result.code, result.stdout).toBe(0);
       const { data } = JSON.parse(result.stdout);
       expect(data.placements).toEqual(
@@ -1680,6 +1882,8 @@ describe("Dokploy workload status (#215)", () => {
       expect(data.drift).toEqual({ items: [], skipped: [] });
       expect(data.probe).toMatchObject({
         hostname: HOST,
+        path: "/api/ready",
+        expectedStatuses: [200],
         server: { source: "server", host: WORKLOAD_IP },
         ok: true,
       });
@@ -1910,6 +2114,93 @@ describe("epsylon status --drift on Dokploy (#165)", () => {
 });
 
 describe("following a Dokploy deployment", () => {
+  it("checks remote workload placement and never falls back to the control plane", async () => {
+    const cwd = await remoteProject();
+    const health = fakeHealth(200);
+    health.probe.resolve = async (name) => [name === HOST ? WORKLOAD_IP : name];
+    const result = await deploy(cwd, { ...healthFlags, json: true }, {}, health.probe);
+    expect(result.code, result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout).data.health.probe.server.host).toBe(WORKLOAD_IP);
+    expect(health.calls.map((c) => c.hostname)).toEqual([HOST]);
+  });
+
+  it("uses the new Dokploy Compose ID on first deploy and retries only the route", async () => {
+    const health = fakeHealth(500, 200);
+    const result = await deploy(await project(), healthFlags, {}, health.probe);
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toContain("Deployment dep-1 finished.");
+    expect(result.stdout).toContain("Health check: ready (2 attempts)");
+    expect(result.stdout).toContain("GET /api/ready");
+    expect(health.calls).toEqual(
+      [7000, 2000].map((timeout) => ({ hostname: HOST, timeout, path: "/api/ready" })),
+    );
+    expect(dokploy.procedures().filter((p) => p === "compose.deploy")).toHaveLength(1);
+    expect(dokploy.procedures()).not.toContain("deployment.readLogs");
+  });
+
+  it.each(diagnosticCases)(
+    "bounds Dokploy health retries and classifies %s",
+    async (log, stage, step) => {
+      dokploy.log = `${log}\\n${sensitiveLog}`;
+      if (log === "denied")
+        dokploy.failures.set("deployment.readLogs", {
+          status: 401,
+          body: { logs: "P1001", message: sensitiveLog },
+        });
+      const health = fakeHealth(500);
+      const result = await deploy(
+        await project(),
+        { ...healthFlags, json: true },
+        {},
+        health.probe,
+      );
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        errors: [{ code: "PROBE_FAILED" }],
+        data: {
+          deploymentUuid: "dep-1",
+          serviceUuid: COMPOSE,
+          wait: { deploymentStatus: "finished" },
+          health: { attempts: 2, outcome: "failed", probe: { https: { status: 500 } } },
+          diagnostic: {
+            stage,
+            evidence: expect.stringContaining("HTTP 500"),
+            nextStep: expect.stringContaining(step),
+          },
+        },
+      });
+      expect(result.stdout + result.stderr).not.toMatch(
+        /hunter2|synthetic-|private-value|postgresql:|dokploy-api-key|APP_SECRET/,
+      );
+      expect(
+        dokploy.calls.filter((c) => c.procedure === "deployment.readLogs").map((c) => c.query),
+      ).toEqual([{ deploymentId: "dep-1", tail: "100" }]);
+      expect(dokploy.procedures().filter((p) => p === "compose.deploy")).toHaveLength(1);
+    },
+  );
+
+  it("rejects invalid health options before any Dokploy call and skips a failed release", async () => {
+    const cwd = await project();
+    const health = fakeHealth(200);
+    for (const options of invalidHealthOptions) {
+      const result = await deploy(cwd, { ...options, json: true }, {}, health.probe);
+      expect(JSON.parse(result.stdout).errors[0].code).toBe("DEPLOY_PREREQUISITE");
+    }
+    expect(dokploy.calls).toHaveLength(0);
+    dokploy.finalStatus = "error";
+    const failed = await deploy(cwd, { ...healthFlags, json: true }, {}, health.probe);
+    expect(JSON.parse(failed.stdout)).toMatchObject({
+      errors: [{ code: "DEPLOY_FAILED" }],
+      data: {
+        deploymentUuid: "dep-1",
+        health: { outcome: "not-run" },
+        wait: { deploymentStatus: "failed" },
+        diagnostic: { stage: "startup" },
+      },
+    });
+    expect(health.calls).toHaveLength(0);
+  });
+
   it("finds it by its new id and waits for the URL", async () => {
     dokploy.queueReads = 4;
     const result = await deploy(await project(), { wait: true });
@@ -2039,12 +2330,14 @@ async function deploy(
   cwd: string,
   options: Partial<Parameters<typeof runDeploy>[0]>,
   env: NodeJS.ProcessEnv = {},
+  probe?: ProbeDependencies,
 ) {
   const output = capture();
   let now = 0;
   const code = await runDeploy({ cwd, ...options }, output.io, {
     fetch: dokploy.fetch,
     env: { ...deployEnv(), ...env },
+    ...(probe ? { probe } : {}),
     clock: {
       now: () => now,
       sleep: async (ms) => {

@@ -30,6 +30,7 @@ import type { JsonObject } from "../output/json.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { buildDiagnostics, buildMessages } from "./build-inputs.js";
 import { installDiagnostics } from "./install.js";
+import { runNextConfig } from "./next-config.js";
 import { MANIFEST_MISSING } from "./plan.js";
 import { stepByName } from "./steps.js";
 
@@ -41,6 +42,8 @@ interface InitOptions {
   force?: boolean;
   update?: boolean;
   dryRun?: boolean;
+  fixNext?: boolean;
+  apply?: string;
   /** Host to write in the manifest, as typed on the command line. */
   target?: string;
   cwd?: string;
@@ -53,7 +56,9 @@ export function registerInit(program: Command, io: ProgramIO): void {
     .option("--json", "print machine-readable JSON output")
     .option("--force", "overwrite an existing epsylon.yaml")
     .option("--update", "refresh an existing epsylon.yaml from the repository, keeping your edits")
-    .option("--dry-run", "with --update, print the changes without writing them")
+    .option("--dry-run", "preview --update or --fix-next without writing")
+    .option("--fix-next", "preview only the Next.js standalone configuration changes")
+    .option("--apply <preview-id>", "apply the reviewed --fix-next changes")
     .option(
       "--target <host>",
       `host to deploy to: ${HOST_IDS.join(" or ")} (default: coolify, or with --force the host already in epsylon.yaml)`,
@@ -74,8 +79,25 @@ export function runInit(options: InitOptions, io: ProgramIO): number {
   const manifestPath = displayPath(filePath);
   const json = options.json === true;
 
+  if (options.fixNext) {
+    if (
+      options.force ||
+      options.update ||
+      options.target !== undefined ||
+      (options.dryRun && options.apply !== undefined)
+    )
+      return fail(
+        io,
+        json,
+        "INIT_FAILED",
+        "Use --fix-next separately from manifest options and choose either --dry-run or --apply.",
+      );
+    return runNextConfig(cwd, json, options.apply, io);
+  }
+  if (options.apply !== undefined)
+    return fail(io, json, "INIT_FAILED", "--apply requires --fix-next.");
   if (options.dryRun === true && options.update !== true) {
-    return fail(io, json, "INIT_FAILED", "--dry-run only works with --update.");
+    return fail(io, json, "INIT_FAILED", "--dry-run requires --update or --fix-next.");
   }
   if (options.update === true && options.force === true) {
     return fail(io, json, "INIT_FAILED", "--update and --force cannot be used together.");
@@ -360,6 +382,7 @@ export function buildManifest(cwd: string, host: HostId, git?: string | null) {
     unsupported,
     urlOnly,
     buildInputs: usage.buildInputs,
+    databaseQueries: usage.databaseQueries,
   };
 }
 

@@ -16,10 +16,13 @@ epsylon --help
 From this repository, `pnpm install && pnpm build` then `node dist/cli.js`, or
 `pnpm dev`, run the same commands.
 
-Upgrading from 0.5 or 0.6? Keep the saved application and database IDs.
-Follow the [0.7 upgrade steps](release/0.7.0.md#upgrade-from-05-or-06)
-before regenerating files. In particular, `plan` can now stop on an
-indirect migration in a package script, even when the previous build passed.
+For 0.5, 0.6 and 0.7 projects, see the
+[0.8 upgrade steps and compatibility matrix](release/upgrade-0.8.md).
+
+The [0.8 rehearsal](dogfood/0.8-runbook.md) uses a Prisma route that
+requires 42 rows at the expected revision. If a migration fails, check its
+history and the deployment ID first. The previous application can still
+return HTTP 200. Running a probe does not trigger a deployment.
 
 ## Local diagnostics
 
@@ -53,6 +56,96 @@ Any `error` sets exit code **1** and adds the blockers to `errors`. Otherwise
 the exit code is **0**, even with warnings or skipped checks. A successful
 diagnostic does not guarantee a successful build or deployment.
 
+### Next.js standalone output
+
+The Dockerfile copies `.next/standalone`. The `next-config` check inspects
+`next.config.js`, `.mjs`, `.ts` or `.mts` in the selected app without importing it.
+In `doctor --json`, `data.nextConfig.file` and `findings` describe each
+setting, its state, evidence and remedy. A compatible setting passes.
+A missing or indeterminate setting raises a warning. A known incompatible
+setting, including static export or a custom `distDir`, is an error. Decide whether the app should
+run as a Node server before switching away from static export.
+
+For a Node server, set `output: "standalone"`. For a pnpm member also resolve
+`outputFileTracingRoot` to the absolute workspace root. In `apps/web`,
+use `resolve(import.meta.dirname, "../..")` with `resolve` from `node:path`
+in an ES module or `require("node:path").resolve(__dirname, "../..")` in
+CommonJS. This keeps shared files in the image and places the server at
+`.next/standalone/apps/web/server.js`. An environment variable or
+`process.cwd()` alone cannot establish that root during static analysis.
+
+Run these commands in the app directory or pass the same `--cwd apps/web`
+to each. Save any local edits first.
+
+```bash
+epsylon doctor
+epsylon init --fix-next
+# Replace PREVIEW_ID with the identifier from the reviewed diff
+epsylon init --fix-next --apply PREVIEW_ID
+epsylon doctor
+```
+
+`--fix-next` alone or with `--dry-run` previews a unified diff without writing.
+Unchanged fragments on a split line may appear as `[unchanged]` to hide
+literals. With `--json` read `data.action`, `data.diff` and `data.previewId`.
+Apply rechecks the proposal before writing. If it changed, preview again.
+Repeat runs report `unchanged`. Run ordinary `init` separately for the manifest.
+
+The edit only adds missing options to a direct object or a single exported
+`const`, or creates `next.config.mjs`. Resolve wrappers, spreads, computed
+keys, conflicting choices, multiple files or links manually. To undo, remove
+only the added lines and import, or delete the newly created file if it
+has no later edits. Run the generated build to confirm the server starts.
+Report applied fixes as configuration changes in benchmarks.
+
+### Prisma engines and Docker
+
+`doctor --json` reports `data.prisma.images` and `data.prisma.findings` when
+it finds Prisma. Check the package and schema paths, resolved versions,
+generator and `binaryTargets`. Doctor reads npm and pnpm locks, including
+built pnpm workspace dependencies, and falls back to exact package pins.
+Missing versions, computed settings and unrecognised image names stay unknown.
+
+The check follows the builder and runner in `.epsylon/Dockerfile` when
+available. A fresh `plan` uses the manifest's Node version on Alpine in
+both stages and overwrites local Dockerfile edits. Verify the CPU, installed
+libraries and generated files in the actual images before deploying.
+
+| Image family | Example native query engine for x86-64 |
+| --- | --- |
+| Alpine 3.17+ with musl and OpenSSL 3 | `linux-musl-openssl-3.0.x` |
+| Debian Bookworm with glibc and OpenSSL 3 | `debian-openssl-3.0.x` |
+
+See the [Prisma target matrix](https://www.prisma.io/docs/orm/v6/reference/prisma-schema-reference#binarytargets-options)
+for other architectures. The Alpine OpenSSL 3 target requires Prisma CLI
+4.8.0 or later on x86-64 and 4.10.0 or later on ARM64. An exclusive target for the wrong C library or a
+known conflicting OpenSSL version is an error. `native` depends on the
+generation environment. [Taxonomy](spikes/public-apps-0.8.md) hit a missing
+`libssl.so.1.1` with Prisma 4.13. This is a risk on current Alpine because
+[OpenSSL detection can fall back to 1.1](https://www.prisma.io/docs/orm/reference/system-requirements).
+Upgrade the CLI and client together, refresh the lock and regenerate on the
+target platform. Avoid adding obsolete libraries. With an engine-free client,
+check the driver adapter and migration tooling separately. MySQL and SQLite
+still require external management. Doctor changes no provider or package.
+
+### Database access during a build
+
+Read `data.databaseAccess` alongside `data.buildInputs` and
+`data.migrationRisks`. Each entry gives a source location, phase, confidence,
+evidence and next step. A confirmed guard identifies a requirement. Doctor
+never runs it, reads secret values from your environment or tests connectivity.
+
+| Phase | What to check |
+| --- | --- |
+| `validation` / `build-input` | Check the named variable and the guard or script that consumes it. A valid URL can still point to an unreachable server. |
+| `build-query` / `prerender` | Inspect the indicated script, module import or route. Move live reads to request time, for example with [connection()](https://nextjs.org/docs/app/api-reference/functions/connection) before the query. If static generation needs rows, provide an isolated database reachable from the builder and opt into secrets only for trusted builds. |
+| `runtime` | Verify the running app's connection. Keep credentials at runtime. |
+| `uncertain` | Inspect wrappers, dynamic parameters and route caching. Static analysis recognises common direct calls and cannot follow arbitrary imports. |
+| `migration` | Remove database mutations from install and build hooks. Review the migration command before deploying. `plan` still blocks risky hooks. |
+
+A route can appear alongside a validation for the same URL. Neither a
+possible query nor a runtime finding automatically enables build secrets.
+
 ## Order
 
 ```bash
@@ -76,7 +169,7 @@ Every command accepts `--json` (one JSON object on stdout, no human prose) and
 
 For Dokploy, `target.dokploy.serverId: null` selects local deployment on a
 self-hosted instance that allows it. A quoted ID such as `"srv_eu_1"` selects
-an existing active deployment server in Epsylon 0.7. Set it before
+an existing active deployment server in Epsylon 0.8. Set it before
 `deploy --dry-run` on Dokploy Cloud or a remote-only instance.
 The app, database and migration worker must share one server and environment.
 If placement differs, restore the original selection before retrying. See
@@ -409,6 +502,73 @@ apart, when the connection fails or Coolify answers 5xx; the error then says
 how many attempts were made. Writes (`POST`, `PATCH`, `DELETE`) are sent once:
 Coolify may have applied one whose answer was lost, so rerun `deploy` instead.
 
+### Verify the application after deployment
+
+```sh
+epsylon deploy --wait --probe --probe-path /api/health/readiness --expect-status 200,204 --timeout 600 --json
+```
+
+Choose a public route that reads the database and returns an error when
+the query fails. With `--probe`, Epsylon waits for this deployment to
+finish, then checks the deployed hostname using the same DNS, server
+placement, TLS and HTTP checks as `status --probe`. This replaces the
+usual request to `/`. The host comes from the deployment. The defaults
+are `/` and any 2xx or 3xx. Redirects are never followed. The example
+rejects a redirect to a sign-in page.
+
+Both path and status options require `--wait --probe`. The path is public
+in the report. Never include a secret. The same path and code restrictions
+as [status](#status) apply. Invalid combinations, including `--dry-run`,
+exit 1 with `DEPLOY_PREREQUISITE` before any host write.
+
+The check uses the remaining `--timeout` budget. There are at most 12
+attempts, five seconds apart, with up to ten seconds per HTTPS request.
+The first success stops the checks. The command never redeploys or rolls
+back on a probe failure. A successful response cannot identify the serving
+revision by itself.
+
+| Outcome | Exit and follow-up |
+| --- | --- |
+| `ready` | 0. The host finished and the probe passed. |
+| `not-run` | 1, `DEPLOY_FAILED`. Check the deployment ID. A failed, cancelled, skipped or unconfirmed rollout cannot pass through an older instance. |
+| `dns-pending` or `certificate-pending` | 1, `PROBE_FAILED`. Verify all A and AAAA records, the public ingress and certificate issuance. |
+| `unavailable` or `timeout` | 1, `PROBE_FAILED`. Check server read permissions, the public hostname and the remaining time. |
+| `failed` | 1, `PROBE_FAILED`. Inspect the requested route, expected codes and application logs. |
+
+After a wait failure, use `data.serviceUuid` and `data.deploymentUuid`
+when assigned. `data.wait.deploymentStatus` reports the host outcome.
+`data.health` adds `outcome`, `attempts` and the last `probe` with the
+same fields as `status --probe`. A null probe means no result was available.
+To repeat only the check, run
+
+```sh
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204
+```
+
+### Troubleshoot an unavailable application
+
+Read `data.diagnostic.stage`, `evidence` and `nextStep` or the corresponding
+terminal lines. A finished deployment and an HTTP 500 can coexist.
+For a persistent 5xx, Epsylon may make one optional read of the last 100
+lines of the Coolify web service. With `status --probe` it only does this
+for an attached domain with a finished latest deployment. Check timestamps
+because container logs may cover earlier requests. The output contains
+fixed guidance and observed status codes. Raw logs, request headers and
+response bodies stay out of the report.
+
+| Stage | What to check |
+| --- | --- |
+| `deployment` | Open the reported deployment and check the first failed build step. |
+| `migration` | Verify the migration job and SQL history before restarting the web rollout. |
+| `startup` | For `EADDRINUSE`, check the start command and the process listening on port 3000. |
+| `database` | Prisma `P1001` indicates a connection problem. Verify the private database host, port and network from the app. For `P6001`, check the datasource protocol and generated client. |
+| `environment` | Compare required runtime names in `epsylon.yaml`, the environment file and the container. |
+| `http` or `unknown` | Verify routing and the exact request time. A 500 alone cannot establish a database failure. |
+
+If `diagnostic.logs` is `unavailable` or `inconclusive`, check log access
+and inspect the host panel. A missing permission leaves the original
+failure and exit code intact.
+
 ### Hostname already used
 
 When `COOLIFY_DOMAIN` is attached to another Coolify resource, Coolify answers
@@ -656,6 +816,7 @@ Probe shop.example.com: ready.
   DNS: 203.0.113.7
   Server (Coolify server 203.0.113.7): 203.0.113.7
   Points to the server: yes
+  GET / (expected 2xx/3xx)
   HTTPS: HTTP 200
   Certificate: valid, issued by Let's Encrypt R11, expires 2027-03-01T00:00:00.000Z
 ```
@@ -666,7 +827,7 @@ Probe shop.example.com: ready.
 - **Server**: the address Coolify reports for the application's server. For
   Coolify's own machine (`host.docker.internal`) the probe uses the host of
   `COOLIFY_URL` instead and says so.
-- **HTTPS**: `GET /` without following redirects must answer 2xx or 3xx with a
+- **HTTPS**: by default, `GET /` without following redirects must answer 2xx or 3xx with a
   certificate trusted for that hostname. Until DNS points at the server, the
   Coolify proxy cannot get a certificate for it.
 
@@ -675,6 +836,31 @@ hostname is not ready the command exits 1 with `PROBE_FAILED` and the reasons.
 With `--json`, `data.probe` holds `hostname`, `addresses`, `server` (`host`,
 `source`, `addresses`), `pointsToServer`, `https` (`status` and `certificate`:
 `issuer`, `validTo`, `valid`, `error`; or `error`) and `ok`.
+
+To check a database read, choose a public route that returns a failure
+status when its query fails. The probe checks the HTTP status only.
+
+```bash
+epsylon status --probe --probe-path /api/health/readiness --expect-status 200,204 --json
+```
+
+Both options require `--probe`. The example uses the first application
+domain. To choose another, pass `--probe shop.example.com`. The path must
+start with one slash and use at most 2,048 characters. Use ASCII letters,
+digits, `-`, `_`, `.`, `~` and single slashes between segments. Avoid `.`
+and `..` segments. URLs, escapes, query strings and fragments are rejected.
+Choose a public path without secrets because the result includes it.
+
+`--expect-status` replaces the default with a comma-separated list of
+codes from 200 to 599. The example fails on 307. Use `200,307` to accept
+that redirect explicitly. The probe never follows it. HTTPS has a ten-second
+deadline. DNS, server and certificate checks still apply.
+
+In JSON, `data.probe.path` and `expectedStatuses` give the effective
+path and accepted codes (an array or `"2xx/3xx"` by default).
+`https.status` holds the observed code when available. `failureReason`
+is null on success. A request failure sets `https.error`. The probe omits
+response headers and bodies. Invalid options exit 1 with `DEPLOY_PREREQUISITE`.
 
 ### `status --drift`: does Coolify still match the manifest?
 
