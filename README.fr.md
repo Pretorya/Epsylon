@@ -9,9 +9,9 @@ Déployez en local avec Dokploy auto-hébergé ou choisissez un
 [serveur existant](docs/deploy-dokploy.fr.md) sur Dokploy auto-hébergé
 ou Dokploy Cloud.
 
-Testez la [version candidate 0.8.0](docs/release/0.8.0.md) depuis les sources.
-Installez la version publiée avec `npm install -g epsylon`
-(Node.js 24 ou plus). Lancez `epsylon doctor` avant de générer les fichiers.
+Installez [Epsylon 0.8.0](docs/release/0.8.0.md) avec
+`npm install -g epsylon@0.8.0` sur Node.js 24 ou plus.
+Lancez `epsylon doctor` avant de générer les fichiers.
 Pour prévisualiser les changements, `epsylon deploy --dry-run` interroge
 l’hébergeur en lecture seule avec vos identifiants. Le parcours
 Coolify complet, avec les variables d'environnement et

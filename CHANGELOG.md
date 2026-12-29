@@ -2,7 +2,7 @@
 
 All notable changes to the published npm package are documented here.
 
-## [0.8.0] - Unreleased
+## [0.8.0] - 2026-12-29
 
 Read the [release notes](docs/release/0.8.0.md) and the
 [upgrade checklist](docs/release/upgrade-0.8.md) before updating a deployment.
