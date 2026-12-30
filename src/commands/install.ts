@@ -1,7 +1,11 @@
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import { inspectLockfile } from "../detectors/lockfile.js";
 import { toolchainInput } from "../detectors/stack.js";
+import { detectPackageManager, detectToolchain } from "../detectors/toolchain.js";
 import { vercelCommands } from "../detectors/vercel.js";
-import { imageRecipe, packageManagerLabel } from "../generators/docker.js";
+import { imageRecipe, packageManagerLabel, packageManagerRecipe } from "../generators/docker.js";
+import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 
 const checks = {
@@ -37,7 +41,55 @@ export function installDiagnostics(cwd: string, manifest: ManifestV1, tools = to
       "Cannot read vercel.json as a JSON object. Check installCommand and buildCommand manually.",
     );
 
-  const info = inspectLockfile(tools, manifest.stack);
+  const { summary, installWarnings, toolchain, skipped } = lockfileDiagnostics(
+    cwd,
+    manifest.stack,
+    tools,
+  );
+  return {
+    summary,
+    warnings: [...vercelWarnings, ...installWarnings],
+    vercelWarnings,
+    installWarnings,
+    skipped,
+    overrides,
+    data: {
+      toolchain,
+      ...(overrides.length ? { vercelCommands: overrides } : {}),
+    },
+  };
+}
+
+// A fix preview has no generated manifest. Respect a saved selection when
+// available, otherwise detect just the install inputs, without invoking Git.
+export function previewLockfile(cwd: string) {
+  const tools = toolchainInput(cwd);
+  const path = join(cwd, MANIFEST_FILENAME);
+  let stack: ManifestV1["stack"] | undefined;
+  if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
+    try {
+      stack = readManifestFile(path).stack;
+    } catch {
+      // As in doctor, invalid manifests do not override the detected manager.
+    }
+  }
+  stack ??= {
+    framework: "nextjs",
+    nextVersion: null,
+    packageManager: detectPackageManager(tools.dir, tools.pkg),
+    ...detectToolchain(tools.dir, tools.pkg, null),
+  };
+  const result = lockfileDiagnostics(cwd, stack, tools);
+  return { ...result, installWarnings: [...result.installWarnings, ...result.skipped] };
+}
+
+function lockfileDiagnostics(
+  cwd: string,
+  stack: ManifestV1["stack"],
+  tools: ReturnType<typeof toolchainInput>,
+) {
+  const recipe = packageManagerRecipe(stack);
+  const info = inspectLockfile(cwd, tools, stack);
   const {
     manager,
     versionSource,
@@ -45,12 +97,12 @@ export function installDiagnostics(cwd: string, manifest: ManifestV1, tools = to
     otherLockfiles,
     declaredManager,
     declaredVersion,
-    metadata,
+    manifests,
   } = info;
-  const root = manifest.project.root === "." ? "project root" : "workspace root";
-  const tool = manager === "unknown" ? "npm fallback" : packageManagerLabel(manifest.stack);
+  const root = tools.dir === cwd ? "project root" : "workspace root";
+  const tool = manager === "unknown" ? "npm fallback" : packageManagerLabel(stack);
   const source = info.version ? `from ${versionSource}` : versionSource;
-  const summary = `The image runs ${recipe.install} at the ${root} using ${tool} (${source}) with ${lockfile ?? "no matching lockfile"}.`;
+  const summary = `The image runs ${recipe.install} at the ${root} using ${tool} (${source}) with ${lockfile ?? "no matching lockfile"}. Manifests: ${manifests.map((m) => m.file).join(", ")}.`;
   const issues: string[] = [];
   if (otherLockfiles.length && lockfile) {
     issues.push(
@@ -71,39 +123,54 @@ export function installDiagnostics(cwd: string, manifest: ManifestV1, tools = to
     );
   if (issues.length) {
     issues.push("Align packageManager and the root lockfile.");
-    if (otherLockfiles.length) issues.push("Remove obsolete lockfiles.");
+    if (otherLockfiles.length) issues.push("Review competing lockfiles before removing any.");
     issues.push("Run epsylon init --update.");
   }
 
-  let problem: string | undefined;
-  if (metadata.status === "unreadable") problem = `Cannot read ${lockfile}.`;
-  if ("dependencies" in metadata) {
+  const commands = manager === "unknown" ? undefined : checks[manager];
+  const installWarnings: string[] = [];
+  const skipped: string[] = [];
+  if (manager === "unknown")
+    skipped.push(
+      "Unknown package manager. Confirm packageManager in package.json, review a matching root lockfile and verify a frozen install.",
+    );
+  if (issues.length) installWarnings.push(issues.join(" "));
+  for (const { file, metadata } of manifests) {
+    if (metadata.status === "unreadable") {
+      installWarnings.push(`Cannot read ${lockfile}.`);
+      break;
+    }
+    if (metadata.status === "unchecked" && lockfile) {
+      const reason = {
+        "unsupported-format": "Unsupported lockfile format",
+        "missing-importer": "Missing pnpm importer",
+        "unknown-resolution": "Unknown dependency resolution",
+        "missing-lockfile": "Missing lockfile",
+      }[metadata.reason];
+      skipped.push(`${reason} for ${file} in ${lockfile}.`);
+    }
+    if (!("dependencies" in metadata)) continue;
     const details = metadata.dependencies.map((name) => {
       const pin = metadata.pins.find((item) => item.name === name);
       return pin ? `${name} requested ${pin.requested}, locked ${pin.locked}` : name;
     });
     const names = details.length ? ` (${details.join(", ")})` : "";
-    problem =
-      metadata.status === "stale"
-        ? `Stale ${lockfile}. Locked packages fail to match required root dependencies${names}.`
-        : `Root dependency metadata differs between package.json and ${lockfile}${names}. Check whether npm ci accepts the resolution.`;
-  }
-  const commands = manager === "unknown" ? undefined : checks[manager];
-  const installWarnings: string[] = [];
-  if (problem && issues.length) installWarnings.push(issues.join(" "));
-  if (commands && (problem || issues.length))
     installWarnings.push(
-      `${problem ?? issues.join(" ")} Check in a clean copy at the ${root} with ${commands.check}. If needed, run ${commands.repair}, review the diff and repeat the check before committing.`,
+      metadata.status === "stale"
+        ? `Stale ${lockfile}. Locked packages fail to match required dependencies in ${file}${names}.`
+        : `Dependency metadata differs between ${file} and ${lockfile}${names}. Verify with a frozen install.`,
     );
+  }
+  if (commands && (installWarnings.length || skipped.length)) {
+    const verify = manager === "npm" ? "npm ci --ignore-scripts" : commands.check;
+    const advice = `Check in a clean copy at the ${root} with ${commands.check}. If needed, run ${commands.repair}, review the diff and verify with ${verify} before committing.`;
+    const messages = installWarnings.length ? installWarnings : skipped;
+    messages[messages.length - 1] += ` ${advice}`;
+  }
   return {
     summary,
-    warnings: [...vercelWarnings, ...installWarnings],
-    vercelWarnings,
     installWarnings,
-    overrides,
-    data: {
-      toolchain: { ...info, ...commands, install: recipe.install, root },
-      ...(overrides.length ? { vercelCommands: overrides } : {}),
-    },
+    skipped,
+    toolchain: { ...info, ...commands, install: recipe.install, root },
   };
 }

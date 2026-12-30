@@ -6,6 +6,7 @@ import { dependencyVersion, parsePackageJson } from "../detectors/stack.js";
 import { workspaceRoot } from "../detectors/workspace.js";
 import type { ProgramIO } from "../io.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
+import { previewLockfile } from "./install.js";
 import { applyNextConfig, proposeNextConfig } from "./next-config.js";
 import { stepByName } from "./steps.js";
 
@@ -34,7 +35,7 @@ export function registerFix(program: Command, io: ProgramIO): void {
 }
 
 // Read only the metadata that selects the application and its tracing root.
-// Never load project scripts, the manifest or unrelated workspace packages.
+// Installation advice is separate from the inputs covered by the approval.
 function preview(cwd: string) {
   if (realpathSync.native(cwd) !== cwd) throw Error();
   const inputs: string[] = [];
@@ -89,6 +90,18 @@ function runFix({ cwd, json, apply }: Options, io: ProgramIO) {
     }
   }
 
+  // Advisory only. Lockfiles are never included in an approval or written by fix.
+  let install: ReturnType<typeof previewLockfile> | undefined;
+  if (apply === undefined) {
+    try {
+      install = previewLockfile(app);
+    } catch {
+      return fail(
+        "FIX_INPUT_INVALID",
+        "Cannot inspect install inputs. Check the workspace package.json and lockfiles.",
+      );
+    }
+  }
   const action =
     change.kind === "edit" ? (apply === undefined ? "preview" : "applied") : change.kind;
   const reason =
@@ -109,11 +122,18 @@ function runFix({ cwd, json, apply }: Options, io: ProgramIO) {
         file: change.file,
         reason,
         next,
+        ...(install
+          ? { toolchain: install.toolchain, installWarnings: install.installWarnings }
+          : {}),
         ...(change.kind === "edit" ? { diff: change.diff, previewId: change.id } : {}),
       },
     });
   } else {
     io.writeOut(`App ${app}\n${change.file} ${action}\n${reason}\n`);
+    if (install) {
+      io.writeOut(`${install.summary}\n`);
+      for (const warning of install.installWarnings) io.writeOut(`Manual review: ${warning}\n`);
+    }
     if (proposal) io.writeOut(proposal.diff);
     io.writeOut(`${next}\n`);
   }

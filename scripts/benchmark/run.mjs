@@ -134,27 +134,25 @@ const database = profile === "--postgres";
 const comparison = profile === "--comparison";
 const lock = comparison ? reviewedLock(selected) : undefined;
 
-// Only the two pinned literal configs produced this exact reviewed insertion.
+// Pin the insertion site per reviewed source. These edits are configured runs only.
+const standaloneLines = new Map([
+  ["nextjs/saas-starter", 3],
+  ["prisma/nextjs-prisma-postgres-demo", 3],
+  ["vercel/chatbot", 6],
+  ["mickasmt/next-saas-stripe-starter", 4],
+]);
 function standaloneEdit(app, cwd) {
   const fix = (...args) =>
     JSON.parse(
-      checked(process.execPath, [
-        resolve("dist/cli.js"),
-        "init",
-        "--cwd",
-        cwd,
-        "--json",
-        "--fix-next",
-        ...args,
-      ]),
+      checked(process.execPath, [resolve("dist/cli.js"), "fix", "--cwd", cwd, "--json", ...args]),
     ).data;
-  if (!["nextjs/saas-starter", "prisma/nextjs-prisma-postgres-demo"].includes(app.repo))
-    return false;
+  const line = standaloneLines.get(app.repo);
+  if (!line) return false;
   const preview = fix();
   if (
     preview.action !== "preview" ||
     preview.diff !==
-      '--- a/next.config.ts\n+++ b/next.config.ts\n@@ -3,0 +4,1 @@\n+  output: "standalone",\n'
+      `--- a/next.config.ts\n+++ b/next.config.ts\n@@ -${line},0 +${line + 1},1 @@\n+  output: "standalone",\n`
   )
     throw Error("Review the Next.js config change");
   if (fix("--apply", preview.previewId).action !== "applied") throw Error("Edit failed");
@@ -197,8 +195,7 @@ function benchmark(app, mode) {
   const manifest = parse(readFileSync(path, "utf8"));
   if (mode === "configured") {
     const applied = comparison && standaloneEdit(app, cwd);
-    if (applied)
-      result.automatic = ["init --fix-next --apply: standalone output in next.config.ts"];
+    if (applied) result.automatic = ["fix --apply: standalone output in next.config.ts"];
     result.adjustments = configure(app, cwd, manifest, comparison ? { applied, lock } : undefined);
     if (database && app.repo === "nextjs/saas-starter") {
       const route = join(cwd, "app/api/epsylon-benchmark");

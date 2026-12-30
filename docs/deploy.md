@@ -102,12 +102,26 @@ separately for the manifest.
 On 0.8, use `epsylon init --fix-next` and `epsylon init --fix-next --apply PREVIEW_ID` instead. This flow remains available in 0.9. Its optional
 `--dry-run` previews only. Use the ID from the same command.
 
-The edit only adds missing options to a direct object or a single exported
-`const`, or creates `next.config.mjs`. Resolve wrappers, spreads, computed
-keys, conflicting choices, multiple files or links manually. To undo, remove
-only the added lines and import, or delete the newly created file if it
-has no later edits. Run the generated build to confirm the server starts.
-Report applied fixes as configuration changes in benchmarks.
+The edit inserts missing options into one literal object or creates
+`next.config.mjs`. The object can be inline or a `const` used only for the
+export. In 0.9, the inspector also recognises these plugin inputs without
+loading the plugins.
+
+- `withBotId(config)` with a named import from `botid/next/config`.
+- `createMDX()(config)` with a named import from `fumadocs-mdx/next`.
+- `plugins.reduce((config, plugin) => plugin(config), base)` where `plugins`
+  is a single-use constant array containing only `withBotId` or `createMDX()`.
+
+Named import aliases work. In a wrapped object, a conditional spread is safe
+only if both branches are object literals with keys limited to `basePath`,
+`assetPrefix` and `redirects`. Other wrappers, ambiguous spreads, computed
+keys, conflicting output modes, multiple files and links require manual review.
+The diff preserves plugin order. Build the image and verify the server and
+public assets because a plugin can still change its input at runtime.
+
+To undo, remove only the added lines and import, or delete the newly created
+file if it has no later edits. Count approved edits separately from untouched
+builds in benchmarks.
 
 ### Prisma engines and Docker
 
@@ -281,14 +295,24 @@ local `check` and `repair` commands. If several managers are possible, confirm
 the root `packageManager` and remove obsolete lockfiles. Run `epsylon init --update`
 after changing the selection.
 
-The npm check compares root requests and direct resolutions in lockfile formats
-2 and 3. A missing required package or a conflicting exact version is `stale`.
-A changed range alone is `metadata-mismatch`. Other lockfile formats are
-`unchecked`. Even if root metadata matches, transitive dependencies can fail.
-Run the indicated check in a clean copy with the same manager version. For npm,
-run `npm ci --dry-run --ignore-scripts`. If necessary, regenerate the lockfile
-with `npm install --package-lock-only --ignore-scripts`, review the diff and
-repeat the check before committing. Epsylon leaves lockfiles untouched.
+In 0.9, `doctor` and the `fix` preview compare direct requests with resolved
+versions offline. npm formats 2 and 3 use the root package. For pnpm format
+9.0, Epsylon checks the root and selected app entries in `importers`.
+`data.toolchain.manifests` lists each package path and result. A nested
+lockfile in an app does not replace the workspace lockfile.
+
+A missing required package or a version outside its range is `stale`. For
+example, Next.js 16.4.6 cannot satisfy 16.5.0. A changed request alone gives
+`metadata-mismatch`. `unchecked` carries a reason for unsupported formats,
+missing importers or unknown resolutions such as local links. Malformed files
+are `unreadable`. Transitive dependencies still need a real install.
+
+Read `data.installWarnings` in the fix preview even when the Next.js action
+is `unchanged`. `fix --apply` never edits dependencies or lockfiles. If a
+refresh is necessary, run the suggested `repair` in a clean copy using the
+selected manager at the install root. Review the diff, then verify with
+`npm ci --ignore-scripts` or `pnpm install --frozen-lockfile --ignore-scripts`.
+A manual refresh counts as manual configuration in the benchmark.
 
 ### Versions of the image
 

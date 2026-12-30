@@ -101,7 +101,7 @@ describe("reviewed fixes (#261, #262)", () => {
       source.replace("{", '{\r\n  output: "standalone",\r\n'),
     );
     expect(readFileSync(join(root, "epsylon.yaml"), "utf8")).toBe("private-value");
-    expect(fix(root).data).toEqual({
+    expect(fix(root).data).toMatchObject({
       action: "unchanged",
       file,
       app: root,
@@ -222,5 +222,103 @@ describe("reviewed fixes (#261, #262)", () => {
     expect(fix(root, "--apply", previewId).errors[0].code).toBe("FIX_APPLY_FAILED");
     expect(readFileSync(path, "utf8")).toBe(source);
     expect(readdirSync(root)).toEqual(before);
+  });
+});
+
+describe("statically identifiable plugin inputs (#263)", () => {
+  const imports = [
+    'import type { NextConfig } from "next";',
+    'import { createMDX as make } from "fumadocs-mdx/next";',
+    'import { withBotId } from "botid/next/config";',
+  ].join("\n");
+  const list =
+    "const plugins: ((config: NextConfig) => NextConfig)[] = [make(), /* order */ withBotId];";
+  const reduce = "export default plugins.reduce((config, plugin) => plugin(config), base);";
+
+  it("handles a direct MDX factory with an inline config", () => {
+    const path = join(root, "next.config.ts");
+    const text = `${imports}\nexport default make()({\n  reactStrictMode: true,\n});\n`;
+    writeFileSync(path, text);
+    const { previewId } = fix(root).data;
+    expect(fix(root, "--apply", previewId).data.action).toBe("applied");
+    expect(readFileSync(path, "utf8")).toBe(
+      text.replace("make()({", 'make()({\n  output: "standalone",'),
+    );
+    expect(fix(root).data.action).toBe("unchanged");
+  });
+
+  it("edits only the Stripe-style base object, preserving plugins and comments", () => {
+    const path = join(root, "next.config.ts");
+    const start = "const base: NextConfig = {";
+    const text = [
+      imports,
+      start,
+      "  // keep this comment",
+      '  images: { contentSecurityPolicy: "private-value" },',
+      "};",
+      list,
+      reduce,
+    ].join("\n");
+    writeFileSync(path, text);
+    const { previewId, diff } = fix(root).data;
+    expect(diff).toContain('@@ -4,0 +5,1 @@\n+  output: "standalone",');
+    expect(readFileSync(path, "utf8")).toBe(text);
+    expect(fix(root, "--apply", previewId).data.action).toBe("applied");
+    expect(readFileSync(path, "utf8")).toBe(
+      text.replace(start, `${start}\n  output: "standalone",`),
+    );
+    expect(fix(root).data.action).toBe("unchanged");
+  });
+
+  it("keeps Chatbot routing branches and traces from a nested member without evaluating code", () => {
+    const app = member("apps/web");
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "packages: [apps/*]\n");
+    const path = join(app, file);
+    const marker = join(app, "executed");
+    const text = `import { withBotId as bot } from "botid/next/config";
+import fs from "node:fs";
+const basePath = fs.writeFileSync(${JSON.stringify(marker)}, "private-value");
+const nextConfig = {
+  ...(basePath ? { basePath, assetPrefix: "/assets", redirects: async () => [] } : {}),
+  reactStrictMode: true,
+};
+export default bot(nextConfig);`;
+    writeFileSync(path, text);
+    const { previewId, diff } = fix(app).data;
+    expect(diff).toContain("outputFileTracingRoot");
+    expect(diff).toContain('output: "standalone"');
+    expect(fix(app, "--apply", previewId).data.action).toBe("applied");
+    const written = readFileSync(path, "utf8");
+    expect(written).toContain(text.slice(text.indexOf("  ...")));
+    expect(fix(app).data.action).toBe("unchanged");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it.each([
+    "export default withBotId({ ...other });",
+    "export default withBotId({ ...(flag ? { output: 'export' } : {}) });",
+    "export default withBotId({ ...(flag ? {} : { ...other }) });",
+    "export default withBotId({ [key]: true });",
+    "export default withBotId({ output: 'export' });",
+    "export default withBotId({ distDir: 'elsewhere' });",
+    "export default withBotId(base, {});",
+    "const alias = base; export default withBotId(base);",
+    "export default make(options)(base);",
+    "export default custom(base);",
+    `const plugins = [make(), unknown]; ${reduce}`,
+    `${list} const alias = plugins; ${reduce}`,
+    `${list} export default plugins.reduce((c, p) => p({ ...c }), base);`,
+    `${list} export default plugins.reduce(async (c, p) => p(c), base);`,
+    `${list} export default plugins.reduce((c, p) => c(p), base);`,
+    'import { withBotId as other } from "./plugin"; export default other(base);',
+  ])("keeps ambiguous or conflicting wrappers manual: %s", (code) => {
+    const path = join(root, "next.config.ts");
+    const text = `${imports}\nconst base = { env: { KEY: "private-value" } };\n${code}`;
+    writeFileSync(path, text);
+    const { data } = fix(root);
+    expect(data.action).toBe("manual");
+    expect(data.previewId).toBeUndefined();
+    expect(fix(root, "--apply", "stale").status).toBe("error");
+    expect(readFileSync(path, "utf8")).toBe(text);
   });
 });
