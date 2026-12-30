@@ -1,8 +1,9 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { isPostgresUrl } from "../manifest/environment.js";
 import { type BuildInputs, buildScripts, inspectSource } from "./build-inputs.js";
 import type { DatabaseQuery } from "./database-queries.js";
+import type { SourceReview } from "./source-review.js";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const EXAMPLE_FILES = [".env.example", ".env.local.example"] as const;
@@ -34,11 +35,17 @@ function isTooling(path: string): boolean {
 }
 
 /** Names only. Example values are never returned. */
-export function scanEnv(cwd: string): EnvUsage {
+export function scanEnv(cwd: string, review?: SourceReview, prefix = ""): EnvUsage {
   const declared = new Set<string>();
   for (const file of EXAMPLE_FILES) {
     for (const name of readExampleNames(join(cwd, file))) {
       declared.add(name);
+      review?.add(name, {
+        source: prefix + file,
+        phase: "unknown",
+        requirement: "unknown",
+        reason: "example name only",
+      });
     }
   }
 
@@ -46,6 +53,7 @@ export function scanEnv(cwd: string): EnvUsage {
   const application = new Set<string>();
   const buildInputs: BuildInputs = new Map();
   const scripts = buildScripts(cwd, buildInputs);
+  review?.scripts(buildInputs, prefix);
   const databaseQueries: DatabaseQuery[] = [];
   let prismaAccelerate = false;
   const databaseProviders = new Set<string>();
@@ -73,22 +81,34 @@ export function scanEnv(cwd: string): EnvUsage {
     if (!tooling && /['"]@prisma\/extension-accelerate['"]|\bwithAccelerate\s*\(/.test(text)) {
       prismaAccelerate = true;
     }
-    inspectSource(path, text, script, !tooling, buildInputs, databaseQueries, (name, fallback) => {
-      referenced.add(name);
-      if (!tooling && !fallback) application.add(name);
-      else if (
-        !tooling ||
-        /^next\.config\.[cm]?[jt]s$/.test(path) ||
-        ((prismaConfig || drizzleConfig) && isPostgresUrl(name))
-      )
-        declared.add(name);
-    });
+    inspectSource(
+      path,
+      text,
+      script,
+      !tooling,
+      buildInputs,
+      databaseQueries,
+      (name, fallback) => {
+        referenced.add(name);
+        if (!tooling && !fallback) application.add(name);
+        else if (
+          !tooling ||
+          /^next\.config\.[cm]?[jt]s$/.test(path) ||
+          ((prismaConfig || drizzleConfig) && isPostgresUrl(name))
+        )
+          declared.add(name);
+      },
+      review,
+      prefix,
+    );
   }
 
   // Prisma can be the only consumer of a direct URL.
   for (const file of ["prisma/schema.prisma", "schema.prisma"]) {
     let text: string;
     try {
+      if (file.startsWith("prisma/") && !lstatSync(join(cwd, "prisma")).isDirectory()) continue;
+      if (!lstatSync(join(cwd, file)).isFile()) continue;
       text = readFileSync(join(cwd, file), "utf8");
     } catch (error) {
       if (isEnoent(error)) continue;
@@ -105,6 +125,12 @@ export function scanEnv(cwd: string): EnvUsage {
       if (name && isPostgresUrl(name)) {
         referenced.add(name);
         application.add(name);
+        review?.add(name, {
+          source: prefix + file,
+          phase: "unknown",
+          requirement: "unknown",
+          reason: "Prisma datasource",
+        });
       }
     }
   }
@@ -175,6 +201,7 @@ export function isSecretEnvName(name: string): boolean {
 
 function readExampleNames(filePath: string): string[] {
   try {
+    if (!lstatSync(filePath).isFile()) return [];
     return parseEnvExample(readFileSync(filePath, "utf8"));
   } catch (error) {
     if (isEnoent(error)) {

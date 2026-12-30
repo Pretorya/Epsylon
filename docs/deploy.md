@@ -153,6 +153,35 @@ target platform. Avoid adding obsolete libraries. With an engine-free client,
 check the driver adapter and migration tooling separately. MySQL and SQLite
 still require external management. Doctor changes no provider or package.
 
+### When does the app need a variable?
+
+Run `epsylon doctor --cwd apps/web --json` for a workspace app, or omit
+`--cwd` at the app root. Read `data.environmentInputs` alongside the
+existing `data.buildInputs`. Each entry describes one name.
+
+- `phase` summarises the observed uses as `build-only`, `runtime-only`,
+  `shared` or `unknown`. A shared module can load during both page
+  collection and server startup. Check `evidence` for each path and reason.
+  Computed keys such as `process.env[key]` appear by location only in
+  `data.dynamicEnvironment`.
+- `requirement` is `required`, `conditional`, `optional` or `unknown`.
+  Check each guard, fallback and expected `shape`. For example, Rallly
+  compares `NEXT_PUBLIC_SELF_HOSTED` with a boolean string. Its optional
+  `NEXT_PUBLIC_COOKIE_DOMAIN` takes a bare registrable domain without
+  protocol, port or path. `SECRET_PASSWORD` needs at least 32 characters.
+  Doctor describes these constraints without testing your secret values.
+- `settings` shows the manifest flags (detected defaults before `init`)
+  or `null` for an undeclared name. `delivery` and `action` explain how
+  to resolve differences. Keep `NEXT_PUBLIC_` build arguments safe for
+  browsers. Rename a private variable marked `blocked`. For a runtime
+  guard like Umami's `APP_SECRET`, supply a private value with
+  `deploy --env-file`. Review conditional build checks separately.
+  Only enable `build: true` for a trusted build that needs a private
+  BuildKit secret. `init --update` preserves reviewed variable settings.
+
+The scan includes workspace dependencies with a build step. It never runs
+application code. Review unknown callers and dynamic keys manually.
+
 ### Database access during a build
 
 Read `data.databaseAccess` alongside `data.buildInputs` and
@@ -162,6 +191,7 @@ never runs it, reads secret values from your environment or tests connectivity.
 
 | Phase | What to check |
 | --- | --- |
+| `collection` | Check imports. A client constructor or a validation guard may fail before rendering. Defer initialization if the module needs runtime inputs. |
 | `validation` / `build-input` | Check the named variable and the guard or script that consumes it. A valid URL can still point to an unreachable server. |
 | `build-query` / `prerender` | Inspect the indicated script, module import or route. Move live reads to request time, for example with [connection()](https://nextjs.org/docs/app/api-reference/functions/connection) before the query. If static generation needs rows, provide an isolated database reachable from the builder and opt into secrets only for trusted builds. |
 | `runtime` | Verify the running app's connection. Keep credentials at runtime. |
@@ -170,6 +200,38 @@ never runs it, reads secret values from your environment or tests connectivity.
 
 A route can appear alongside a validation for the same URL. Neither a
 possible query nor a runtime finding automatically enables build secrets.
+
+Both `doctor` and the `fix` preview report `route`, `kind` and, for linked
+helpers, `via` in `data.databaseAccess`. A conditional import leaves execution
+uncertain. For example, the SaaS starter's `/pricing` calls Stripe
+(`external-request`). Its imported Postgres client alone proves no query.
+In the Prisma demo, compare the runtime query on `/` with the possible
+prerender on `/posts`. Check each `source` and `confidence` before editing.
+
+For live data in an App Router page, a reviewed change might look like this
+with an existing Prisma client.
+
+```tsx
+import { connection } from "next/server"
+
+export default async function Posts() {
+  await connection()
+  const rows = await prisma.post.findMany()
+  return <p>{rows.length}</p>
+}
+```
+
+A module-level read still runs before `connection()`. Defer it too. Review
+`getServerSideProps` for the Pages Router. Request rendering can reduce
+caching, needs a database available at runtime and precludes static export.
+To keep static output, consider a reviewed snapshot or explicit inputs from
+an isolated test database. Never connect production to an image build.
+A build secret alone cannot provide connectivity.
+
+The advice is manual. `fix --apply` leaves page logic and caching untouched.
+Run `pnpm test:compose next-postgres-app` in the Epsylon repository to build
+the fixture offline after dependency installation, check changing Postgres
+rows at runtime and test the same offline image with and without a secret.
 
 ## Order
 

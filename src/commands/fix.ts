@@ -1,11 +1,14 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
+import { scanEnv } from "../detectors/env-scan.js";
 import { inspectNextConfig } from "../detectors/next-config.js";
+import { SourceReview } from "../detectors/source-review.js";
 import { dependencyVersion, parsePackageJson } from "../detectors/stack.js";
 import { workspaceRoot } from "../detectors/workspace.js";
 import type { ProgramIO } from "../io.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
+import { routeAccess, routeMessages } from "./build-inputs.js";
 import { previewLockfile } from "./install.js";
 import { proposeMigrationHook } from "./migration-hook.js";
 import { proposeNextConfig } from "./next-config.js";
@@ -97,14 +100,18 @@ function runFix({ cwd, json, apply, migrations }: Options, io: ProgramIO) {
   }
 
   // Advisory only. Lockfiles are never included in an approval or written by fix.
+  let routes: ReturnType<typeof routeAccess> = [];
   let install: ReturnType<typeof previewLockfile> | undefined;
   if (apply === undefined) {
     try {
       install = previewLockfile(app);
+      const review = new SourceReview();
+      const usage = scanEnv(app, review);
+      routes = routeAccess(usage.databaseQueries, review.linked());
     } catch {
       return fail(
         "FIX_INPUT_INVALID",
-        "Cannot inspect install inputs. Check the workspace package.json and lockfiles.",
+        "Cannot inspect preview inputs. Check project sources, workspace package.json and lockfiles.",
       );
     }
   }
@@ -136,6 +143,7 @@ function runFix({ cwd, json, apply, migrations }: Options, io: ProgramIO) {
         file: change.file,
         reason,
         next,
+        ...(routes.length ? { databaseAccess: routes } : {}),
         ...(install
           ? { toolchain: install.toolchain, installWarnings: install.installWarnings }
           : {}),
@@ -148,6 +156,7 @@ function runFix({ cwd, json, apply, migrations }: Options, io: ProgramIO) {
       io.writeOut(`${install.summary}\n`);
       for (const warning of install.installWarnings) io.writeOut(`Manual review: ${warning}\n`);
     }
+    for (const { message } of routeMessages(routes)) io.writeOut(`Manual review: ${message}\n`);
     if (proposal) io.writeOut(proposal.diff);
     io.writeOut(`${next}\n`);
   }
