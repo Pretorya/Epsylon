@@ -74,22 +74,33 @@ CommonJS. This keeps shared files in the image and places the server at
 `.next/standalone/apps/web/server.js`. An environment variable or
 `process.cwd()` alone cannot establish that root during static analysis.
 
-Run these commands in the app directory or pass the same `--cwd apps/web`
-to each. Save any local edits first.
+In the 0.9 development version, select the same app at each step. Omit
+`--cwd apps/web` when running inside the app. Save your changes and stop
+other writers before applying. Replace `PREVIEW_ID` with the ID from the
+diff you reviewed.
 
 ```bash
-epsylon doctor
-epsylon init --fix-next
-# Replace PREVIEW_ID with the identifier from the reviewed diff
-epsylon init --fix-next --apply PREVIEW_ID
-epsylon doctor
+epsylon doctor --cwd apps/web
+epsylon fix --cwd apps/web
+epsylon fix --cwd apps/web --apply PREVIEW_ID
+epsylon fix --cwd apps/web --json
 ```
 
-`--fix-next` alone or with `--dry-run` previews a unified diff without writing.
-Unchanged fragments on a split line may appear as `[unchanged]` to hide
-literals. With `--json` read `data.action`, `data.diff` and `data.previewId`.
-Apply rechecks the proposal before writing. If it changed, preview again.
-Repeat runs report `unchanged`. Run ordinary `init` separately for the manifest.
+`fix` previews without writing. It shows the app, file, reason and a
+unified diff. `[unchanged]` hides existing source on split lines. With
+`--json` read `data.app`, `data.file`, `data.reason`, `data.action` and
+`data.next`. Only `preview` and `applied` include `data.previewId` and
+`data.diff`. A `manual` result needs review. `unchanged` means the standalone
+settings already match. Neither result can be applied.
+
+After a successful apply, preview again to check for `unchanged`. An old ID,
+a different app or a changed proposal fails with exit 1. Check the local
+diff and permissions, resolve any conflicting changes, then review a new
+preview. No backup is saved. Run `doctor` for other findings and `init`
+separately for the manifest.
+
+On 0.8, use `epsylon init --fix-next` and `epsylon init --fix-next --apply PREVIEW_ID` instead. This flow remains available in 0.9. Its optional
+`--dry-run` previews only. Use the ID from the same command.
 
 The edit only adds missing options to a direct object or a single exported
 `const`, or creates `next.config.mjs`. Resolve wrappers, spreads, computed

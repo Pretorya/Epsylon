@@ -81,30 +81,42 @@ function edit({ config, findings, up }: Inspection) {
 function preview(cwd: string) {
   if (workspaceApps(cwd).length) throw Error();
   detectStack(cwd, undefined, null);
-  const inspection = inspectNextConfig(cwd);
+  return proposeNextConfig(cwd, inspectNextConfig(cwd));
+}
+
+export function proposeNextConfig(cwd: string, inspection: Inspection, inputs?: string[]) {
   const { config, findings } = inspection;
+  const reason = findings
+    .filter((f) => f.state !== "compatible")
+    .map((f) => nextConfigMessage(config.file, f))
+    .join(" ");
   if (findings.some((f) => f.state === "incompatible" || f.state === "indeterminate"))
-    return {
-      reason: findings
-        .filter((f) => f.state !== "compatible")
-        .map((f) => nextConfigMessage(config.file, f))
-        .join(" "),
-    };
-  if (findings.every((f) => f.state === "compatible")) return { file: config.file, id: undefined };
+    return { kind: "manual" as const, file: config.file, reason };
+  if (!reason) return { kind: "unchanged" as const, file: config.file };
   const change = edit(inspection);
   if (!change)
     return {
+      kind: "manual" as const,
+      file: config.file,
       reason:
         "Review outputFileTracingRoot manually and resolve it to the absolute workspace root.",
     };
+  // Preserve the init --fix-next ID contract. A fix approval also covers app selection.
+  const state = inputs ? ["fix/v1", cwd, inputs, config, change] : [cwd, config, change.text];
   const id = createHash("sha256")
-    .update(JSON.stringify([cwd, config, change.text]))
+    .update(JSON.stringify(state))
     .digest("hex")
-    .slice(0, 16);
-  return { file: config.file, mode: config.mode, id, ...change };
+    .slice(0, inputs ? 64 : 16);
+  return { kind: "edit" as const, file: config.file, mode: config.mode, reason, id, ...change };
 }
 
-function apply(cwd: string, change: Extract<ReturnType<typeof preview>, { id: string }>) {
+type Proposal = ReturnType<typeof proposeNextConfig>;
+
+export function applyNextConfig(
+  cwd: string,
+  change: Extract<Proposal, { kind: "edit" }>,
+  refresh: () => Proposal,
+) {
   const path = join(cwd, change.file);
   const temp = join(cwd, `.epsylon-next-${randomUUID()}.tmp`);
   const fd = openSync(temp, "wx", 0o600);
@@ -115,8 +127,8 @@ function apply(cwd: string, change: Extract<ReturnType<typeof preview>, { id: st
     } finally {
       closeSync(fd);
     }
-    const fresh = preview(cwd);
-    if (!("id" in fresh) || fresh.id !== change.id) throw Error();
+    const fresh = refresh();
+    if (fresh.kind !== "edit" || fresh.id !== change.id) throw Error();
     if (change.mode === undefined) linkSync(temp, path);
     else renameSync(temp, path);
   } finally {
@@ -142,13 +154,14 @@ export function runNextConfig(
   }
   try {
     const change = preview(cwd);
-    if (change.reason !== undefined) return fail(change.reason);
-    if (change.id && applyId !== undefined) {
+    if (change.kind === "manual") return fail(change.reason);
+    if (change.kind === "edit" && applyId !== undefined) {
       if (change.id !== applyId)
         return fail("Preview mismatch. Review a fresh epsylon init --fix-next diff.");
-      apply(cwd, change);
+      applyNextConfig(cwd, change, () => preview(cwd));
     }
-    const action = !change.id ? "unchanged" : applyId === undefined ? "preview" : "applied";
+    const action =
+      change.kind === "unchanged" ? "unchanged" : applyId === undefined ? "preview" : "applied";
     if (json)
       writeJsonEnvelope(io, {
         command: "init",
@@ -156,10 +169,10 @@ export function runNextConfig(
         data: {
           file: change.file,
           action,
-          ...(change.id ? { diff: change.diff, previewId: change.id } : {}),
+          ...(change.kind === "edit" ? { diff: change.diff, previewId: change.id } : {}),
         },
       });
-    else if (change.id && action === "preview")
+    else if (change.kind === "edit" && action === "preview")
       io.writeOut(
         `${change.diff}Review this diff. To apply in the same app directory, repeat with --apply ${change.id}\n`,
       );

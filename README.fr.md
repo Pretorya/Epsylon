@@ -28,6 +28,7 @@ Pour lancer `check` sur chaque pull request, copiez le workflow de
 | Commande         | Ce qu'elle fait                                                                                                |
 | ---------------- | -------------------------------------------------------------------------------------------------------------- |
 | `epsylon doctor` | Vérifie les outils et la compatibilité du projet sans écrire de fichier                                        |
+| `epsylon fix`    | Prévisualise et applique les corrections Next.js validées (0.9 en développement)                               |
 | `epsylon init`   | Analyse votre dépôt et écrit `epsylon.yaml`                                                                    |
 | `epsylon plan`   | Génère un `Dockerfile`, un `docker-compose.yml` et un runbook de migration                                     |
 | `epsylon check`  | Lance des contrôles de conformité techniques (région, secrets, TLS, sauvegardes…)                              |
@@ -52,9 +53,11 @@ vaut 1 en cas d’erreur bloquante et 0 si le rapport ne contient que des
 succès, des avertissements ou des contrôles ignorés.
 Voir [comment lire le rapport](docs/deploy.fr.md#diagnostic-local).
 
-Si les réglages du mode standalone manquent, lancez `epsylon init --fix-next`
-dans le dossier de l’application. [Examinez le diff](docs/deploy.fr.md#mode-standalone-de-nextjs)
-avant de l’appliquer. Ce mode laisse `epsylon.yaml` intact.
+Dans la 0.9 en développement, lancez `epsylon fix` depuis le dossier de
+l’application. [Examinez les changements](docs/deploy.fr.md#mode-standalone-de-nextjs)
+avant d’y lancer `epsylon fix --apply PREVIEW_ID`. Seule la configuration
+Next.js sélectionnée peut changer. En 0.8, utilisez `epsylon init --fix-next`
+pour les deux étapes.
 
 Lors de la mise à niveau, conservez vos identifiants de services et vérifiez
 le résultat de `epsylon init --update --dry-run`. Une migration dans un

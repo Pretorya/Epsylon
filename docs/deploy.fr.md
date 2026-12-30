@@ -82,24 +82,34 @@ se trouve dans `.next/standalone/apps/web/server.js`. Une variable
 d’environnement ou `process.cwd()` ne suffit pas à confirmer cette racine
 par analyse statique.
 
-Enregistrez vos modifications locales. Lancez ces commandes dans le dossier
-de l’application ou ajoutez le même `--cwd apps/web` à chacune.
+Avec la 0.9 en développement, sélectionnez la même application à chaque
+étape. Omettez `--cwd apps/web` depuis son dossier. Sauvegardez vos
+modifications et arrêtez les autres processus qui écrivent dans les
+fichiers concernés. Remplacez `PREVIEW_ID` par l’identifiant du diff vérifié.
 
 ```bash
-epsylon doctor
-epsylon init --fix-next
-# Remplacez PREVIEW_ID par l’identifiant du diff que vous avez vérifié
-epsylon init --fix-next --apply PREVIEW_ID
-epsylon doctor
+epsylon doctor --cwd apps/web
+epsylon fix --cwd apps/web
+epsylon fix --cwd apps/web --apply PREVIEW_ID
+epsylon fix --cwd apps/web --json
 ```
 
-`--fix-next` seul ou avec `--dry-run` affiche un diff unifié sans écrire.
-Sur les lignes scindées, `[unchanged]` masque le contenu conservé pour
-protéger les valeurs sensibles. Avec `--json`, consultez `data.action`,
-`data.diff` et `data.previewId`. La commande revérifie la proposition avant
-d’écrire. Si elle a changé, relancez la prévisualisation. Une fois la
-correction appliquée, les exécutions suivantes indiquent `unchanged`.
-Lancez `init` séparément pour le manifeste.
+`fix` affiche l’application, le fichier, le motif et un diff unifié sans
+écrire. Sur les lignes scindées, `[unchanged]` masque le contenu existant.
+Avec `--json`, consultez `data.app`, `data.file`, `data.reason`, `data.action`
+et `data.next`. Seules les actions `preview` et `applied` incluent
+`data.previewId` et `data.diff`. Un résultat `manual` demande une intervention
+manuelle. `unchanged` indique que les réglages standalone conviennent déjà.
+Ces deux résultats ne permettent aucune écriture.
+
+Après application, vérifiez que `fix` indique `unchanged`. Un identifiant
+périmé, une autre application ou une proposition modifiée entraîne un code
+de sortie 1. Vérifiez le diff local et les permissions, réglez les conflits,
+puis examinez une nouvelle proposition. Aucune sauvegarde n’est conservée.
+Lancez `doctor` pour les autres contrôles et `init` séparément pour le manifeste.
+
+En 0.8, utilisez `epsylon init --fix-next` puis `epsylon init --fix-next --apply PREVIEW_ID`. Cette commande reste disponible en 0.9. Son option
+`--dry-run` sert à la prévisualisation. Utilisez l’identifiant de la même commande.
 
 L’outil ajoute les options manquantes à un objet exporté directement ou
 via une constante simple, ou crée `next.config.mjs`. Traitez manuellement

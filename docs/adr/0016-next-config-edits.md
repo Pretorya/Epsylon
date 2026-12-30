@@ -5,6 +5,7 @@
 | **Status** | Accepted |
 | **Amends** | [ADR-0004](0004-manifest-v1-and-init.md), [ADR-0014](0014-pnpm-workspaces.md) |
 | **Issues** | #235, #236 |
+| **Amended by** | [ADR-0017](./0017-reviewed-fixes.md) |
 
 ## Context
 
