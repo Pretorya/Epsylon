@@ -418,7 +418,7 @@ export function packageManagerLabel(stack: ManifestV1["stack"]): string {
     : `${packageManager} ${packageManagerVersion}`;
 }
 
-function packageManagerRecipe(stack: ManifestV1["stack"]): PackageManagerRecipe {
+export function packageManagerRecipe(stack: ManifestV1["stack"]): PackageManagerRecipe {
   const { packageManagerVersion: version } = stack;
   const hasCorepack =
     Number.parseInt(stack.nodeVersion ?? `${DEFAULT_NODE_MAJOR}`, 10) < NODE_WITHOUT_COREPACK;

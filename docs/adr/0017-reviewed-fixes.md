@@ -5,7 +5,7 @@
 | **Status** | Accepted |
 | **Date** | 2026-12-30 |
 | **Amends** | [ADR-0016](./0016-next-config-edits.md) |
-| **Issues** | #261, #262 |
+| **Issues** | #261, #262, #263, #264 |
 
 ## Context
 
@@ -38,6 +38,18 @@ directory, preserve existing permission bits and recheck the inputs before
 publication. Create a missing file exclusively or replace an existing one
 by rename. Never apply multiple files in a loop. A future multi-file fix
 must first specify how to recover from a failed commit.
+
+### Plugin inputs and installation advice
+
+Inspect a plugin input only when the import, call shape and base object
+are unambiguous. The [supported forms](../deploy.md#nextjs-standalone-output)
+cover BotID and Fumadocs MDX. Only edit the literal itself. Plugin behavior
+remains a runtime check.
+
+A `fix` preview also reports offline install evidence in `data.toolchain`
+and `data.installWarnings`. This advice is independent of the Next.js edit.
+A lockfile refresh always requires separate manual review and verification
+in a clean install. It never forms part of the approval.
 
 ### Output
 

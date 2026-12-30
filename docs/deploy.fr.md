@@ -111,14 +111,29 @@ Lancez `doctor` pour les autres contrôles et `init` séparément pour le manife
 En 0.8, utilisez `epsylon init --fix-next` puis `epsylon init --fix-next --apply PREVIEW_ID`. Cette commande reste disponible en 0.9. Son option
 `--dry-run` sert à la prévisualisation. Utilisez l’identifiant de la même commande.
 
-L’outil ajoute les options manquantes à un objet exporté directement ou
-via une constante simple, ou crée `next.config.mjs`. Traitez manuellement
-les fonctions d’enrobage, les décompositions d’objets, les clés calculées,
-les choix contradictoires, les fichiers multiples et les liens. Pour annuler,
-retirez uniquement les lignes et l’import ajoutés ou supprimez le nouveau
-fichier si vous ne l’avez pas modifié depuis. Vérifiez le démarrage avec
-le build généré. Dans les comparatifs, comptez ces corrections parmi les
-changements de configuration.
+L’outil ajoute les options manquantes à un objet littéral ou crée
+`next.config.mjs`. L’objet peut être défini directement ou via une constante
+utilisée uniquement pour l’export. La 0.9 reconnaît également les formes
+suivantes sans charger les plugins.
+
+- `withBotId(config)` avec un import nommé depuis `botid/next/config`.
+- `createMDX()(config)` avec un import nommé depuis `fumadocs-mdx/next`.
+- `plugins.reduce((config, plugin) => plugin(config), base)` si `plugins`
+  est un tableau constant utilisé une seule fois et contenant uniquement
+  `withBotId` ou `createMDX()`.
+
+Les imports nommés peuvent avoir des alias. Dans ces configurations,
+une décomposition conditionnelle est acceptée si ses deux branches sont
+des objets littéraux dont les seules clés possibles sont `basePath`,
+`assetPrefix` et `redirects`. Traitez manuellement les autres plugins, les
+décompositions ambiguës, les clés calculées, les modes de sortie
+incompatibles, les fichiers multiples et les liens. L’ordre des plugins
+est conservé. Un plugin peut encore modifier les options à l’exécution.
+Construisez l’image et vérifiez le serveur et les fichiers publics.
+
+Pour annuler, retirez uniquement les lignes et l’import ajoutés ou supprimez
+le nouveau fichier si vous ne l’avez pas modifié depuis. Dans les comparatifs,
+comptez séparément les corrections validées et les builds sans modification.
 
 ### Moteurs Prisma et Docker
 
@@ -303,15 +318,28 @@ retenu, les autres candidats et les commandes locales `check` et `repair`.
 En cas d’ambiguïté, vérifiez `packageManager` à la racine et retirez les
 lockfiles obsolètes. Relancez `epsylon init --update` après un changement.
 
-Pour les lockfiles npm de format 2 ou 3, Epsylon compare les dépendances
-déclarées à la racine aux versions verrouillées. Une dépendance requise absente
-ou une version exacte incompatible donne `stale`. Un simple changement de plage
-donne `metadata-mismatch`. Les autres formats restent `unchecked`. Les dépendances
-transitives peuvent encore poser problème. Testez dans une copie propre avec
-la même version du gestionnaire. Pour npm, lancez `npm ci --dry-run --ignore-scripts`.
-Si nécessaire, régénérez le lockfile avec `npm install --package-lock-only --ignore-scripts`,
-relisez les changements et répétez le contrôle avant le commit. Epsylon laisse
-les lockfiles intacts.
+En 0.9, `doctor` et la prévisualisation de `fix` comparent hors ligne les
+dépendances directes aux versions verrouillées. Pour npm (formats 2 et 3),
+la comparaison porte sur la racine. Pour pnpm (format 9.0), elle utilise les
+entrées `importers` de la racine et de l’application choisie.
+`data.toolchain.manifests` détaille les chemins et les résultats. Un lockfile
+dans le dossier de l’application ne remplace pas celui du monorepo.
+
+Une dépendance requise absente ou une version hors plage donne `stale`.
+Par exemple, Next.js 16.4.6 ne satisfait pas une demande de 16.5.0. Un
+simple changement de plage donne `metadata-mismatch`. `unchecked` précise
+la raison du contrôle incomplet, par exemple un format non pris en charge,
+une entrée absente ou une résolution inconnue comme un lien local.
+Un fichier illisible donne `unreadable`. Une installation réelle reste
+nécessaire pour les dépendances transitives.
+
+Consultez `data.installWarnings` dans la prévisualisation de `fix` même
+quand la configuration Next.js indique `unchanged`. `fix --apply` laisse les
+dépendances et lockfiles intacts. Si une mise à jour est nécessaire, lancez
+la commande `repair` proposée à la racine d’installation dans une copie propre
+avec le gestionnaire sélectionné. Relisez le diff, puis vérifiez-le avec
+`npm ci --ignore-scripts` ou `pnpm install --frozen-lockfile --ignore-scripts`.
+Dans le benchmark, cette mise à jour compte comme une adaptation manuelle.
 
 ### Versions de l'image
 

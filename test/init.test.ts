@@ -92,7 +92,8 @@ describe("pnpm workspaces (#191)", () => {
     const app = join(root, "apps/web");
     const file = join(app, "epsylon.yaml");
     const rootPackage = join(root, "package.json");
-    writeFileSync(rootPackage, JSON.stringify({ engines: { node: "24.x" } }));
+    const { devDependencies } = JSON.parse(readFileSync(rootPackage, "utf8"));
+    writeFileSync(rootPackage, JSON.stringify({ devDependencies, engines: { node: "24.x" } }));
     const result = await run("init", "--cwd", app, "--json");
     expect(JSON.parse(result.stdout).data.warnings).toBeUndefined();
     const manifest = readManifestFile(file);
@@ -107,7 +108,7 @@ describe("pnpm workspaces (#191)", () => {
     manifest.stack.packageManager = "unknown";
     delete manifest.stack.packageManagerVersion;
     writeManifestFile(file, manifest);
-    writeFileSync(rootPackage, JSON.stringify({ packageManager: "pnpm@10.33.0" }));
+    writeFileSync(rootPackage, JSON.stringify({ devDependencies, packageManager: "pnpm@10.33.0" }));
     expect((await run("init", "--update", "--cwd", app)).exitCode).toBe(0);
     expect(readManifestFile(file)).toMatchObject({
       project: { name: "custom", root: "apps/web" },

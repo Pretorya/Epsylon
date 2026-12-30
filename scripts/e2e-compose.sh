@@ -71,8 +71,12 @@ esac
 # Prove the reviewed standalone edit builds a runnable image in both layouts.
 if [[ "$1" = next-postgres-app || "$1" = pnpm-turbo ]]; then
   sed -i '/^  output:/d; /^  outputFileTracingRoot:/d; /^import { resolve }/d' "$app_dir/next.config.mjs"
-  preview="$(node "$cli" init --cwd "$app_dir" --fix-next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).data.previewId')"
-  node "$cli" init --cwd "$app_dir" --fix-next --apply "$preview"
+  preview="$(node "$cli" fix --cwd "$app_dir" --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).data.previewId')"
+  node "$cli" fix --cwd "$app_dir" --apply "$preview"
+  if [ "$1" = next-postgres-app ]; then
+    mkdir -p "$app_dir/public"
+    echo "wrapped app asset" > "$app_dir/public/wrapped.txt"
+  fi
 fi
 node "$cli" init --cwd "$app_dir" --target "$target"
 if [ "$1" = prisma-npm ]; then
@@ -110,6 +114,8 @@ for attempt in $(seq 1 30); do
       echo "ok - standalone workspace app uses the shared build and serves public files"
     fi
     if [ "$1" = next-postgres-app ]; then
+      "${compose[@]}" exec -T app wget -qO- http://127.0.0.1:3000/wrapped.txt | grep -q "wrapped app asset"
+      echo "ok - reviewed BotID configuration serves the public asset"
       "${compose[@]}" exec -T app node -e '
         const env = process.env;
         if ("EPSYLON_OPTIONAL_MISSING" in env || env.EPSYLON_OPTIONAL_PRESENT !== "provided" ||

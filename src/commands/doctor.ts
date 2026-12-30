@@ -220,13 +220,8 @@ function inspectProject(
     [install.summary, ...issues].join(" "),
   );
   for (const warning of install.vercelWarnings) add("vercel", "warning", "image build", warning);
-  if (tool.lockfile && tool.metadata.status === "unchecked")
-    add(
-      "lockfile-metadata",
-      "skipped",
-      "image install",
-      `Cannot verify resolutions statically. In a clean copy run ${tool.check} at the ${tool.root}.`,
-    );
+  if (install.skipped.length)
+    add("lockfile-metadata", "skipped", "image install", install.skipped.join(" "));
 
   const { config, findings } = inspectNextConfig(cwd);
   data.nextConfig = { file: config.file, findings };

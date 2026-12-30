@@ -490,3 +490,178 @@ export default async function Posts(){ return prisma.post.findMany() }`,
     );
   });
 });
+
+describe("shared lockfile guidance (#264)", () => {
+  function preview(cwd: string) {
+    const { io, read } = output();
+    buildProgram(io).parse(["fix", "--cwd", cwd, "--json"], { from: "user" });
+    expect(process.exitCode).toBe(0);
+    const { out, err } = read();
+    expect(err).toBe("");
+    expect(out.trim().split("\n")).toHaveLength(1);
+    expect(out).not.toContain("private-value");
+    return JSON.parse(out).data;
+  }
+
+  it("reports both ixartz problems offline, keeps the approval scoped to Next.js and never runs npm", () => {
+    const cwd = app();
+    const path = join(cwd, "package-lock.json");
+    const lock = JSON.parse(readFileSync(path, "utf8"));
+    lock.packages["node_modules/next"] = {
+      version: "16.4.6",
+      resolved: "https://private-value@registry.invalid/pkg",
+    };
+    const original = JSON.stringify(lock);
+    writeFileSync(path, original);
+    writeFileSync(join(cwd, "bun.lock"), "private-value");
+    const bin = directory();
+    const marker = join(cwd, "executed");
+    executable(bin, "npm", `echo started > '${marker}'`);
+    vi.stubEnv("PATH", bin);
+    const names = readdirSync(cwd);
+    const doctor = inspect(cwd, 1);
+    const fix = preview(cwd);
+    expect(fix.toolchain).toEqual(doctor.toolchain);
+    expect(fix.toolchain).toMatchObject({
+      manager: "npm",
+      ambiguous: true,
+      otherLockfiles: ["bun.lock"],
+      metadata: {
+        status: "stale",
+        pins: [{ name: "next", requested: "16.5.0", locked: "16.4.6" }],
+      },
+    });
+    const { io, read } = output();
+    buildProgram(io).parse(["fix", "--cwd", cwd], { from: "user" });
+    for (const text of [read().out, JSON.stringify(doctor), fix.installWarnings.join(" ")]) {
+      expect(text).toContain("Ambiguous lockfiles");
+      expect(text).toContain("next requested 16.5.0, locked 16.4.6");
+      expect(text).toContain("review the diff");
+      expect(text).toContain("npm ci --dry-run --ignore-scripts");
+      expect(text).not.toContain("private-value");
+    }
+    expect(readdirSync(cwd)).toEqual(names);
+    expect(fix.diff).not.toContain("package-lock");
+    buildProgram(output().io).parse(["fix", "--cwd", cwd, "--apply", fix.previewId], {
+      from: "user",
+    });
+    expect(process.exitCode).toBe(0);
+    expect(readFileSync(path, "utf8")).toBe(original);
+    expect(readFileSync(join(cwd, "bun.lock"), "utf8")).toBe("private-value");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it.each([
+    ["^16.4.6", "16.5.0", "matching"],
+    ["~16.4.6", "16.5.0", "stale"],
+    [">=15 <16 || ^16.4.0", "16.5.0", "matching"],
+    ["^0.2.0", "0.3.0", "stale"],
+    ["^16.5.0", "16.5.0-rc.1", "stale"],
+    ["^16.4.6", "https://private-value@registry.invalid/pkg", "unchecked"],
+  ])("compares npm request %s with resolution %s (%s)", (requested, locked, status) => {
+    const dependencies = { next: requested };
+    const cwd = app({ dependencies });
+    writeFileSync(
+      join(cwd, "package-lock.json"),
+      JSON.stringify({
+        lockfileVersion: 2,
+        packages: { "": { dependencies }, "node_modules/next": { version: locked } },
+      }),
+    );
+    const tool = inspect(cwd, status === "stale" ? 1 : 0).toolchain;
+    expect(tool.metadata.status).toBe(status);
+    expect(preview(cwd).toolchain).toEqual(tool);
+    expect(JSON.stringify(tool)).not.toContain("private-value");
+  });
+
+  it("checks only the workspace root and selected pnpm importer, even with other lockfiles", () => {
+    const root = directory();
+    const cwd = join(root, "apps/web");
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "packages: [apps/*]\n");
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ packageManager: "pnpm@10.33.0", devDependencies: { turbo: "^2" } }),
+    );
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({ name: "web", dependencies: { next: "^16.5.0" } }),
+    );
+    writeFileSync(join(cwd, "package-lock.json"), "private-value");
+    writeFileSync(join(root, "yarn.lock"), "private-value");
+    const path = join(root, "pnpm-lock.yaml");
+    const write = (turbo: string, next: string) =>
+      writeFileSync(
+        path,
+        `lockfileVersion: '9.0'
+importers:
+  .:
+    devDependencies:
+      turbo: {specifier: ^2, version: ${turbo}}
+  apps/web:
+    dependencies:
+      next: {specifier: ^16.5.0, version: ${next}(react@19.0.0)}
+  apps/other:
+    dependencies:
+      next: {specifier: ^16.5.0, version: 14.0.0}
+`,
+      );
+    write("2.1.1", "16.5.1");
+    const clean = preview(cwd).toolchain;
+    expect(clean).toMatchObject({
+      manager: "pnpm",
+      ambiguous: false,
+      otherLockfiles: ["yarn.lock"],
+      metadata: { status: "matching" },
+    });
+    expect(clean.manifests).toHaveLength(2);
+    expect(inspect(cwd).toolchain).toEqual(clean);
+    write("2.1.1", "16.4.6");
+    const stale = preview(cwd);
+    expect(inspect(cwd, 1).toolchain).toEqual(stale.toolchain);
+    expect(stale.toolchain.manifests).toMatchObject([
+      { file: "package.json", metadata: { status: "matching" } },
+      { file: "apps/web/package.json", metadata: { status: "stale", dependencies: ["next"] } },
+    ]);
+    for (const msg of [
+      "apps/web/package.json",
+      "next requested ^16.5.0, locked 16.4.6",
+      "pnpm install --frozen-lockfile",
+      "pnpm install --lockfile-only",
+      "review the diff",
+    ])
+      expect(stale.installWarnings.join(" ")).toContain(msg);
+    write("1.0.0", "16.5.1");
+    expect(inspect(cwd, 1).toolchain.metadata.dependencies).toEqual(["turbo"]);
+  });
+
+  it("rejects malformed pnpm YAML even if the importer can be recovered", () => {
+    const cwd = app({ packageManager: "pnpm@10.33.0" });
+    rmSync(join(cwd, "package-lock.json"));
+    writeFileSync(
+      join(cwd, "pnpm-lock.yaml"),
+      "lockfileVersion: '9.0'\nimporters: {.: {}}\npackages: [private-value",
+    );
+    const tool = inspect(cwd, 1).toolchain;
+    expect(tool.metadata.status).toBe("unreadable");
+    expect(preview(cwd).toolchain).toEqual(tool);
+  });
+
+  it.each([
+    ["lockfileVersion: '42.0'", "unsupported-format"],
+    ["lockfileVersion: '9.0'\nimporters: {}", "missing-importer"],
+    [
+      "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      next: {specifier: 16.5.0, version: 'https://private-value@registry.invalid'}",
+      "unknown-resolution",
+    ],
+  ])("explains unchecked pnpm metadata without exposing input (%s)", (text, reason) => {
+    const cwd = app({ packageManager: "pnpm@10.33.0" });
+    rmSync(join(cwd, "package-lock.json"));
+    writeFileSync(join(cwd, "pnpm-lock.yaml"), text);
+    const data = inspect(cwd);
+    expect(data.toolchain.metadata).toMatchObject({ status: "unchecked", reason });
+    expect(JSON.stringify(data)).not.toContain("private-value");
+    expect(preview(cwd).toolchain).toEqual(data.toolchain);
+    expect(preview(cwd).installWarnings.join(" ")).toContain("pnpm install --frozen-lockfile");
+  });
+});
