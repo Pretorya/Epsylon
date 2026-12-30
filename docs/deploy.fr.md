@@ -135,6 +135,46 @@ Pour annuler, retirez uniquement les lignes et l’import ajoutés ou supprimez
 le nouveau fichier si vous ne l’avez pas modifié depuis. Dans les comparatifs,
 comptez séparément les corrections validées et les builds sans modification.
 
+### Téléchargements de SWC et de Prisma en réseau restreint
+
+Conservez la sortie texte de BuildKit dans un fichier privé hors du contexte
+de build. Depuis le répertoire où vous avez enregistré le fichier, lancez
+la commande suivante.
+
+```sh
+epsylon doctor --cwd ./apps/web --build-log ./build.log --json
+```
+
+Le chemin de `--build-log` est relatif au répertoire du terminal. Le diagnostic
+lit les 128 derniers Kio d’un fichier ordinaire et renvoie au plus 12 entrées
+dans `data.artifactDiagnostics`. Chacune précise le composant (`swc` ou
+`prisma-engine`), l’étape (`install`, `generate`, `build`, `runtime` ou
+`unknown`), la cause et un conseil prédéfini. Le rapport ne reproduit aucun
+extrait, chemin ou identifiant du journal. Ces avertissements décrivent
+une exécution passée. Un fichier absent ou illisible produit une erreur.
+Une liste vide signifie qu’aucun échec reconnu n’a été trouvé. Utilisez
+un extrait privé si la première erreur a été tronquée.
+
+| Cause | Vérification |
+| --- | --- |
+| `network` | Vérifiez le DNS, les certificats et l’accès au proxy ou au cache autorisé depuis l’étape concernée. L’installation des paquets peut réussir avant un échec du téléchargement par Node. |
+| `package` | Vérifiez la version, le registre et les dépendances facultatives. Consultez les [conseils de Next.js sur SWC](https://nextjs.org/docs/messages/failed-loading-swc) et contrôlez le paquet cible, par exemple `@next/swc-linux-x64-musl` pour Alpine x64. Vérifiez et versionnez le fichier de verrouillage puis relancez l’installation figée. |
+| `platform` | Alignez le processeur, le système et la libc. Régénérez Prisma pour la cible. Évitez de copier des dépendances natives entre plateformes. |
+| `native-library` | Comparez `data.prisma` avec l’erreur de chargement. Répéter le téléchargement ne fournira pas une bibliothèque `libssl.so.1.1` absente. Alignez les images, OpenSSL et les cibles Prisma comme indiqué ci-dessous. |
+| `unknown` | Examinez la première erreur localement. Un échec générique du chargement ou du contrôle d’intégrité ne suffit pas à en déterminer la cause. |
+
+La [reproduction en réseau restreint](spikes/artifacts-0.9.md) utilise un
+proxy approuvé pour les paquets et active le [proxy de Node](https://nodejs.org/api/cli.html#node_use_env_proxy1)
+avec `NODE_USE_ENV_PROXY=1` uniquement pour la seconde compilation. Epsylon
+n’active jamais cette option automatiquement. Pour un build déconnecté,
+préparez un cache de confiance pour chaque version, processeur et libc.
+Un [miroir des moteurs Prisma](https://www.prisma.io/docs/orm/reference/environment-variables-reference#prisma_engines_mirror)
+doit inclure les binaires et les sommes de contrôle. Conservez les
+vérifications TLS et d’intégrité. Fournissez les identifiants via les
+[secrets BuildKit](https://docs.docker.com/build/building/secrets/) pour
+la seule commande concernée. Excluez-les des arguments Dockerfile, des
+variables persistantes, des couches d’image, des caches et des journaux.
+
 ### Moteurs Prisma et Docker
 
 Si Prisma est détecté, `doctor --json` fournit `data.prisma.images` et

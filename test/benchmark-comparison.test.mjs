@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import current from "../docs/spikes/postgres-0.9.json" with { type: "json" };
 import results from "../docs/spikes/public-apps-0.8.json" with { type: "json" };
 import apps from "../scripts/benchmark/apps.json" with { type: "json" };
 import { compare } from "../scripts/benchmark/compare.mjs";
@@ -84,6 +85,19 @@ it.each([
   const db = args[1].rows.find((row) => row.postgres?.verified).postgres;
   Object.assign(db, patch);
   expect(() => compare(...args)).toThrow(/PostgreSQL evidence/);
+});
+
+it("scores the six reviewed database profiles and rejects a missing guest control", () => {
+  const [images] = inputs();
+  const db = structuredClone(current);
+  const revision = "a".repeat(40);
+  expect(compare(images, db, revision).observed.postgres).toBe(6);
+  const guest = db.rows.find((row) => row.repo === "vercel/chatbot");
+  guest.offline.guestRedirect = false;
+  expect(() => compare(images, db, revision)).toThrow(/PostgreSQL evidence/);
+  guest.offline.guestRedirect = true;
+  guest.postgres.root = 200;
+  expect(() => compare(images, db, revision)).toThrow(/PostgreSQL evidence/);
 });
 
 it("rejects an unreviewed lock before running the build matrix", () => {

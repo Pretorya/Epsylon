@@ -8,6 +8,33 @@ export const postgresImage = "mirror.gcr.io/library/postgres:18-alpine";
 // A change of pin, migration path, SQL or job requires a new review.
 // No package seed scripts. The CLI's ordinary migration checks still apply.
 const profiles = {
+  "vercel/chatbot": {
+    job: "drizzle",
+    sha: "a8989b522fa3672a2ae52f053105e40993b36ca1",
+    history: "lib/db/migrations",
+    count: 1,
+    digest: "c031e945f3b192f1ae23f79d0208522f56521acf0287d66e168cfb2bf9e5dbe5",
+    url: "POSTGRES_URL",
+    path: "/api/auth/epsylon-benchmark",
+    status: 200,
+    root: 307,
+    offline: 307,
+    redirect: "/api/auth/guest",
+    table: "User",
+  },
+  "ixartz/Next-js-Boilerplate": {
+    job: "drizzle",
+    sha: "bdb82ed7a8527830f67c11cd9964d57386f30d97",
+    history: "migrations",
+    count: 1,
+    digest: "b92bd7d2167a49a678f274f83412d621a1d2fddd67ddafdc73ffdb2443e23c33",
+    url: "DATABASE_URL",
+    path: "/counter",
+    status: 200,
+    root: 200,
+    table: "counter",
+    offline: 200,
+  },
   "umami-software/umami": {
     job: "prisma",
     sha: "71b7be542490e6b7b342e4cf6873af592fbc1833",
@@ -59,7 +86,34 @@ const profiles = {
   },
 };
 
+// Retain the review boundary when rescoring archived 0.8 measurements.
+export function review08(app) {
+  if (
+    ["vercel/chatbot", "ixartz/Next-js-Boilerplate", "mickasmt/next-saas-stripe-starter"].includes(
+      app.repo,
+    )
+  )
+    return { blocked: "unreviewed-pin-or-job" };
+  return review(app);
+}
+
+export function expectedRoots(profile) {
+  return profile.redirect && profile.root === 200 ? [200, 307] : [profile.root];
+}
+
+export function offlineMatches(profile, control) {
+  return (
+    Number.isInteger(control?.startup) &&
+    control.startup >= 100 &&
+    control.startup <= 599 &&
+    (profile.offline === undefined || control.startup === profile.offline) &&
+    (profile.redirect !== "/api/auth/guest" || control.guestRedirect === true)
+  );
+}
+
 export function review(app, root) {
+  if (app.repo === "mickasmt/next-saas-stripe-starter")
+    return { blocked: "unsupported-neon-websocket", externalDependency: "Neon WebSocket" };
   if (app.migration === "blocked") return { blocked: "unsafe-db-push" };
   if (app.repo === "shadcn-ui/taxonomy") return { blocked: "unsupported-mysql" };
   if (
@@ -144,17 +198,33 @@ async function probe({ path, status, redirect }) {
     home.status === 200 &&
     (await home.text()).includes(`NEXT_REDIRECT;replace;${redirect};307;`);
   const redirectOK = redirect
-    ? streamed || (home.status === 307 && location?.split("?")[0] === redirect)
+    ? streamed ||
+      (home.status === 307 && !!location && new URL(location, home.url).pathname === redirect)
     : !location;
+  // Exercise the existing ixartz write path, then require a fresh read of that value.
+  if (path === "/counter") {
+    const put = await fetch("http://127.0.0.1:3000/api/counter", {
+      method: "PUT",
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ increment: 3 }),
+    });
+    if (put.status !== 200 || (await put.json()).count !== 3) process.exit(1);
+  }
   const response = await get(path);
-  const json = await response.json().catch(() => null);
+  const counter = path === "/counter";
+  const json = counter ? null : await response.json().catch(() => null);
   const valid = path.startsWith("/api/share/")
     ? json?.error?.code === "not-found"
     : path === "/api/health/readiness"
       ? json?.services?.database?.status === "healthy"
-      : path === "/api/epsylon-benchmark"
+      : path.endsWith("/epsylon-benchmark")
         ? json?.ok === true
-        : response.headers.get("content-type")?.includes("text/html");
+        : counter
+          ? response.headers.get("content-type")?.includes("text/html") &&
+            (await response.text()).includes(">Count: 3<")
+          : response.headers.get("content-type")?.includes("text/html");
   console.log(
     JSON.stringify([
       home.status,
@@ -168,6 +238,7 @@ async function probe({ path, status, redirect }) {
 export function postgresRun({ app, root, result, tag, values, run, env }) {
   const profile = review(app, root);
   if (profile.blocked) return profile;
+  if (!offlineMatches(profile, result)) return { blocked: "offline-control" };
   if (!eligible(app, result) || result.mode !== "configured")
     return { blocked: "unreviewed-migration-or-build" };
   const network = `${tag}-net`,
@@ -179,7 +250,7 @@ export function postgresRun({ app, root, result, tag, values, run, env }) {
     ready: false,
     migrations: null,
     expectedMigrations: profile.count,
-    expectedRoot: profile.redirect ? [200, 307] : [profile.root],
+    expectedRoot: expectedRoots(profile),
     expectedRedirect: profile.redirect ?? null,
     path: profile.path,
     expectedStatus: profile.status,
@@ -323,7 +394,7 @@ export function postgresRun({ app, root, result, tag, values, run, env }) {
     record.redirectOK = redirectOK === true;
     stage = "data";
     const predicate = profile.table
-      ? `query ILIKE '%"${profile.table}"%'`
+      ? `query ~* '(^|[[:space:]])from[[:space:]]+("public"\\.)?"${profile.table}"'`
       : `query LIKE 'SELECT $1%'`;
     const read = sql(
       `SELECT EXISTS(SELECT 1 FROM pg_stat_statements WHERE userid='bench'::regrole AND calls>0 AND query ILIKE 'SELECT%' AND ${predicate});`,

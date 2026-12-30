@@ -86,8 +86,10 @@ export function configure({ repo }, cwd, manifest, comparison) {
       break;
     case "prisma/nextjs-prisma-postgres-demo":
       standalone();
-      edit("package.json", '"build": "next build"', '"build": "NODE_USE_ENV_PROXY=1 next build"');
-      adjustments.push("Use the dependency proxy for Node fetch during next build");
+      if (!comparison?.restricted) {
+        edit("package.json", '"build": "next build"', '"build": "NODE_USE_ENV_PROXY=1 next build"');
+        adjustments.push("Use the dependency proxy for Node fetch during next build");
+      }
       for (const path of ["app/page.tsx", "app/posts/page.tsx"])
         edit(
           path,
