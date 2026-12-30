@@ -23,7 +23,7 @@ afterEach(() => {
 describe("epsylon", () => {
   it("exposes the commands in migration order", () => {
     const names = buildProgram().commands.map((command) => command.name());
-    expect(names).toEqual(["doctor", "init", "plan", "check", "deploy", "status"]);
+    expect(names).toEqual(["doctor", "fix", "init", "plan", "check", "deploy", "status"]);
   });
 
   it("prints its version", async () => {
@@ -37,6 +37,7 @@ describe("epsylon", () => {
     };
 
     expect(flags("doctor")).toEqual(["--json", "--cwd"]);
+    expect(flags("fix")).toEqual(["--json", "--cwd", "--apply"]);
     expect(flags("init")).toEqual([
       "--json",
       "--force",

@@ -212,8 +212,7 @@ function expectedString(node: Node, expected: string): State {
   return "indeterminate";
 }
 
-export function inspectNextConfig(cwd: string) {
-  const root = workspaceRoot(cwd);
+export function inspectNextConfig(cwd: string, root = workspaceRoot(cwd)) {
   const up = relative(cwd, root).split(sep).join("/");
   const config = configFile(cwd);
   const { file, source } = config;

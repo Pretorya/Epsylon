@@ -2,14 +2,14 @@
 // Packs epsylon as npm would publish it, installs the tarball in a temporary
 // directory, and runs the installed binary on a golden fixture (issue #73).
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const ruleCount = readdirSync(join(root, "rules")).filter((name) => name.endsWith(".yaml")).length;
-const work = mkdtempSync(join(tmpdir(), "epsylon-pack-"));
+const work = mkdtempSync(join(realpathSync(tmpdir()), "epsylon-pack-"));
 
 function run(command, args, options = {}) {
   return execFileSync(command, args, {
@@ -66,9 +66,14 @@ try {
   const config = join(app, "next.config.mjs");
   const original = readFileSync(config, "utf8");
   function fixNext(...args) {
-    return JSON.parse(run(bin, ["init", "--cwd", app, "--fix-next", "--json", ...args])).data;
+    return JSON.parse(run(bin, ["fix", "--cwd", app, "--json", ...args])).data;
   }
+  const legacy = JSON.parse(run(bin, ["init", "--cwd", app, "--fix-next", "--json"])).data;
   const preview = fixNext();
+  check(
+    legacy.action === "preview" && legacy.diff === preview.diff,
+    "fix and init --fix-next propose the same edit",
+  );
   check(
     preview.action === "preview" && preview.previewId && readFileSync(config, "utf8") === original,
     "installed CLI previews standalone output without writing",

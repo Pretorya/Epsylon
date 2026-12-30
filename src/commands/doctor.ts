@@ -236,7 +236,7 @@ function inspectProject(
     const status = state === "compatible" ? "pass" : state === "incompatible" ? "error" : "warning";
     const hint =
       safe && state === "missing"
-        ? " Preview with epsylon init --fix-next in the app directory."
+        ? " Preview with epsylon fix or epsylon init --fix-next in the app directory."
         : "";
     add("next-config", status, "image build", nextConfigMessage(config.file, finding) + hint);
   }
