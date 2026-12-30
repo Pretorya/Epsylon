@@ -662,7 +662,32 @@ history, configuration and a lockfile including the CLI. Keep credentials
 out of command arguments. Leave the field absent or set it to `null` to skip
 migrations. Explicit `null` survives detection.
 
-Replace `prisma migrate deploy && next build` with `next build`. Keep any
+In the 0.9 development version, save your work and review a separate
+`package.json` proposal after `init`. Use the same app directory throughout.
+
+```sh
+epsylon fix --migrations
+epsylon fix --migrations --apply PREVIEW_ID
+epsylon fix --migrations
+epsylon plan
+```
+
+Read the script changes, retained checks, SQL location and dedicated job
+before applying. The preview follows a single unconditional `build` or
+`postinstall` migration, including simple package script calls and serial
+`run-s` or `npm-run-all` lists. Named scripts stay available locally. With
+a custom Prisma client output, generation may move to the builder so the
+client survives the dependency stage. For `dotenv -c -- drizzle-kit migrate`,
+verify that the job supplies the intended URL at runtime.
+
+The saved managed Postgres job must match the installed CLI. Review
+`prisma/migrations` or the Drizzle journal and SQL in `drizzle` or
+`migrations`. A missing history, custom command, nested workspace, push,
+reset or unresolved wrapper requires manual review. The command leaves
+SQL, `epsylon.yaml` and lockfiles unchanged. It never runs project scripts.
+Undo by restoring just the reviewed script changes before deployment.
+
+For a manual split, replace `prisma migrate deploy && next build` with `next build`. Keep any
 `prisma generate` step. Recognised database changes in the install or build
 chain block `plan` and `deploy`. Inspect the script path in the warning
 or `data.migrationRisks` from `init --json` or `plan --json`. A conditional

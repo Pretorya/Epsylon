@@ -7,10 +7,12 @@ import { workspaceRoot } from "../detectors/workspace.js";
 import type { ProgramIO } from "../io.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { previewLockfile } from "./install.js";
-import { applyNextConfig, proposeNextConfig } from "./next-config.js";
+import { proposeMigrationHook } from "./migration-hook.js";
+import { proposeNextConfig } from "./next-config.js";
+import { applyReviewedEdit } from "./reviewed-edit.js";
 import { stepByName } from "./steps.js";
 
-type Options = { cwd?: string | null; json?: boolean; apply?: string | null };
+type Options = { cwd?: string | null; json?: boolean; apply?: string | null; migrations?: boolean };
 
 // Commander normally uses the last occurrence. Never silently replace an approval or app.
 function once(value: string, previous: unknown) {
@@ -22,6 +24,7 @@ export function registerFix(program: Command, io: ProgramIO): void {
   program
     .command(step.name)
     .description(step.description)
+    .option("--migrations", "review a migration hook against the saved Postgres job")
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "select a Next.js application directory", once)
     .option(
@@ -34,9 +37,9 @@ export function registerFix(program: Command, io: ProgramIO): void {
     });
 }
 
-// Read only the metadata that selects the application and its tracing root.
+// Each approval covers one file and the inputs used to select its edit.
 // Installation advice is separate from the inputs covered by the approval.
-function preview(cwd: string) {
+function preview(cwd: string, migrations = false) {
   if (realpathSync.native(cwd) !== cwd) throw Error();
   const inputs: string[] = [];
   function read(file: string) {
@@ -51,10 +54,11 @@ function preview(cwd: string) {
   if (!pkg || !dependencyVersion(parsePackageJson(pkg), "next")) throw Error();
   read(join(cwd, "pnpm-workspace.yaml"));
   const root = workspaceRoot(cwd, read);
+  if (migrations) return proposeMigrationHook(cwd, root, pkg, inputs, read);
   return proposeNextConfig(cwd, inspectNextConfig(cwd, root), inputs);
 }
 
-function runFix({ cwd, json, apply }: Options, io: ProgramIO) {
+function runFix({ cwd, json, apply, migrations }: Options, io: ProgramIO) {
   function fail(code: string, message: string) {
     if (json)
       writeJsonEnvelope(io, { command: "fix", status: "error", errors: [{ code, message }] });
@@ -67,21 +71,23 @@ function runFix({ cwd, json, apply }: Options, io: ProgramIO) {
   const app = resolve(cwd ?? process.cwd());
   let change: ReturnType<typeof preview>;
   try {
-    change = preview(app);
+    change = preview(app, migrations);
   } catch {
     return fail(
       "FIX_INPUT_INVALID",
-      "Select one Next.js app with --cwd. Check package.json, workspace settings, permissions and links, then run epsylon fix again.",
+      migrations
+        ? "Check package.json, epsylon.yaml, ORM configuration, migration files and links. Review a new epsylon fix --migrations preview."
+        : "Select one Next.js app with --cwd. Check package.json, workspace settings, permissions and links, then run epsylon fix again.",
     );
   }
   if (apply !== undefined) {
     if (change.kind !== "edit" || apply !== change.id)
       return fail(
         "FIX_PREVIEW_MISMATCH",
-        "Preview mismatch. Run epsylon fix again in the selected app and review the new result.",
+        `Preview mismatch. Run epsylon fix${migrations ? " --migrations" : ""} again in the selected app and review the new result.`,
       );
     try {
-      applyNextConfig(app, change, () => preview(app));
+      applyReviewedEdit(app, change, () => preview(app, migrations));
     } catch {
       return fail(
         "FIX_APPLY_FAILED",
@@ -104,14 +110,22 @@ function runFix({ cwd, json, apply }: Options, io: ProgramIO) {
   }
   const action =
     change.kind === "edit" ? (apply === undefined ? "preview" : "applied") : change.kind;
-  const reason =
-    change.kind === "unchanged" ? "The Next.js standalone settings already match." : change.reason;
+  const unchanged = migrations
+    ? "No migration hook detected in the install or build chain."
+    : "The Next.js standalone settings already match.";
+  const reason = change.kind === "unchanged" ? unchanged : change.reason;
   const proposal = change.kind === "edit" && apply === undefined ? change : undefined;
-  const next = proposal
-    ? `Review the diff. In the same app directory, run epsylon fix --apply ${proposal.id}`
-    : action === "manual"
-      ? "Review the configuration manually, then run epsylon fix again."
-      : "Run epsylon doctor to check for other issues.";
+  let next = "Run epsylon doctor to check for other issues.";
+  if (proposal) {
+    const command = migrations ? "epsylon fix --migrations" : "epsylon fix";
+    next = `Review the diff. In the same app directory, run ${command} --apply ${proposal.id}`;
+  } else if (migrations && action === "applied") {
+    next = "Run epsylon plan. Review the migration job and SQL before deploying.";
+  } else if (action === "manual") {
+    next = migrations
+      ? "Check the scripts and database.migrations, then run epsylon doctor."
+      : "Review the configuration manually, then run epsylon fix again.";
+  }
   if (json) {
     writeJsonEnvelope(io, {
       command: "fix",

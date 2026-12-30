@@ -708,7 +708,35 @@ verrouillage incluant l’outil. Ne mettez aucun secret dans les arguments.
 Un champ absent ou à `null` désactive les migrations. La détection conserve
 un choix explicite de `null`.
 
-Remplacez `prisma migrate deploy && next build` par `next build`. Conservez
+Dans la 0.9 en développement, sauvegardez votre travail et examinez la
+proposition pour `package.json` après `init`. Restez dans le même dossier.
+
+```sh
+epsylon fix --migrations
+epsylon fix --migrations --apply PREVIEW_ID
+epsylon fix --migrations
+epsylon plan
+```
+
+Vérifiez les scripts modifiés, les contrôles conservés, le dossier SQL et
+la tâche dédiée avant d’appliquer la proposition. La commande suit une
+seule migration inconditionnelle de `build` ou `postinstall`, y compris les
+appels simples à des scripts nommés et les listes séquentielles `run-s` ou
+`npm-run-all`. Les scripts nommés restent disponibles en local. Si Prisma
+génère son client dans un dossier personnalisé, la génération peut passer
+au build pour conserver le client après l’installation. Pour
+`dotenv -c -- drizzle-kit migrate`, vérifiez que la tâche dédiée fournit
+la bonne URL à l’exécution.
+
+La tâche Postgres enregistrée doit correspondre à l’outil installé.
+Vérifiez `prisma/migrations` ou le journal Drizzle et les fichiers SQL dans
+`drizzle` ou `migrations`. Un historique absent, une commande personnalisée,
+un membre de monorepo, un push, un reset ou un appel non résolu exigent une
+revue manuelle. La commande préserve le SQL, `epsylon.yaml` et les fichiers
+de verrouillage. Elle n’exécute aucun script du projet. Pour annuler,
+rétablissez uniquement les scripts modifiés avant le déploiement.
+
+Pour une séparation manuelle, remplacez `prisma migrate deploy && next build` par `next build`. Conservez
 `prisma generate`. Les changements de schéma reconnus dans les scripts
 d’installation ou de build bloquent `plan` et `deploy`. Consultez le chemin
 du script dans l’avertissement ou dans `data.migrationRisks` avec

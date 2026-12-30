@@ -67,7 +67,7 @@ function finding(kind: Risk, path: string): MigrationRisk {
     path,
     action:
       review +
-      "Remove database changes from the install/build chain. Keep client generation and next build. Set database.migrations in epsylon.yaml only after reviewing the deployment command. Never promote a push or reset.",
+      "Remove database changes from the install/build chain. Keep client generation and next build. Set database.migrations in epsylon.yaml only after reviewing the deployment command. Never promote a push or reset. After init, use epsylon fix --migrations to check for a supported split.",
   };
 }
 
@@ -166,10 +166,14 @@ function inspectWrapper(text: string) {
   return { commands, files, migration, conditional, suspect, opaque };
 }
 
-function packageRisks(cwd: string, prefix: string, hooks: string[]) {
+function packageRisks(
+  cwd: string,
+  prefix: string,
+  hooks: string[],
+  commands = packageScripts(cwd),
+) {
   const risks: MigrationRisk[] = [];
   const seen = new Set<string>();
-  const commands = packageScripts(cwd);
   function script(command: string, path: string, depth: number, conditional = false) {
     if (change.test(command)) risks.push(finding(conditional ? "conditional" : "direct", path));
     for (const [, file] of command.matchAll(
@@ -227,6 +231,17 @@ function packageRisks(cwd: string, prefix: string, hooks: string[]) {
         risks.push(finding("unresolved", `${path} -> scripts.${ref}`));
   }
   return risks;
+}
+
+// Shared named scripts can be reached from multiple hooks. Re-run the same
+// guard on the proposed local script graph before offering an approval.
+export function remainingMigrationRisks(cwd: string, changes: Map<string, string | null>) {
+  const commands = packageScripts(cwd);
+  for (const [key, value] of changes) {
+    if (value === null) commands.delete(key);
+    else commands.set(key, value);
+  }
+  return packageRisks(cwd, "", [...INSTALL, ...BUILD], commands);
 }
 
 export function migrationRisks(cwd: string) {

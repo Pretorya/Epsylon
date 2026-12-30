@@ -1,18 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
-import {
-  closeSync,
-  fchmodSync,
-  linkSync,
-  openSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { inspectNextConfig } from "../detectors/next-config.js";
 import { detectStack, workspaceApps } from "../detectors/stack.js";
 import type { ProgramIO } from "../io.js";
 import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
+import { applyReviewedEdit } from "./reviewed-edit.js";
 
 type Inspection = ReturnType<typeof inspectNextConfig>;
 
@@ -110,32 +101,6 @@ export function proposeNextConfig(cwd: string, inspection: Inspection, inputs?: 
   return { kind: "edit" as const, file: config.file, mode: config.mode, reason, id, ...change };
 }
 
-type Proposal = ReturnType<typeof proposeNextConfig>;
-
-export function applyNextConfig(
-  cwd: string,
-  change: Extract<Proposal, { kind: "edit" }>,
-  refresh: () => Proposal,
-) {
-  const path = join(cwd, change.file);
-  const temp = join(cwd, `.epsylon-next-${randomUUID()}.tmp`);
-  const fd = openSync(temp, "wx", 0o600);
-  try {
-    try {
-      writeFileSync(fd, change.text);
-      if (change.mode !== undefined) fchmodSync(fd, change.mode);
-    } finally {
-      closeSync(fd);
-    }
-    const fresh = refresh();
-    if (fresh.kind !== "edit" || fresh.id !== change.id) throw Error();
-    if (change.mode === undefined) linkSync(temp, path);
-    else renameSync(temp, path);
-  } finally {
-    rmSync(temp, { force: true });
-  }
-}
-
 export function runNextConfig(
   cwd: string,
   json: boolean,
@@ -158,7 +123,7 @@ export function runNextConfig(
     if (change.kind === "edit" && applyId !== undefined) {
       if (change.id !== applyId)
         return fail("Preview mismatch. Review a fresh epsylon init --fix-next diff.");
-      applyNextConfig(cwd, change, () => preview(cwd));
+      applyReviewedEdit(cwd, change, () => preview(cwd));
     }
     const action =
       change.kind === "unchanged" ? "unchanged" : applyId === undefined ? "preview" : "applied";
