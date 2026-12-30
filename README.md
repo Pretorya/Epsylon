@@ -47,7 +47,11 @@ Run `epsylon doctor` before `init` or `epsylon doctor --cwd apps/web --json`
 from a workspace. Exit 1 means a blocking error. Warnings and skipped
 checks alone return 0. See [how to read the report](docs/deploy.md#local-diagnostics).
 
-In the 0.9 development version, run `epsylon fix` in the app directory.
+In the 0.9 development version, use `epsylon doctor --build-log ./build.log`
+to [diagnose SWC and Prisma downloads](docs/deploy.md#restricted-swc-and-prisma-downloads)
+from a private local log.
+
+Run `epsylon fix` in the app directory.
 [Review the masked diff](docs/deploy.md#nextjs-standalone-output) before
 running `epsylon fix --apply PREVIEW_ID` there. Only the selected Next.js
 config can change in this mode. After `init`, review a separate

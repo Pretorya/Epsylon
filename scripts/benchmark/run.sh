@@ -2,13 +2,24 @@
 # Run only on a disposable Linux Docker host with no production access.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-if [[ ${1:-} != --allow-public-builds || $# -lt 2 || $# -gt 4 || -z ${2:-} || ( $# -gt 2 && ${3:-} != --postgres && ${3:-} != --comparison ) ]]; then
-  echo 'Usage: bash scripts/benchmark/run.sh --allow-public-builds NEW_OUTPUT_DIRECTORY [--postgres [owner/repo] | --comparison REVIEWED_IXARTZ_LOCK]' >&2
+usage() {
+  echo 'Usage: bash scripts/benchmark/run.sh --allow-public-builds NEW_OUTPUT_DIRECTORY [--postgres [owner/repo] | --comparison REVIEWED_IXARTZ_LOCK | --artifacts]' >&2
   exit 2
-fi
-if [[ ${3:-} == --comparison ]]; then
-  test -f "${4:-}" || { echo 'Supply the reviewed ixartz package-lock.json.' >&2; exit 2; }
-fi
+}
+[[ ${1:-} == --allow-public-builds && -n ${2:-} ]] || usage
+case ${3:-} in
+  "") [[ $# -eq 2 ]] || usage ;;
+  --artifacts) [[ $# -eq 3 ]] || usage ;;
+  --comparison) [[ $# -eq 4 && -f ${4:-} ]] || usage ;;
+  --postgres)
+    [[ $# -le 4 ]] || usage
+    if [[ ( -z ${4:-} || ${4:-} == ixartz/Next-js-Boilerplate ) && ! -f ${EPSYLON_IXARTZ_LOCK:-} ]]; then
+      echo 'Set EPSYLON_IXARTZ_LOCK to the reviewed lock described in docs/spikes/postgres-0.9.md.' >&2
+      exit 2
+    fi
+    ;;
+  *) usage ;;
+esac
 unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH BUILDX_BUILDER
 test -f dist/cli.js || { echo "Run pnpm build first." >&2; exit 1; }
 mkdir -m 700 -- "$2"
@@ -32,7 +43,16 @@ cleanup() {
     [[ $network == "$name" || $network == "$name-"*-net ]] || continue
     timeout 20 docker network rm "$network" >/dev/null 2>&1 || true
   done < <(timeout 15 docker network ls --format '{{.Name}}' --filter "name=^$name")
+  # A successful run must leave no sample resources, including BuildKit state.
+  local remaining
+  remaining=$(timeout 15 docker ps -aq --filter "name=$name" &&
+              timeout 15 docker volume ls -q --filter "name=$name" &&
+              timeout 15 docker network ls -q --filter "name=$name") || remaining=unknown
   rm -rf -- "$work"
+  if [[ -n $remaining ]]; then
+    echo "Could not verify cleanup for $name" >&2
+    exit 1
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
@@ -52,7 +72,7 @@ docker buildx create --name "$name" --driver docker-container \
   --driver-opt image=mirror.gcr.io/moby/buildkit:buildx-stable-1 \
   --driver-opt network="$name" --driver-opt memory=14g \
   --driver-opt "env.HTTPS_PROXY=$proxy" --driver-opt "env.HTTP_PROXY=$proxy" \
-  --buildkitd-flags '--oci-worker-net=host' --bootstrap
+  --buildkitd-flags '--oci-worker-net=host --oci-worker-gc-keepstorage=2000,5000,10000' --bootstrap
 # A private caller umask must not make public assets unreadable by the image user.
 # Both source and output directories are already private (0700).
 umask 022

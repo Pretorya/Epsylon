@@ -1,8 +1,9 @@
 // Join only the two sanitized runner summaries. Raw logs and CLI output stay private.
 import { readFileSync } from "node:fs";
 import previous from "../../docs/spikes/public-apps-0.7.json" with { type: "json" };
+import archived from "../../docs/spikes/public-apps-0.8.json" with { type: "json" };
 import apps from "./apps.json" with { type: "json" };
-import { review } from "./postgres.mjs";
+import { expectedRoots, offlineMatches, review, review08 } from "./postgres.mjs";
 import { eligible } from "./report.mjs";
 
 function pinned(rows, app) {
@@ -12,9 +13,10 @@ function pinned(rows, app) {
   return matches[0];
 }
 
-function verified(profile, { steps, postgres: db }) {
+function verified(profile, { steps, postgres: db, offline }) {
   return !!(
     !profile.blocked &&
+    offlineMatches(profile, offline) &&
     steps?.init === 0 &&
     steps.plan === 0 &&
     [0, 1].includes(steps.check) &&
@@ -30,7 +32,8 @@ function verified(profile, { steps, postgres: db }) {
     db.path === profile.path &&
     db.status === profile.status &&
     db.redirectOK === true &&
-    (profile.redirect ? [200, 307].includes(db.root) : db.root === profile.root)
+    db.expectedRedirect === (profile.redirect ?? null) &&
+    expectedRoots(profile).includes(db.root)
   );
 }
 
@@ -49,7 +52,7 @@ export function compare(offline, connected, cliRevision) {
       if (run.mode !== mode || run.counted !== eligible(app, run))
         throw Error(`Invalid image evidence for ${repo}`);
     }
-    const profile = review(app);
+    const profile = cliRevision === archived.cliRevision ? review08(app) : review(app);
     const databaseOK = verified(profile, database);
     if (
       databaseOK !== (database.postgres?.verified === true) ||

@@ -244,6 +244,29 @@ describe("Prisma image compatibility (#237)", () => {
     }
     return cwd;
   }
+  it("keeps the Prisma image conflict blocking when the supplied log shows a loader failure", () => {
+    const cwd = prismaApp('binaryTargets = ["debian-openssl-1.1.x"]', "FROM node:24-bookworm");
+    const buildLog = join(cwd, "engine.log");
+    writeFileSync(
+      buildLog,
+      "node server.js\nUnable to require libquery_engine-debian.so.node\nlibssl.so.1.1: cannot open shared object file",
+    );
+    const { io, read } = output();
+    expect(runDoctor({ cwd, buildLog, json: true }, io)).toBe(1);
+    const { data } = JSON.parse(read().out);
+    expect(data.prisma.findings[0]).toMatchObject({
+      status: "error",
+      reason: expect.stringContaining("OpenSSL 3"),
+    });
+    expect(data.artifactDiagnostics).toMatchObject([
+      {
+        stage: "runtime",
+        artifact: "prisma-engine",
+        cause: "native-library",
+        action: expect.stringContaining("instead of retrying"),
+      },
+    ]);
+  });
   it("reproduces Taxonomy's locked 4.13 risk without changing the MySQL provider", () => {
     const cwd = directory();
     cpSync("test/fixtures/taxonomy-prisma", cwd, { recursive: true });

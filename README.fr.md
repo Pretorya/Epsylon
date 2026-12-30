@@ -53,7 +53,11 @@ vaut 1 en cas d’erreur bloquante et 0 si le rapport ne contient que des
 succès, des avertissements ou des contrôles ignorés.
 Voir [comment lire le rapport](docs/deploy.fr.md#diagnostic-local).
 
-Dans la 0.9 en développement, lancez `epsylon fix` depuis le dossier de
+Dans la 0.9 en développement, utilisez `epsylon doctor --build-log ./build.log`
+pour [diagnostiquer les téléchargements de SWC et de Prisma](docs/deploy.fr.md#téléchargements-de-swc-et-de-prisma-en-réseau-restreint)
+à partir d’un journal local privé.
+
+Lancez `epsylon fix` depuis le dossier de
 l’application. [Examinez les changements](docs/deploy.fr.md#mode-standalone-de-nextjs)
 avant d’y lancer `epsylon fix --apply PREVIEW_ID`. Seule la configuration
 Next.js sélectionnée peut changer dans ce mode. Après `init`, examinez

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
+import { readArtifactLog } from "../detectors/artifact-log.js";
 import { scanEnv } from "../detectors/env-scan.js";
 import { hasCompose, localExecutable } from "../detectors/local-tools.js";
 import { migrationMessage, migrationRisks } from "../detectors/migrations.js";
@@ -29,7 +30,7 @@ import { installDiagnostics } from "./install.js";
 import { nextConfigMessage } from "./next-config.js";
 import { stepByName } from "./steps.js";
 
-type Options = { cwd?: string; json?: boolean };
+type Options = { cwd?: string; json?: boolean; buildLog?: string };
 type Check = {
   id: string;
   status: "pass" | "error" | "warning" | "skipped";
@@ -44,6 +45,7 @@ export function registerDoctor(program: Command, io: ProgramIO): void {
     .description(step.description)
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "inspect another application directory", process.cwd())
+    .option("--build-log <file>", "inspect a local build log for SWC and Prisma engine failures")
     .action((options: Options) => {
       process.exitCode = runDoctor(options, io);
     });
@@ -56,6 +58,28 @@ export function runDoctor(options: Options, io: ProgramIO): number {
   const add = (id: string, status: Check["status"], operation: string, message: string) => {
     checks.push({ id, status, operation, message });
   };
+  if (options.buildLog !== undefined) {
+    try {
+      const findings = readArtifactLog(resolve(options.buildLog));
+      data.artifactDiagnostics = findings;
+      if (!findings.length)
+        add(
+          "build-log",
+          "skipped",
+          "log analysis",
+          "No SWC or Prisma engine failure identified in the last 128 KiB. Check the first failing step.",
+        );
+      for (const { artifact, stage, cause, evidence, action } of findings)
+        add("build-log", "warning", stage, `${artifact} (${cause}). ${evidence} ${action}`);
+    } catch {
+      add(
+        "build-log",
+        "error",
+        "log analysis",
+        "Cannot read the build log. Provide a readable regular file without a symlink.",
+      );
+    }
+  }
   const node = process.versions.node;
   const supported = Number.parseInt(node, 10) >= 24;
   add(

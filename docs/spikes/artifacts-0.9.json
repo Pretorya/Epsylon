@@ -1,0 +1,49 @@
+{
+  "repo": "prisma/nextjs-prisma-postgres-demo",
+  "sha": "46c82a2d42053ca6d65608263bd3f9b6a06b9f3b",
+  "network": "Internal BuildKit network with allowlisted HTTPS proxy for dependencies",
+  "prisma": {
+    "fixture": "test/fixtures/next-prisma",
+    "version": "6.12.0",
+    "rows": [
+      {
+        "network": "none",
+        "build": 1,
+        "diagnostics": [
+          {
+            "artifact": "prisma-engine",
+            "stage": "generate",
+            "cause": "network"
+          }
+        ]
+      },
+      {
+        "network": "approved",
+        "build": 0,
+        "diagnostics": []
+      }
+    ]
+  },
+  "rows": [
+    {
+      "variant": "restricted",
+      "nodeUseEnvProxy": false,
+      "requested": true,
+      "build": 1,
+      "diagnostics": [
+        {
+          "artifact": "swc",
+          "stage": "build",
+          "cause": "network"
+        }
+      ]
+    },
+    {
+      "variant": "approved",
+      "nodeUseEnvProxy": true,
+      "requested": true,
+      "build": 0,
+      "diagnostics": []
+    }
+  ]
+}

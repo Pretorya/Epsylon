@@ -123,6 +123,42 @@ To undo, remove only the added lines and import, or delete the newly created
 file if it has no later edits. Count approved edits separately from untouched
 builds in benchmarks.
 
+### Restricted SWC and Prisma downloads
+
+Keep the plain BuildKit output private and outside the build context.
+From the directory where you saved it, run the following command.
+
+```sh
+epsylon doctor --cwd ./apps/web --build-log ./build.log --json
+```
+
+`--build-log` resolves relative to the shell directory. Doctor reads the
+last 128 KiB of a regular file. It reports at most 12 findings in
+`data.artifactDiagnostics`. Each includes the artifact (`swc` or
+`prisma-engine`), stage (`install`, `generate`, `build`, `runtime` or
+`unknown`), cause and fixed guidance. No log text, paths or credentials
+are copied from the log. These warnings describe a previous run. A missing
+or unreadable file is an error. An empty list means no failure signature
+was recognised. Supply a private excerpt if the first error was truncated.
+
+| Cause | What to check |
+| --- | --- |
+| `network` | Check access from the failing stage. Verify DNS, certificate trust and the approved proxy or cache. A successful package install can precede a blocked Node fetch. |
+| `package` | Check the pinned version, registry and optional dependencies. Review the [Next.js SWC lockfile guidance](https://nextjs.org/docs/messages/failed-loading-swc) and the target package, for example `@next/swc-linux-x64-musl` for Alpine x64. Commit a reviewed lockfile and replay the frozen install. |
+| `platform` | Match architecture, OS and libc. Regenerate Prisma for the target. Avoid copying native dependencies across platforms. |
+| `native-library` | Compare `data.prisma` with the loader error. A repeat download cannot supply a missing `libssl.so.1.1`. Align the base images, OpenSSL and Prisma targets as described below. |
+| `unknown` | Review the first failure locally. A generic loader or checksum error alone cannot identify the cause. |
+
+The [restricted demo replay](spikes/artifacts-0.9.md) uses an approved
+proxy for packages and opts in to [Node proxy support](https://nodejs.org/api/cli.html#node_use_env_proxy1)
+with `NODE_USE_ENV_PROXY=1` only for the second build step. Epsylon never
+enables it automatically. For disconnected builds, populate a trusted cache
+for each version, CPU and libc. A [Prisma engine mirror](https://www.prisma.io/docs/orm/reference/environment-variables-reference#prisma_engines_mirror)
+must include the required binaries and checksums. Keep TLS and integrity
+checks enabled. Supply credentials through [BuildKit secret mounts](https://docs.docker.com/build/building/secrets/)
+for the specific command. Keep them out of Dockerfile arguments, permanent
+environment variables, image layers, caches and logs.
+
 ### Prisma engines and Docker
 
 `doctor --json` reports `data.prisma.images` and `data.prisma.findings` when
