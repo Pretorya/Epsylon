@@ -356,10 +356,15 @@ const EMPTY_TARGETS: Readonly<Record<HostId, ManifestV1["target"]>> = {
   dokploy: { dokploy: { apiUrl: null, composeId: null } },
 };
 
-export function buildManifest(cwd: string, host: HostId, git?: string | null) {
+export function buildManifest(
+  cwd: string,
+  host: HostId,
+  git?: string | null,
+  review?: Parameters<typeof scanEnv>[1],
+) {
   const tools = toolchainInput(cwd);
   const stack = detectStack(cwd, tools, git);
-  const usage = scanEnv(cwd);
+  const usage = scanEnv(cwd, review);
   const { database, unsupported, urlOnly } = inspectDatabase(cwd, usage);
   const draft = mergeFragments(
     stack,

@@ -169,6 +169,40 @@ obsolètes. Sans moteur natif, vérifiez séparément l’adaptateur et les outi
 de migration. MySQL et SQLite restent à gérer en dehors d’Epsylon.
 Le diagnostic ne modifie ni le fournisseur ni les dépendances.
 
+### Quand l’application a-t-elle besoin d’une variable ?
+
+Lancez `epsylon doctor --cwd apps/web --json` dans un monorepo, ou omettez
+`--cwd` à la racine de l’application. Consultez `data.environmentInputs`
+avec `data.buildInputs`. Chaque entrée décrit une variable.
+
+- `phase` résume les usages observés au build (`build-only`), à l’exécution
+  (`runtime-only`), aux deux étapes (`shared`) ou à un moment indéterminé
+  (`unknown`). Un module partagé peut être chargé pendant la collecte des
+  pages et au démarrage du serveur. `evidence` donne les chemins et les
+  indices. Pour un accès calculé comme `process.env[key]`, seul
+  l’emplacement figure dans `data.dynamicEnvironment`.
+- `requirement` précise si la variable est obligatoire (`required`),
+  conditionnelle (`conditional`), facultative (`optional`) ou si le besoin
+  reste indéterminé (`unknown`). Vérifiez les conditions, les valeurs de
+  repli et le format attendu (`shape`). Rallly compare par exemple
+  `NEXT_PUBLIC_SELF_HOSTED` à un booléen sous forme de chaîne. La variable
+  facultative `NEXT_PUBLIC_COOKIE_DOMAIN` attend un domaine enregistrable
+  sans protocole, port ni chemin. `SECRET_PASSWORD` exige au moins 32
+  caractères. Le diagnostic décrit ces contraintes sans tester vos secrets.
+- `settings` reprend les options du manifeste (les réglages détectés avant
+  `init`), ou `null` si le nom manque. `delivery` et `action` permettent
+  de résoudre les écarts. Réservez les arguments de build `NEXT_PUBLIC_`
+  aux données publiques. Renommez toute variable privée marquée `blocked`.
+  Pour un contrôle au démarrage comme celui d’`APP_SECRET` dans Umami,
+  fournissez une valeur privée avec `deploy --env-file`. Examinez séparément
+  les contrôles conditionnels du build. Réservez `build: true` aux builds
+  de confiance qui exigent un secret BuildKit. `init --update` conserve
+  les réglages des variables déjà vérifiées.
+
+L’analyse inclut les dépendances du monorepo qui ont une étape de build.
+Elle n’exécute aucun code applicatif. Vérifiez manuellement les appels
+non résolus et les clés dynamiques.
+
 ### Accès à la base pendant le build
 
 Lisez `data.databaseAccess` avec `data.buildInputs` et `data.migrationRisks`.
@@ -178,6 +212,7 @@ exigence du code. Le diagnostic ne l’exécute pas et ne teste pas le réseau.
 
 | Phase | Vérification |
 | --- | --- |
+| `collection` | Vérifiez les imports. La création du client ou la validation peut échouer avant le rendu. Différez l’initialisation si elle dépend de variables disponibles au démarrage. |
 | `validation` / `build-input` | Vérifiez le nom de la variable et le script qui l’utilise. Une URL valide peut pointer vers une base inaccessible. |
 | `build-query` / `prerender` | Examinez le script, le module ou la route indiquée. Déplacez les lectures de données actualisées au moment de la requête, par exemple avec [connection()](https://nextjs.org/docs/app/api-reference/functions/connection) avant la lecture. Si la génération statique exige des données, utilisez une base isolée accessible depuis le conteneur de build. Réservez les secrets aux builds de confiance. |
 | `runtime` | Vérifiez la connexion depuis l’application démarrée. Gardez les identifiants à l’exécution. |
@@ -186,6 +221,41 @@ exigence du code. Le diagnostic ne l’exécute pas et ne teste pas le réseau.
 
 Le rapport peut indiquer à la fois une validation et une requête pour
 la même URL. Aucun de ces indices n’active les secrets de build.
+
+`doctor` et l’aperçu de `fix` précisent la route (`route`), la nature de
+l’opération (`kind`) et, pour les fonctions liées, l’appel (`via`) dans
+`data.databaseAccess`. Un import conditionnel laisse un doute sur l’exécution.
+Dans le starter SaaS, `/pricing` appelle Stripe (`external-request`).
+L’import du client Postgres ne prouve aucune requête. Dans la démo Prisma,
+comparez la lecture à l’exécution sur `/` au prérendu possible sur `/posts`.
+Vérifiez chaque emplacement (`source`) et le degré de certitude (`confidence`).
+
+Pour afficher des données à jour dans une page App Router, voici un exemple
+à adapter avec un client Prisma existant.
+
+```tsx
+import { connection } from "next/server"
+
+export default async function Posts() {
+  await connection()
+  const rows = await prisma.post.findMany()
+  return <p>{rows.length}</p>
+}
+```
+
+Une lecture au chargement du module précède toujours `connection()`.
+Différez-la aussi. Avec le Pages Router, envisagez `getServerSideProps`.
+Le rendu à la demande peut réduire la mise en cache, exige une base disponible
+à l’exécution et empêche l’export statique. Pour conserver un rendu statique,
+envisagez un instantané vérifié ou des données explicites issues d’une base
+de test isolée. Ne connectez jamais la production au build de l’image.
+Un secret de build ne fournit aucun accès réseau.
+
+Ces recommandations restent manuelles. `fix --apply` laisse le code des
+pages et le cache intacts. Dans le dépôt Epsylon, lancez
+`pnpm test:compose next-postgres-app` pour compiler hors réseau après
+installation des dépendances, vérifier la lecture de lignes Postgres
+à jour et tester la même image hors réseau avec et sans secret.
 
 ## Ordre
 

@@ -1,12 +1,14 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
+import { scanEnv } from "../detectors/env-scan.js";
 import { hasCompose, localExecutable } from "../detectors/local-tools.js";
 import { migrationMessage, migrationRisks } from "../detectors/migrations.js";
 import { inspectNextConfig } from "../detectors/next-config.js";
 import { prismaPackages } from "../detectors/prisma.js";
 import { assessPrisma, prismaImages } from "../detectors/prisma-compatibility.js";
-import { UnsupportedStackError, workspaceApps } from "../detectors/stack.js";
+import { SourceReview } from "../detectors/source-review.js";
+import { UnsupportedStackError, workspaceApps, workspacePackages } from "../detectors/stack.js";
 import { acceptsNodeVersion } from "../detectors/toolchain.js";
 import { workspaceRoot } from "../detectors/workspace.js";
 import { nodeImage } from "../generators/docker.js";
@@ -14,7 +16,14 @@ import type { ProgramIO } from "../io.js";
 import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { EXIT_ERROR, EXIT_SUCCESS, type JsonObject, writeJsonEnvelope } from "../output/json.js";
-import { buildDiagnostics, buildMessages, databaseAccess } from "./build-inputs.js";
+import {
+  buildDiagnostics,
+  buildMessages,
+  databaseAccess,
+  routeAccess,
+  routeMessages,
+} from "./build-inputs.js";
+import { environmentInputs } from "./environment-inputs.js";
 import { buildManifest, detectionWarnings } from "./init.js";
 import { installDiagnostics } from "./install.js";
 import { nextConfigMessage } from "./next-config.js";
@@ -143,7 +152,8 @@ function inspectProject(
   data: JsonObject,
   add: (id: string, status: Check["status"], operation: string, message: string) => void,
 ) {
-  const detected = buildManifest(cwd, "coolify", git);
+  const review = new SourceReview();
+  const detected = buildManifest(cwd, "coolify", git, review);
   const { tools, buildInputs } = detected;
   let manifest: ManifestV1 = detected.manifest;
   const path = join(cwd, MANIFEST_FILENAME);
@@ -251,16 +261,60 @@ function inspectProject(
     add("build-inputs", "warning", "image build", message);
   if (!inputs.length) add("build-inputs", "pass", "image build", "No build inputs detected.");
   const risks = migrationRisks(cwd);
-  const access = databaseAccess(inputs, detected.databaseQueries, risks);
+  const routes = routeAccess(detected.databaseQueries, review.linked());
+  const access = databaseAccess(inputs, routes, risks);
   if (access.length) data.databaseAccess = access;
-  for (const finding of access) {
-    // Existing build-input and migration checks already render these locations.
-    if (["migration", "validation", "build-input"].includes(finding.phase)) continue;
+  for (const { phase, message } of routeMessages(routes))
+    add("database-access", phase === "runtime" ? "pass" : "warning", phase, message);
+
+  for (const dep of workspacePackages(cwd, tools)) {
+    if (dep.build) scanEnv(join(tools.dir, dep.dir), review, `${dep.dir}/`);
+  }
+  // An ORM datasource is evidence of a possible connection, not proof of a read.
+  const datasource = review.inputs
+    .get("DATABASE_URL")
+    ?.some((item) => item.reason === "Prisma datasource");
+  if (datasource)
+    for (const route of routes) {
+      if (
+        route.kind !== "query" ||
+        route.phase === "uncertain" ||
+        !review.prismaQueries.has(route.source)
+      )
+        continue;
+      review.add("DATABASE_URL", {
+        phase: route.phase === "runtime" ? "runtime" : "build",
+        requirement: "conditional",
+        source: route.source,
+        reason: "possible Prisma datasource use",
+      });
+    }
+  const environment = environmentInputs(review, manifest);
+  if (environment.length) data.environmentInputs = environment;
+  for (const item of environment) {
+    const paths = [...new Set(item.evidence.map((e) => e.source))].slice(0, 3);
+    const status =
+      item.delivery === "blocked" ||
+      (item.delivery === "private-runtime" &&
+        (item.phase === "build-only" || item.phase === "shared")) ||
+      (item.requirement === "required" && !item.settings?.required) ||
+      item.phase === "unknown"
+        ? "warning"
+        : "pass";
     add(
-      "database-access",
-      finding.phase === "runtime" ? "pass" : "warning",
-      finding.phase,
-      `${finding.source} (${finding.confidence}): ${finding.evidence}. ${finding.action}`,
+      "environment-input",
+      status,
+      item.phase,
+      `${item.name} (${item.requirement}, ${item.delivery}, ${paths.join(", ") || "epsylon.yaml"}). ${item.action}`,
+    );
+  }
+  if (review.dynamic.size) {
+    data.dynamicEnvironment = [...review.dynamic].sort();
+    add(
+      "environment-input",
+      "warning",
+      "unknown",
+      `Dynamic environment access at ${[...review.dynamic].sort().join(", ")}. Trace keys manually. No names or values inferred.`,
     );
   }
   if (risks.length) data.migrationRisks = risks;
