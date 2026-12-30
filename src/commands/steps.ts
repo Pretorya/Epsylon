@@ -6,7 +6,10 @@ export const steps = [
     name: "doctor",
     description: "Check local tools and project compatibility without writing files",
   },
-  { name: "fix", description: "Preview or apply reviewed Next.js configuration changes" },
+  {
+    name: "fix",
+    description: "Preview or apply reviewed Next.js changes or migration hook splits",
+  },
   { name: "init", description: "Analyse the repository and write epsylon.yaml" },
   {
     name: "plan",

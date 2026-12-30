@@ -28,7 +28,7 @@ Pour lancer `check` sur chaque pull request, copiez le workflow de
 | Commande         | Ce qu'elle fait                                                                                                |
 | ---------------- | -------------------------------------------------------------------------------------------------------------- |
 | `epsylon doctor` | Vérifie les outils et la compatibilité du projet sans écrire de fichier                                        |
-| `epsylon fix`    | Prévisualise et applique les corrections Next.js validées (0.9 en développement)                               |
+| `epsylon fix`    | Propose des corrections Next.js ou la séparation des migrations (0.9 en développement)                         |
 | `epsylon init`   | Analyse votre dépôt et écrit `epsylon.yaml`                                                                    |
 | `epsylon plan`   | Génère un `Dockerfile`, un `docker-compose.yml` et un runbook de migration                                     |
 | `epsylon check`  | Lance des contrôles de conformité techniques (région, secrets, TLS, sauvegardes…)                              |
@@ -56,7 +56,9 @@ Voir [comment lire le rapport](docs/deploy.fr.md#diagnostic-local).
 Dans la 0.9 en développement, lancez `epsylon fix` depuis le dossier de
 l’application. [Examinez les changements](docs/deploy.fr.md#mode-standalone-de-nextjs)
 avant d’y lancer `epsylon fix --apply PREVIEW_ID`. Seule la configuration
-Next.js sélectionnée peut changer. En 0.8, utilisez `epsylon init --fix-next`
+Next.js sélectionnée peut changer dans ce mode. Après `init`, examinez
+séparément la [proposition de `epsylon fix --migrations`](docs/deploy.fr.md#migrations-du-schéma)
+pour `package.json`. En 0.8, utilisez `epsylon init --fix-next`
 pour les deux étapes.
 
 Lors de la mise à niveau, conservez vos identifiants de services et vérifiez

@@ -58,6 +58,7 @@ case "$1" in
     cp -R "$fixture"/{app,prisma,.env.example,package.json,next.config.mjs} "$work"
     if [ "$1" = prisma-npm ]; then
       cp "$fixture/package-lock.json" "$work"
+      sed -i 's/"postinstall": "prisma generate"/"postinstall": "prisma migrate deploy \&\& prisma generate"/' "$work/package.json"
       mkdir -p "$work/prisma/migrations/001"
       echo 'CREATE TABLE example (id INTEGER PRIMARY KEY);' > "$work/prisma/migrations/001/migration.sql"
       echo 'if (!process.env.E2E_BUILD_TOKEN) throw Error("missing build secret")' >> "$work/next.config.mjs"
@@ -81,6 +82,13 @@ fi
 node "$cli" init --cwd "$app_dir" --target "$target"
 if [ "$1" = prisma-npm ]; then
   sed -i '/name: E2E_BUILD_TOKEN/a\      build: true' "$work/epsylon.yaml"
+  if node "$cli" plan --cwd "$work" --json >/dev/null; then
+    echo "Expected the install hook to block planning" >&2
+    exit 1
+  fi
+  preview="$(node "$cli" fix --migrations --cwd "$work" --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).data.previewId')"
+  node "$cli" fix --migrations --cwd "$work" --apply "$preview"
+  grep -q '"postinstall": "prisma generate"' "$work/package.json"
   export E2E_BUILD_TOKEN="$(node -p 'crypto.randomUUID()')"
 fi
 node "$cli" plan --cwd "$app_dir"

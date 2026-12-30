@@ -26,7 +26,7 @@ To run `check` on every pull request, copy the workflow in
 | Command          | What it does                                                                             |
 | ---------------- | ---------------------------------------------------------------------------------------- |
 | `epsylon doctor` | Checks local tools and project compatibility without writing files                       |
-| `epsylon fix`    | Preview Next.js changes and apply a reviewed preview ID (0.9 development version)        |
+| `epsylon fix`    | Review and apply Next.js changes or migration hook splits (0.9 development version)      |
 | `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                                       |
 | `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook                 |
 | `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…)                |
@@ -50,7 +50,9 @@ checks alone return 0. See [how to read the report](docs/deploy.md#local-diagnos
 In the 0.9 development version, run `epsylon fix` in the app directory.
 [Review the masked diff](docs/deploy.md#nextjs-standalone-output) before
 running `epsylon fix --apply PREVIEW_ID` there. Only the selected Next.js
-config can change. On 0.8 use `epsylon init --fix-next` for both steps.
+config can change in this mode. After `init`, review a separate
+[`epsylon fix --migrations` proposal](docs/deploy.md#schema-migrations)
+for `package.json`. On 0.8 use `epsylon init --fix-next` for both steps.
 
 When upgrading, keep your saved service IDs and review
 `epsylon init --update --dry-run`. A migration hidden in an install or
