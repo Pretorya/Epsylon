@@ -16,8 +16,8 @@ epsylon --help
 From this repository, `pnpm install && pnpm build` then `node dist/cli.js`, or
 `pnpm dev`, run the same commands.
 
-For 0.5, 0.6 and 0.7 projects, see the
-[0.8 upgrade steps and compatibility matrix](release/upgrade-0.8.md).
+For 0.5 through 0.8 projects, see the
+[0.9 upgrade steps and compatibility matrix](release/upgrade-0.9.md).
 
 The [0.8 rehearsal](dogfood/0.8-runbook.md) uses a Prisma route that
 requires 42 rows at the expected revision. If a migration fails, check its
@@ -55,6 +55,40 @@ The JSON envelope contains `data.checks`. Each entry has `id`, `operation`,
 Any `error` sets exit code **1** and adds the blockers to `errors`. Otherwise
 the exit code is **0**, even with warnings or skipped checks. A successful
 diagnostic does not guarantee a successful build or deployment.
+
+### Deployment readiness
+
+Read `data.readiness.status` and `nextAction` first. The six `groups` cover
+configuration, dependencies, environment, migrations, image build and
+application health. Findings use `blocker`, `warning`, `pass`, `unknown` or
+`stale`. Follow each `action` and use `checkIndex` to find the original entry
+in `data.checks`, starting at zero. Findings specific to readiness include a
+`message` instead. A blocker makes the report `blocked`. Any remaining warning,
+unknown or stale evidence makes it `partial`. All groups must pass for `ready`.
+
+After reviewing the plan and test inputs, save a result **outside the build
+context**, including the workspace root. Use your own public health route.
+
+```sh
+result=$(mktemp)
+epsylon build --smoke --probe-path /api/health --expect-status 200 --json > "$result"
+epsylon doctor --build-result "$result" --json
+```
+
+Doctor only reads the result. A plain build leaves health unknown. Docker
+availability and `--build-log` cannot confirm a successful build. A change to
+the generated files or checkout metadata, including a sibling package, can
+invalidate a result. Use a trusted local file. The metadata check cannot
+detect changes in shell values or external files. Repeat the smoke test
+after changing inputs. Older, malformed or unreadable results cannot confirm
+success. See [the limits of this check](adr/0019-readiness.md).
+
+The new assessment leaves the original diagnostic exit code unchanged.
+For example, a failed smoke test can give `blocked` with doctor exit 0.
+Read the report in CI and check the build command's own exit code.
+Use `status --probe` for the deployed app. Use `epsylon check` separately
+for technical compliance rules such as hosting region and backup settings.
+Neither command certifies GDPR compliance.
 
 ### Next.js standalone output
 

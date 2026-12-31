@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import type { ProgramIO } from "../io.js";
 import { BuildError, Docker, type DockerRun, runDocker } from "../local/docker.js";
+import { contextStamp } from "../local/evidence.js";
 import { prepareBuild } from "../local/plan.js";
 import { type Stage, smokeTest } from "../local/smoke.js";
 import { EXIT_ERROR, EXIT_SUCCESS, type JsonError, writeJsonEnvelope } from "../output/json.js";
@@ -57,6 +58,7 @@ export async function runBuild(
   const errors: JsonError[] = [];
   let stage: Stage = "plan";
   let image: { id: string; tag: string } | null = null;
+  let stamp: string | null = null;
   let probe = null;
   let cleanup: string[] = [];
   let timer: NodeJS.Timeout | undefined;
@@ -79,6 +81,7 @@ export async function runBuild(
       cancel();
     }, timeout * 1000);
     const plan = prepareBuild(options.cwd ?? process.cwd(), smoke, env, options.envFile);
+    if (options.json) stamp = contextStamp(plan.context, plan.manifest.project.root);
     stage = "docker";
     await docker.check();
     stage = "build";
@@ -128,7 +131,16 @@ export async function runBuild(
     writeJsonEnvelope(io, {
       command: "build",
       status,
-      data: { stage, smoke, image, elapsedMs, probe, remove, cleanupFailures: cleanup },
+      data: {
+        stage,
+        smoke,
+        image,
+        elapsedMs,
+        probe,
+        remove,
+        cleanupFailures: cleanup,
+        contextStamp: stamp,
+      },
       errors,
     });
   else {

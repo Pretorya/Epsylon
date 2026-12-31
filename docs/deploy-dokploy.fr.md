@@ -17,7 +17,7 @@ le placement et les limites des contrôles sur chaque hébergement. La
 sur Cloud v0.32.0. Les [essais sur Cloud v0.32.1](dogfood/0.8-runbook.md#cloud-timer-observations)
 détaillent la pause et la modification de l’horaire en deux opérations
 distinctes. Pour une application locale existante,
-[conservez les identifiants](release/upgrade-0.8.fr.md)
+[conservez les identifiants](release/upgrade-0.9.fr.md)
 et omettez `serverId`. Modifier ce champ ne déplace pas vos données.
 
 Les stacks Swarm ne sont pas prises en charge. Epsylon ne déplace pas une

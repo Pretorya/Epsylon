@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runBuild } from "../src/commands/build.js";
+import { runDoctor } from "../src/commands/doctor.js";
 import { runInit } from "../src/commands/init.js";
+import { runPlan } from "../src/commands/plan.js";
 import { generateDockerFiles } from "../src/generators/docker.js";
 import type { DockerRun } from "../src/local/docker.js";
 import { readManifestFile, writeManifestFile } from "../src/manifest/document.js";
@@ -15,6 +17,7 @@ vi.mock("node:timers/promises", () => ({
 const temp: string[] = [];
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   for (const path of temp.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
@@ -365,4 +368,132 @@ describe("isolated smoke", () => {
     expect([...docker.resources.keys()]).toEqual(["existing", ...data.cleanupFailures]);
     expect(data.cleanupFailures).toHaveLength(failure === "cleanup" ? 1 : 0);
   });
+});
+
+describe("doctor readiness with a build result", () => {
+  function evidenceFile() {
+    const dir = mkdtempSync(join(tmpdir(), "epsylon-report-"));
+    temp.push(dir);
+    return join(dir, "result.json");
+  }
+
+  function report(cwd: string, buildResult: string) {
+    let out = "";
+    const code = runDoctor(
+      { cwd, json: true, buildResult },
+      {
+        writeOut: (s) => {
+          out += s;
+        },
+        writeErr: () => {
+          throw Error();
+        },
+      },
+    );
+    expect(code, out).toBe(0);
+    expect(out).not.toMatch(
+      /private-(?:url|token|source|error|manual-edit|log-value|build-value|runtime-value|host-value)/,
+    );
+    const envelope = JSON.parse(out);
+    expect(envelope.status).toBe("success");
+    return envelope.data.readiness;
+  }
+
+  async function save(file: string, cwd: string, smoke: boolean, failure = "") {
+    const result = await invoke(cwd, engine(failure), {
+      smoke,
+      ...(smoke ? { probePath: "/ready", expectStatus: "204" } : {}),
+    });
+    const envelope = { schemaVersion: 1, command: "build", ...result };
+    writeFileSync(file, JSON.stringify(envelope));
+    return envelope;
+  }
+
+  it("only reports ready after a matching smoke result, even when local tools and the plan pass", async () => {
+    const result = evidenceFile();
+    const bin = join(result, "..");
+    for (const name of ["git", "npm", "docker"])
+      writeFileSync(join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    vi.stubEnv("PATH", bin);
+    const root = mkdtempSync(join(tmpdir(), "epsylon-ready-"));
+    temp.push(root);
+    const dependencies = { next: "16.5.0" };
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ name: "shop", scripts: { build: "next build" }, dependencies }),
+    );
+    writeFileSync(
+      join(root, "package-lock.json"),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: { "": { dependencies }, "node_modules/next": { version: dependencies.next } },
+      }),
+    );
+    writeFileSync(join(root, "next.config.js"), 'module.exports={output:"standalone"};');
+    const io = { writeOut: () => {}, writeErr: () => {} };
+    expect(runInit({ cwd: root }, io)).toBe(0);
+    expect(runPlan({ cwd: root }, io)).toBe(0);
+    await save(result, root, false);
+    const plain = report(root, result);
+    expect(plain.status).toBe("partial");
+    expect(plain.groups.slice(-2)).toMatchObject([{ status: "pass" }, { status: "unknown" }]);
+    const smoke = await save(result, root, true);
+    const ready = report(root, result);
+    expect(ready.status).toBe("ready");
+    expect(ready.nextAction).toContain("epsylon deploy --dry-run");
+    expect(ready.groups.every((g: { status: string }) => g.status === "pass")).toBe(true);
+    for (const probe of [
+      null,
+      { ...smoke.data.probe, status: 503 },
+      { ...smoke.data.probe, path: "/private-url?secret=private-token" },
+    ]) {
+      writeFileSync(result, JSON.stringify({ ...smoke, data: { ...smoke.data, probe } }));
+      expect(report(root, result).groups.at(-1).status).toBe("unknown");
+    }
+    writeFileSync(result, JSON.stringify(smoke));
+    writeFileSync(join(root, ".epsylon/Dockerfile"), "private-manual-edit");
+    const stale = report(root, result);
+    expect(stale.nextAction).toContain("epsylon plan");
+    expect(stale.groups.slice(-2)).toMatchObject([{ status: "stale" }, { status: "stale" }]);
+  });
+
+  it("invalidates the selected member on sibling edits and refuses linked or untrusted results", async () => {
+    const { cwd, root } = project(false, true);
+    const result = evidenceFile();
+    await save(result, cwd, true);
+    expect(report(cwd, result).groups.at(-1).status).toBe("pass");
+    writeFileSync(join(root, "shared.js"), "private-source");
+    expect(report(cwd, result).groups.at(-1).status).toBe("stale");
+    const link = evidenceFile();
+    symlinkSync(result, link);
+    for (const input of [
+      "private-error",
+      "x".repeat(65537),
+      '{"command":"status","status":"success"}',
+    ]) {
+      writeFileSync(result, input);
+      expect(report(cwd, result).groups.at(-1).status).toBe("unknown");
+    }
+    await save(result, cwd, true);
+    expect(report(cwd, link).groups.at(-1).status).toBe("unknown");
+  });
+
+  it.each([
+    ["build", 4],
+    ["migration", 3],
+    ["database", 5],
+    ["startup", 5],
+    ["cleanup", 4],
+  ] as const)(
+    "reports %s failures as blockers without changing the doctor exit code",
+    async (failure, index) => {
+      const { cwd } = project();
+      const file = evidenceFile();
+      await save(file, cwd, true, failure);
+      const result = report(cwd, file);
+      expect(result.status).toBe("blocked");
+      expect(result.groups[index].status).toBe("blocker");
+      expect(result.groups.at(-1).status).not.toBe("pass");
+    },
+  );
 });

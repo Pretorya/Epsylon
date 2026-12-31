@@ -92,7 +92,23 @@ describe("epsylon doctor (#217)", () => {
     const { io, read } = output();
     await buildProgram(io).parseAsync(["doctor", "--cwd", cwd, "--json"], { from: "user" });
     expect(process.exitCode).toBe(0);
-    const { checks, toolchain } = JSON.parse(read().out).data;
+    const { checks, toolchain, readiness } = JSON.parse(read().out).data;
+    expect(readiness).toMatchObject({
+      status: "partial",
+      nextAction: expect.stringContaining("epsylon init"),
+    });
+    expect(readiness.groups.map((g: { id: string }) => g.id)).toEqual([
+      "configuration",
+      "dependencies",
+      "environment",
+      "migrations",
+      "image-build",
+      "application-health",
+    ]);
+    expect(readiness.groups.slice(-2)).toMatchObject([
+      { status: "unknown" },
+      { status: "unknown" },
+    ]);
     expect(checks.map((c: { id: string }) => c.id)).toEqual([
       "node",
       "git",
@@ -120,6 +136,9 @@ describe("epsylon doctor (#217)", () => {
     const { io, read } = output();
     expect(runDoctor({ cwd }, io)).toBe(0);
     expect(read().out).toContain("[warning] git (deploy)");
+    expect(read().out).toContain("Deployment readiness (local) — partial");
+    expect(read().out).toContain("Application health [unknown]");
+    expect(read().out).toContain("epsylon fix");
     expect(read().out).toContain("[warning] docker (local build)");
     expect(read().out).toContain("[skipped] compose (local preview)");
     expect(read().out).toContain("[warning] package-manager (local install)");
@@ -140,6 +159,10 @@ describe("epsylon doctor (#217)", () => {
     cpSync("test/e2e/pnpm-turbo", cwd, { recursive: true });
     const choice = inspect(cwd, 1);
     expect(choice.apps).toEqual(["apps/web"]);
+    expect(choice.readiness).toMatchObject({
+      status: "blocked",
+      nextAction: expect.stringContaining("epsylon doctor --cwd apps/web"),
+    });
     expect(JSON.stringify(choice)).toContain("epsylon doctor --cwd apps/web");
     const data = inspect(join(cwd, "apps/web"));
     expect(data.root).toBe("apps/web");
@@ -175,6 +198,17 @@ describe("epsylon doctor (#217)", () => {
     );
     expect(data.buildInputs).toContainEqual(expect.objectContaining({ name: "API_TOKEN" }));
     expect(data.migrationRisks[0].kind).toBe("direct");
+    expect(data.readiness.status).toBe("blocked");
+    expect(data.readiness.groups[1].status).toBe("blocker");
+    expect(data.readiness.groups[3].findings).toContainEqual(
+      expect.objectContaining({
+        status: "blocker",
+        action: expect.stringContaining("epsylon fix --migrations"),
+      }),
+    );
+    for (const group of data.readiness.groups)
+      for (const finding of group.findings)
+        if (finding.status !== "pass") expect(finding.action).toBeTruthy();
     expect(JSON.stringify(data)).not.toContain("secret-value");
   });
   it("honours existing manifests and flags missing lockfiles and invalid YAML without editing them", () => {

@@ -61,7 +61,7 @@ function preview(cwd: string, migrations = false) {
   return proposeNextConfig(cwd, inspectNextConfig(cwd, root), inputs);
 }
 
-function runFix({ cwd, json, apply, migrations }: Options, io: ProgramIO) {
+export function runFix({ cwd, json, apply, migrations }: Options, io: ProgramIO) {
   function fail(code: string, message: string) {
     if (json)
       writeJsonEnvelope(io, { command: "fix", status: "error", errors: [{ code, message }] });

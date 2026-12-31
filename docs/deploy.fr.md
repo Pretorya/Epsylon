@@ -17,8 +17,8 @@ epsylon --help
 Depuis ce dépôt, `pnpm install && pnpm build` puis `node dist/cli.js`, ou
 `pnpm dev`, lancent les mêmes commandes.
 
-Pour passer de la 0.5, 0.6 ou 0.7 à la 0.8, suivez le
-[guide de mise à niveau et sa matrice de compatibilité](release/upgrade-0.8.fr.md).
+Pour passer d’une version 0.5 à 0.8 à la 0.9, suivez le
+[guide de mise à niveau et sa matrice de compatibilité](release/upgrade-0.9.fr.md).
 
 La [répétition de la 0.8](dogfood/0.8-runbook.md) utilise une route Prisma
 qui exige 42 lignes à la révision attendue. Si une migration échoue,
@@ -60,6 +60,44 @@ Tout résultat `error` entraîne le code de sortie **1** et figure dans
 `errors`. Sinon le code vaut **0**, même en présence d’avertissements ou de
 contrôles ignorés. Un diagnostic réussi ne garantit pas la réussite du build
 ou du déploiement.
+
+### Préparation au déploiement
+
+Lisez d’abord `data.readiness.status` et `nextAction`. Les six groupes de
+`groups` couvrent la configuration, les dépendances, l’environnement,
+les migrations, la construction de l’image et la santé de l’application.
+Chaque constat indique `blocker`, `warning`, `pass`, `unknown` ou `stale`.
+Suivez le conseil `action`. Le champ `checkIndex` renvoie à l’entrée de
+`data.checks` en comptant à partir de zéro. Les constats propres au rapport
+contiennent directement un `message`. Un blocage donne `blocked`. Un
+avertissement ou une vérification inconnue ou périmée donne `partial` en
+l’absence de blocage. Seul un succès dans tous les groupes donne `ready`.
+
+Après vérification du plan et des valeurs de test, enregistrez le résultat
+**hors du contexte de compilation**, y compris hors de la racine du workspace.
+Adaptez la route publique à votre application.
+
+```sh
+result=$(mktemp)
+epsylon build --smoke --probe-path /api/health --expect-status 200 --json > "$result"
+epsylon doctor --build-result "$result" --json
+```
+
+Le diagnostic lit le résultat sans relancer le test. Un build seul laisse la
+santé inconnue. La présence de Docker et `--build-log` ne confirment aucun
+succès. Une modification des fichiers générés ou des métadonnées du dépôt,
+y compris d’un paquet partagé, peut périmer le résultat. Utilisez un fichier
+local de confiance. La comparaison des métadonnées ne détecte pas les
+changements du terminal ou de fichiers externes. Relancez le test après
+tout changement de valeurs. Un ancien format ou un résultat illisible ou
+invalide ne confirme aucun succès. Voir les [limites](adr/0019-readiness.md).
+
+Le code de sortie historique reste inchangé. Un test local échoué peut donner
+`blocked` avec un code 0 pour `doctor`. En CI, lisez le rapport et contrôlez
+aussi le code de sortie de `build`. Utilisez `status --probe` pour le service
+déployé. Lancez `epsylon check` séparément pour les règles techniques de
+conformité comme la région d’hébergement et les sauvegardes. Ces commandes
+ne certifient pas la conformité au RGPD.
 
 ### Mode standalone de Next.js
 

@@ -19,7 +19,13 @@ import {
   sensitiveLog,
 } from "./deploy-health.js";
 import { dokployFailure, nestedFailure } from "./fixtures/deployment-failures.js";
-import { upgrades, verifyUpgrade, workspaceUpgrade } from "./manifest-upgrade.js";
+import {
+  savedCron,
+  upgrades,
+  verifyUpgrade,
+  workspace08,
+  workspaceUpgrade,
+} from "./manifest-upgrade.js";
 
 const KEY = "dokploy-api-key";
 const SECRET = "hunter2";
@@ -316,7 +322,12 @@ beforeEach(() => {
 
 describe("Dokploy upgrades", () => {
   it.each([
-    ...upgrades.map((sample) => ({ sample, mode: "local" })),
+    ...upgrades.map((sample) => ({
+      sample: sample.version === "0.8-workspace" ? { ...sample, worker: false } : sample,
+      mode: "local",
+    })),
+    { sample: workspace08, mode: "remote" },
+    { sample: workspace08, mode: "cloud" },
     { sample: workspaceUpgrade, mode: "remote" },
     { sample: workspaceUpgrade, mode: "cloud" },
   ])(
@@ -342,7 +353,42 @@ describe("Dokploy upgrades", () => {
         applicationStatus: "done",
       };
       dokploy.domains = [{ host: HOST, https: true, enabled: true, serviceName: "app" }];
+      if (sample.version === "0.8-workspace") {
+        dokploy.schedules = [
+          {
+            ...savedCron,
+            composeId: COMPOSE,
+            scheduleId: "task-1",
+            scheduleType: "compose",
+            cronExpression: "0 5 * * *",
+            serviceName: "app",
+            shellType: "sh",
+            timezone: "UTC",
+            deployments: [],
+          },
+        ];
+        dokploy.backups = [
+          {
+            backupId: "backup-1",
+            enabled: false,
+            postgresId: POSTGRES,
+            destinationId: DESTINATION,
+            schedule: "0 3 * * *",
+            keepLatestCount: 7,
+            database: "epsylon",
+            prefix: "epsylon",
+            databaseType: "postgres",
+            backupType: "database",
+          },
+        ];
+      }
       await verifyUpgrade(sample, "dokploy", dokploy.fetch, deployEnv(), remote);
+      for (const call of dokploy.calls.filter((c) => c.method !== "GET")) {
+        expect(["compose.update", "compose.saveEnvironment", "compose.deploy"]).toContain(
+          call.procedure,
+        );
+        expect([COMPOSE, ...(sample.worker ? ["worker"] : [])]).toContain(call.body.composeId);
+      }
       expect(dokploy.procedures().includes("server.one")).toBe(remote);
       expect(dokploy.procedures("POST").filter((p) => p.endsWith(".create"))).toEqual([]);
       const ids = sample.worker ? ["worker", COMPOSE] : [COMPOSE];
