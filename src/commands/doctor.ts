@@ -14,6 +14,7 @@ import { acceptsNodeVersion } from "../detectors/toolchain.js";
 import { workspaceRoot } from "../detectors/workspace.js";
 import { nodeImage } from "../generators/docker.js";
 import type { ProgramIO } from "../io.js";
+import { localEvidence } from "../local/evidence.js";
 import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { EXIT_ERROR, EXIT_SUCCESS, type JsonObject, writeJsonEnvelope } from "../output/json.js";
@@ -28,15 +29,10 @@ import { environmentInputs } from "./environment-inputs.js";
 import { buildManifest, detectionWarnings } from "./init.js";
 import { installDiagnostics } from "./install.js";
 import { nextConfigMessage } from "./next-config.js";
+import { type DoctorCheck as Check, describeReadiness, readiness } from "./readiness.js";
 import { stepByName } from "./steps.js";
 
-type Options = { cwd?: string; json?: boolean; buildLog?: string };
-type Check = {
-  id: string;
-  status: "pass" | "error" | "warning" | "skipped";
-  operation: string;
-  message: string;
-};
+type Options = { cwd?: string; json?: boolean; buildLog?: string; buildResult?: string };
 
 export function registerDoctor(program: Command, io: ProgramIO): void {
   const step = stepByName("doctor");
@@ -46,6 +42,10 @@ export function registerDoctor(program: Command, io: ProgramIO): void {
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "inspect another application directory", process.cwd())
     .option("--build-log <file>", "inspect a local build log for SWC and Prisma engine failures")
+    .option(
+      "--build-result <file>",
+      "check a saved local build or smoke JSON result against this checkout",
+    )
     .action((options: Options) => {
       process.exitCode = runDoctor(options, io);
     });
@@ -54,6 +54,7 @@ export function registerDoctor(program: Command, io: ProgramIO): void {
 export function runDoctor(options: Options, io: ProgramIO): number {
   const cwd = resolve(options.cwd ?? process.cwd());
   const checks: Check[] = [];
+  let saved: ManifestV1 | undefined;
   const data: JsonObject = { checks };
   const add = (id: string, status: Check["status"], operation: string, message: string) => {
     checks.push({ id, status, operation, message });
@@ -137,7 +138,7 @@ export function runDoctor(options: Options, io: ProgramIO): number {
         `Choose a Next.js app: ${apps.map((app) => `epsylon doctor --cwd ${app}`).join(" or ")}.`,
       );
     } else {
-      inspectProject(cwd, git, data, add);
+      saved = inspectProject(cwd, git, data, add);
     }
   } catch (error) {
     const reason =
@@ -150,6 +151,8 @@ export function runDoctor(options: Options, io: ProgramIO): number {
     if (!checks.some((check) => check.id === id))
       add(id, "skipped", "project analysis", "Resolve the project error and rerun epsylon doctor.");
   }
+  const report = readiness(checks, localEvidence(cwd, saved, options.buildResult), !!saved);
+  data.readiness = report;
   const errors = checks
     .filter((check) => check.status === "error")
     .map((check) => ({
@@ -164,8 +167,7 @@ export function runDoctor(options: Options, io: ProgramIO): number {
       ...(errors.length ? { errors } : {}),
     });
   } else {
-    for (const check of checks)
-      io.writeOut(`[${check.status}] ${check.id} (${check.operation}): ${check.message}\n`);
+    io.writeOut(describeReadiness(report, checks));
   }
   return errors.length ? EXIT_ERROR : EXIT_SUCCESS;
 }
@@ -179,11 +181,11 @@ function inspectProject(
   const review = new SourceReview();
   const detected = buildManifest(cwd, "coolify", git, review);
   const { tools, buildInputs } = detected;
-  let manifest: ManifestV1 = detected.manifest;
+  let saved: ManifestV1 | undefined;
   const path = join(cwd, MANIFEST_FILENAME);
   if (existsSync(path)) {
     try {
-      manifest = readManifestFile(path);
+      saved = readManifestFile(path);
     } catch {
       add(
         "manifest",
@@ -193,6 +195,7 @@ function inspectProject(
       );
     }
   }
+  const manifest = saved ?? detected.manifest;
   const root = detected.manifest.project.root;
   data.root = root;
   if (
@@ -345,4 +348,5 @@ function inspectProject(
   for (const risk of risks) add("migrations", "error", "plan", migrationMessage(risk));
   if (!risks.length)
     add("migrations", "pass", "plan", "No migration risks detected in install or build scripts.");
+  return saved;
 }

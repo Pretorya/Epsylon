@@ -30,6 +30,7 @@ the French docs when behaviour is implemented.
 | [0016](./0016-next-config-edits.md) | Reviewed Next.js configuration edits | Accepted |
 | [0017](./0017-reviewed-fixes.md) | Preview and apply a reviewed fix | Accepted |
 | [0018](./0018-local-build.md) | Local image and isolated smoke test | Accepted |
+| [0019](./0019-readiness.md) | Local deployment readiness | Accepted |
 
 ## Implementation tracking
 
@@ -69,5 +70,5 @@ Each ADR uses:
 - **Consequences** — Trade-offs and follow-ups
 
 ```bash
-# Next number: 0019
+# Next number: 0020
 ```

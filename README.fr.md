@@ -48,6 +48,11 @@ conformité au RGPD.
 
 ## Diagnostic local
 
+En 0.9, `epsylon doctor` regroupe les blocages, avertissements et contrôles
+restants avant déploiement. Passez [le résultat du test local](docs/deploy.fr.md#préparation-au-déploiement)
+à `--build-result` pour vérifier la compilation et le démarrage.
+`epsylon check` évalue séparément les règles techniques de conformité.
+
 Lancez `epsylon doctor` avant `init` ou `epsylon doctor --cwd apps/web --json`
 depuis la racine d’un monorepo. Le code de sortie
 vaut 1 en cas d’erreur bloquante et 0 si le rapport ne contient que des
@@ -69,7 +74,7 @@ pour les deux étapes.
 Lors de la mise à niveau, conservez vos identifiants de services et vérifiez
 le résultat de `epsylon init --update --dry-run`. Une migration dans un
 script d’installation ou de build peut désormais bloquer `plan`. Consultez
-les [étapes de mise à niveau](docs/release/upgrade-0.8.fr.md)
+les [étapes de mise à niveau](docs/release/upgrade-0.9.fr.md)
 avant de déployer.
 
 Avec la 0.8, choisissez une route publique qui lit la base et renvoie une

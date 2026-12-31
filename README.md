@@ -44,6 +44,11 @@ summary of every rule you can hand to whoever reviews data protection. See
 
 ## Local diagnostics
 
+In 0.9, `epsylon doctor` groups deployment blockers, warnings and unchecked
+steps. Use `--build-result` with [a saved local smoke result](docs/deploy.md#deployment-readiness)
+to verify build and startup evidence. `epsylon check` separately evaluates
+technical compliance rules.
+
 Run `epsylon doctor` before `init` or `epsylon doctor --cwd apps/web --json`
 from a workspace. Exit 1 means a blocking error. Warnings and skipped
 checks alone return 0. See [how to read the report](docs/deploy.md#local-diagnostics).
@@ -61,7 +66,7 @@ for `package.json`. On 0.8 use `epsylon init --fix-next` for both steps.
 
 When upgrading, keep your saved service IDs and review
 `epsylon init --update --dry-run`. A migration hidden in an install or
-build script can now stop `plan`. Follow the [upgrade steps](docs/release/upgrade-0.8.md)
+build script can now stop `plan`. Follow the [upgrade steps](docs/release/upgrade-0.9.md)
 before deploying.
 
 With 0.8, choose a public route that reads the database and fails when

@@ -74,6 +74,11 @@ function readPlan(app: string) {
     invalid(
       "Resolve install or build migration hooks with epsylon fix --migrations and rerun epsylon plan.",
     );
+  verifyPlanFiles(app, manifest);
+  return { manifest, context, dockerfile: join(app, DOCKERFILE_RELATIVE_PATH) };
+}
+
+export function verifyPlanFiles(app: string, manifest: ManifestV1) {
   if (!lstatSync(join(app, ".epsylon"), { throwIfNoEntry: false })?.isDirectory())
     invalid("Missing or unsafe .epsylon directory. Run epsylon plan.");
   for (const file of generateDockerFiles(manifest)) {
@@ -83,7 +88,6 @@ function readPlan(app: string) {
         `${file.relativePath} is missing, unsafe or stale. Review epsylon.yaml and run epsylon plan.`,
       );
   }
-  return { manifest, context, dockerfile: join(app, DOCKERFILE_RELATIVE_PATH) };
 }
 
 function fileValues({ context, manifest }: ReturnType<typeof readPlan>, file?: string) {

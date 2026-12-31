@@ -101,7 +101,8 @@ scan cannot find and edits `required` and `secret`, so:
   detected. Removing it is the user's call: it may be read by code the scan
   does not see, or set only in Coolify.
 
-The list stays sorted by name, as `init` writes it. The optional
+`init` sorts names. An update sorts the list when membership changes and
+otherwise preserves the saved order to avoid unreported rewrites. The optional
 `database.prismaAccelerate` flag follows detection and disappears when
 the application no longer uses the extension.
 
