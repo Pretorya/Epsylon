@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import type { ProgramIO } from "../io.js";
+import { registerBuild } from "./build.js";
 import { registerCheck } from "./check.js";
 import { registerDeploy } from "./deploy.js";
 import { registerDoctor } from "./doctor.js";
@@ -17,6 +18,7 @@ export function registerCommands(program: Command, io: ProgramIO): void {
   registerInit(program, io);
   registerPlan(program, io);
   registerCheck(program, io);
+  registerBuild(program, io);
   registerDeploy(program, io);
   registerStatus(program, io);
 }

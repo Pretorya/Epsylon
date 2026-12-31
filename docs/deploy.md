@@ -301,6 +301,54 @@ Dokploy [status](deploy-dokploy.md#status) compares live server IDs with the
 manifest using `--drift`. Its `--probe` checks the live web server address
 and keeps HTTPS on the public hostname. Check the ingress if DNS differs.
 
+## Local image
+
+After `epsylon plan`, use a local Docker Engine with BuildKit and support for
+`COPY --exclude`. For a pnpm member, add `--cwd apps/web` to each command.
+Epsylon checks the member against the workspace and builds from the workspace
+root for either host. For a single app the context is the app directory.
+
+```sh
+epsylon build --env-file ../test.env
+epsylon build --smoke --env-file ../test.env --probe-path /api/health --expect-status 200 --timeout 300 --json
+```
+
+- Review the repository, install and build scripts and `database.migrations`
+  first. The build runs project code and may download dependencies. It never
+  calls a hosting provider, pushes the image or changes project files. If the
+  Docker files are missing or stale, review `epsylon.yaml` and rerun
+  `epsylon plan`. After changing workspace or install settings, first run
+  `epsylon init --update` and review the diff.
+- Use test inputs only. The optional file is relative to the shell directory.
+  Keep it outside the context or use a regular `.env*` file. The generated
+  source copy excludes dotenv files. Use `.dockerignore` for any other local
+  credentials and check explicit install files. Like deploy, a nonempty shell
+  value wins and machine settings such as proxy variables require the file.
+  Supply required non-secret `NEXT_PUBLIC_*` arguments and all `build: true`
+  secrets. BuildKit mounts the latter only during the build script. The script
+  itself can still embed values in artifacts. A plain build runs neither the
+  app nor its migration job. It retains a unique local tag and prints the
+  exact `docker image rm` command.
+- `--smoke` also requires declared runtime inputs. Unset database variables
+  including `DATABASE_URL`, `DIRECT_URL` and `PGHOST` and omit them from
+  the file. External databases, Prisma Accelerate and Valkey are unsupported.
+  With managed PostgreSQL the CLI creates an empty database of the planned
+  major version on an internal network, with temporary credentials and
+  memory-backed storage. Only the planned migration job runs before startup.
+  A nonzero job exit stops the test. Without PostgreSQL the app runs with
+  networking disabled. No ports are published.
+- The probe performs up to 12 GETs inside the container on port 3000,
+  starting at `/` and accepting 2xx or 3xx by default. Redirects are not
+  followed. Choose a public path without a query and comma-separated codes
+  from 200 to 599. The total timeout defaults to 900 seconds, including the
+  build. A response verifies HTTP readiness only. Check data separately.
+- `--json` reports `data.stage`, `image` (ID and tag), `elapsedMs`, `probe`,
+  `remove` and `cleanupFailures`. Failures exit 1. Smoke removes the run's
+  containers, network and test tags on success, failure, timeout or interruption.
+  If removal fails, inspect the listed names and remove only those resources.
+  Docker retains base images and cached layers. Inspect them with `docker system df`
+  and review shared cache use before any `docker builder prune`.
+
 ## Preview a deployment
 
 After `epsylon plan`, use the same credentials, Git settings, domain and

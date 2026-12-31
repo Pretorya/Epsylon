@@ -58,6 +58,12 @@ export function probeSettings(path = "/", codes?: string): ProbeSettings | strin
   return { path, expectedStatuses: [...new Set(statuses.map(Number))] };
 }
 
+export function matchesStatus({ expectedStatuses }: ProbeSettings, status: number): boolean {
+  return typeof expectedStatuses === "string"
+    ? status >= 200 && status < 400
+    : expectedStatuses.includes(status);
+}
+
 function expectedText(statuses: ProbeSettings["expectedStatuses"]): string {
   return typeof statuses === "string" ? statuses : statuses.join(", ");
 }
@@ -93,14 +99,9 @@ export async function probeHostname(
   }
   if ("error" in https) reasons.push(`HTTPS failed: ${https.error}`);
   else {
-    const expected = settings.expectedStatuses;
-    const matches =
-      typeof expected === "string"
-        ? https.status >= 200 && https.status < 400
-        : expected.includes(https.status);
-    if (!matches)
+    if (!matchesStatus(settings, https.status))
       reasons.push(
-        `GET ${settings.path} answered HTTP ${https.status}, expected ${expectedText(expected)}`,
+        `GET ${settings.path} answered HTTP ${https.status}, expected ${expectedText(settings.expectedStatuses)}`,
       );
     if (!https.certificate.valid)
       reasons.push(
