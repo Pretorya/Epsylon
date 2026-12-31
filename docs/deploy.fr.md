@@ -331,6 +331,60 @@ réels au manifeste avec `--drift`. La sonde `--probe` vérifie l’adresse du
 serveur web réel et conserve le domaine public pour HTTPS. Vérifiez le point
 d’entrée si le DNS diffère.
 
+## Image locale
+
+Après `epsylon plan`, utilisez un moteur Docker local avec BuildKit et la
+prise en charge de `COPY --exclude`. Pour un membre de workspace pnpm,
+ajoutez `--cwd apps/web` à chaque commande. Epsylon vérifie que le membre
+appartient au workspace et utilise sa racine comme contexte de compilation
+pour les deux hébergeurs. Pour une application seule, il utilise son dossier.
+
+```sh
+epsylon build --env-file ../test.env
+epsylon build --smoke --env-file ../test.env --probe-path /api/health --expect-status 200 --timeout 300 --json
+```
+
+- Relisez le dépôt, les scripts d’installation et de compilation et
+  `database.migrations`. La compilation exécute du code du projet et peut
+  télécharger des dépendances. Elle ne contacte aucun hébergeur, ne pousse
+  aucune image et ne modifie aucun fichier du projet. Si les fichiers Docker
+  sont absents ou périmés, vérifiez `epsylon.yaml` et relancez `epsylon plan`.
+  Si le workspace ou l’installation ont changé, lancez d’abord
+  `epsylon init --update` et relisez les changements.
+- Utilisez des valeurs de test. Le chemin du fichier facultatif est relatif au
+  répertoire du terminal. Placez-le hors du contexte ou utilisez un fichier
+  ordinaire nommé `.env*`. La copie des sources exclut les fichiers dotenv.
+  Excluez les autres identifiants locaux avec `.dockerignore` et vérifiez les
+  fichiers d’installation explicites. Comme pour `deploy`, les valeurs non
+  vides du terminal ont priorité. Les paramètres de la machine comme le
+  proxy doivent venir du fichier. Fournissez les arguments publics
+  `NEXT_PUBLIC_*` obligatoires et tous les secrets `build: true`. BuildKit
+  monte ces secrets uniquement pendant le script de compilation. Ce script
+  peut lui-même intégrer des valeurs aux fichiers produits. Par défaut,
+  `build` ne lance ni application ni migration. Il conserve une image locale
+  avec un tag unique et affiche la commande `docker image rm` exacte.
+- `--smoke` exige aussi les variables obligatoires à l’exécution. Retirez les
+  paramètres de connexion comme `DATABASE_URL`, `DIRECT_URL` et `PGHOST` du
+  terminal et du fichier. Les bases externes, Prisma Accelerate et Valkey ne
+  sont pas pris en charge. Pour PostgreSQL géré, la commande crée une base
+  vide de la version majeure prévue sur un réseau interne avec des identifiants
+  temporaires et un stockage en mémoire. Seule la migration prévue au plan
+  s’exécute avant le démarrage. Son échec arrête le test. Sans PostgreSQL,
+  le réseau de l’application est désactivé. Aucun port n’est publié.
+- La sonde effectue jusqu’à 12 requêtes GET dans le conteneur sur le port
+  3000. Par défaut, elle interroge `/` et accepte les réponses 2xx ou 3xx
+  sans suivre les redirections. Choisissez un chemin public sans paramètres
+  et des codes de 200 à 599 séparés par des virgules. Le délai par défaut est
+  de 900 secondes, compilation comprise. La réponse confirme la disponibilité
+  HTTP. Vérifiez séparément les données.
+- `--json` fournit `data.stage`, `image` (identifiant et tag), `elapsedMs`,
+  `probe`, `remove` et `cleanupFailures`. Un échec renvoie le code 1. Le test
+  supprime ses conteneurs, son réseau et ses tags après succès, échec,
+  expiration ou interruption. En cas d’échec du nettoyage, inspectez les noms
+  signalés et supprimez uniquement ces ressources. Docker conserve les images
+  de base et les couches en cache. Consultez `docker system df` et vérifiez
+  l’usage partagé du cache avant tout `docker builder prune`.
+
 ## Prévisualiser un déploiement
 
 Après `epsylon plan`, utilisez les mêmes identifiants, paramètres Git,

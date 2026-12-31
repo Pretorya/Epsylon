@@ -8,7 +8,7 @@ cli="$root/dist/cli.js"
 [ -f "$cli" ] || { echo "dist/cli.js is missing: run pnpm build first" >&2; exit 1; }
 
 if [ "$#" -eq 0 ]; then
-  for app in next-postgres-app prisma-npm prisma-pnpm pnpm-turbo pnpm-turbo-dokploy; do
+  for app in next-postgres-app prisma-npm prisma-pnpm pnpm-turbo pnpm-turbo-dokploy no-postgres; do
     bash "$0" "$app"
   done
   exit 0
@@ -34,7 +34,7 @@ migrate=(docker compose --project-name "$project-migrations" "${project_dir[@]}"
 
 cleanup() {
   status=$?
-  if [ "$status" -ne 0 ] && [ -f "$app_dir/.epsylon/docker-compose.yml" ]; then
+  if [ "$status" -ne 0 ] && [ -f "$app_dir/.epsylon/docker-compose.local.yml" ]; then
     echo "--- compose logs ---"
     "${compose[@]}" logs --no-color || true
   fi
@@ -42,7 +42,7 @@ cleanup() {
     docker image rm "$project-builder" >/dev/null 2>&1 || true
     "${migrate[@]}" down --rmi local --remove-orphans >/dev/null 2>&1 || true
   fi
-  if [ -f "$app_dir/.epsylon/docker-compose.yml" ]; then
+  if [ -f "$app_dir/.epsylon/docker-compose.local.yml" ]; then
     "${compose[@]}" down --volumes --rmi local --remove-orphans >/dev/null 2>&1 || true
   fi
   rm -rf "$work"
@@ -52,6 +52,16 @@ trap cleanup EXIT
 
 case "$1" in
   pnpm-turbo|pnpm-turbo-dokploy) cp -R "$root/test/e2e/pnpm-turbo/." "$work" ;;
+  no-postgres)
+    fixture="$root/test/e2e/next-postgres-app"
+    mkdir "$work/app"
+    cp "$fixture"/{package.json,pnpm-lock.yaml,next.config.mjs} "$work"
+    cp "$fixture"/app/{page,layout}.jsx "$work/app/"
+    sed -i '/"pg":/d' "$work/package.json"
+    sed -i '/^      pg:$/,+2d' "$work/pnpm-lock.yaml"
+    echo 'if (process.env.UNDECLARED_TEST) throw Error("dotenv leaked")' >> "$work/next.config.mjs"
+    echo 'UNDECLARED_TEST=blocked' > "$work/.env.local"
+    ;;
   next-postgres-app) cp -R "$root/test/e2e/next-postgres-app/." "$work" ;;
   prisma-npm|prisma-pnpm)
     fixture="$root/test/fixtures/next-prisma"
@@ -106,6 +116,56 @@ if [ "$1" = prisma-npm ]; then
   export E2E_BUILD_TOKEN="$(node -p 'crypto.randomUUID()')"
 fi
 node "$cli" plan --cwd "$app_dir"
+
+# Keep the entire container, volume and network inventory, including unrelated
+# projects. Docker's base image and layer cache may grow on a cold machine.
+inventory() {
+  docker container ls -aq --no-trunc | sort
+  docker network ls -q --no-trunc | sort
+  docker volume ls -q | sort
+  docker image ls --format '{{.Repository}}:{{.Tag}}' | sed -n '/^epsylon-.*:\(runner\|migrator\)$/p' | sort
+}
+
+local_check() {
+  local expected="$1" before result rc=0
+  shift
+  before="$(inventory)"
+  result="$(env -u DATABASE_URL -u POSTGRES_PASSWORD -u DIRECT_DATABASE_URL node "$cli" build --cwd "$app_dir" --json "$@")" || rc=$?
+  if [ "$expected" = retained ] && [ "$rc" = 0 ]; then
+    local tag
+    tag="$(node -p 'JSON.parse(require("fs").readFileSync(0)).data.image.tag' <<<"$result")"
+    [[ "$tag" =~ ^epsylon-[a-f0-9-]+:runner$ ]]
+    history="$(docker history --no-trunc "$tag" && docker image inspect "$tag")"
+    docker image rm "$tag" >/dev/null
+    [[ "$history$result" != *"$E2E_BUILD_TOKEN"* ]]
+  fi
+  test "$before" = "$(inventory)" || { echo "Docker inventory changed" >&2; exit 1; }
+  node -e '
+    const [expected, rc] = process.argv.slice(1);
+    const {status, data, errors} = JSON.parse(require("fs").readFileSync(0));
+    const ok = expected === "success" || expected === "retained";
+    if (data.cleanupFailures.length || (ok
+      ? rc !== "0" || status !== "success" || (expected === "success" && data.probe?.status !== 200)
+      : rc !== "1" || errors[0]?.code !== expected)) {
+      console.error("Unexpected local result", status, data.stage, errors.map(e=>e.code));
+      process.exit(1);
+    }' "$expected" "$rc" <<<"$result"
+  echo "ok - local build $expected, Docker inventory unchanged"
+}
+
+if [ "$1" = no-postgres ]; then
+  grep -q 'detected: false' "$app_dir/epsylon.yaml"
+  local_check success --smoke
+  local_check PROBE_FAILED --smoke --probe-path /missing --expect-status 200
+  exit 0
+fi
+if [ "$1" = prisma-npm ]; then
+  local_check retained
+  local_check success --smoke --probe-path /api/health
+fi
+if [ "$1" = pnpm-turbo-dokploy ]; then
+  local_check success --smoke --probe-path /api/health --expect-status 200
+fi
 
 # Throwaway values for this run only. The generated files contain names, not values.
 POSTGRES_PASSWORD="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
@@ -194,6 +254,7 @@ for attempt in $(seq 1 30); do
       "${compose[@]}" exec -T postgres psql -U epsylon -c 'SELECT updated FROM example'
       mkdir "$work/prisma/migrations/003"
       echo 'SELECT 1 / 0;' > "$work/prisma/migrations/003/migration.sql"
+      local_check MIGRATION_FAILED --smoke --probe-path /api/health
       if EPSYLON_MIGRATION_RUN=broken "${migrate[@]}" up --build --detach; then
         echo "Expected migration failure" >&2
         exit 1

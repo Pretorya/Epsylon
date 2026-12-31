@@ -17,6 +17,10 @@ export const steps = [
   },
   { name: "check", description: "Run the compliance checks and print a report" },
   {
+    name: "build",
+    description: "Build the planned image locally and optionally smoke-test it with Docker",
+  },
+  {
     name: "deploy",
     description: "Deploy the generated configuration to a Coolify or Dokploy instance",
   },

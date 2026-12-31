@@ -162,17 +162,11 @@ export function generateDockerfile(manifest: ManifestV1): string {
     .map((name) => `--mount=type=secret,id=${name},env=${name},required=true `)
     .join("");
   const migrations = manifest.database.migrations;
+  // Local builds also see untracked files. Keep dotenv files and host build
+  // products out of every source layer, including the migration job.
   const copy =
-    migrations || mounts
-      ? "COPY --exclude=.env* --exclude=.epsylon/.env* --exclude=.git --exclude=node_modules . ."
-      : "COPY . .";
-  // Preserve workspace links and package-local node_modules between stages. Include the
-  // shared sources for postinstall scripts, but never copy local build products or env files.
-  const workspaceCopy =
     "COPY --exclude=**/node_modules --exclude=**/.next --exclude=**/.turbo --exclude=**/.env* --exclude=.git . .";
-  const dependencies = workspace
-    ? workspaceCopy
-    : [`COPY ${recipe.copy} ./`, ...installFiles].join("\n");
+  const dependencies = workspace ? copy : [`COPY ${recipe.copy} ./`, ...installFiles].join("\n");
   const builder = workspace
     ? "FROM deps AS builder"
     : `FROM base AS builder\n${tool}COPY --from=deps /app/node_modules ./node_modules\n${copy}`;

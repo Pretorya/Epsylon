@@ -54,6 +54,8 @@ Le fichier Compose généré est propre à un hébergeur : Dokploy résout
 `build.context` depuis `.epsylon/`, Coolify depuis la racine du dépôt. Après un
 changement d'hébergeur, relancez `epsylon plan` et commitez.
 
+Avant le déploiement, [construisez l’image en local](deploy.fr.md#image-locale) avec `epsylon build`. Ajoutez `--smoke` pour tester le démarrage avec une base PostgreSQL vide et temporaire.
+
 ## Prévisualiser un déploiement
 
 Après `epsylon plan`, lancez `epsylon deploy --dry-run` ou

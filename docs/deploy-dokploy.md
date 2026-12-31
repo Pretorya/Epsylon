@@ -51,6 +51,8 @@ The generated Compose file belongs to one host: Dokploy resolves
 `build.context` from `.epsylon/`, Coolify from the root of the repository.
 After a change of host, run `epsylon plan` again and commit.
 
+Before deploying, [build the planned image locally](deploy.md#local-image) with `epsylon build`. Add `--smoke` to test startup against empty, temporary PostgreSQL.
+
 ## Preview a deployment
 
 After `epsylon plan`, run `epsylon deploy --dry-run` or

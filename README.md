@@ -30,6 +30,7 @@ To run `check` on every pull request, copy the workflow in
 | `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                                       |
 | `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook                 |
 | `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…)                |
+| `epsylon build`  | [Build locally](docs/deploy.md#local-image) and optionally test startup with `--smoke`.  |
 | `epsylon deploy` | Preview changes with `--dry-run`. Use `--wait` on a real deploy for failure diagnostics. |
 | `epsylon status` | Shows the application, its domains and its last deployment                               |
 
