@@ -62,7 +62,8 @@ Run `epsylon fix` in the app directory.
 running `epsylon fix --apply PREVIEW_ID` there. Only the selected Next.js
 config can change in this mode. After `init`, review a separate
 [`epsylon fix --migrations` proposal](docs/deploy.md#schema-migrations)
-for `package.json`. On 0.8 use `epsylon init --fix-next` for both steps.
+for the job and build scripts. Use [`epsylon fix --build-inputs`](docs/deploy.md#server-variables-during-the-build)
+to review private build access one name at a time. On 0.8 use `epsylon init --fix-next` for both steps.
 
 When upgrading, keep your saved service IDs and review
 `epsylon init --update --dry-run`. A migration hidden in an install or

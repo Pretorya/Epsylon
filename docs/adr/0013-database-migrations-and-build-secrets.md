@@ -52,7 +52,9 @@ package scripts and local JS/TS wrappers without executing them. It reports
 direct, conditional and unresolved migration risks in `data.migrationRisks`
 on `init` and failed `plan`. A wrapper that exits successfully when the URL
 is missing can skip the only schema update. Stop planning and deployment
-until the hook is resolved. Never infer a custom deployment command.
+until the hook is resolved. Detection never assigns a custom deployment
+command. [ADR-0017](./0017-reviewed-fixes.md) defines separate approvals for
+one reviewed conditional wrapper and its mandatory runtime URL.
 Traversal tracks cycles, bounds script chains to 32 levels and 256 entries,
 and limits local wrapper walks to 12 levels and 128 entries per package.
 Computed paths and arbitrary shell syntax still require manual review.

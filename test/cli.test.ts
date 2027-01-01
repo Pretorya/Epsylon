@@ -37,7 +37,14 @@ describe("epsylon", () => {
     };
 
     expect(flags("doctor")).toEqual(["--json", "--cwd", "--build-log", "--build-result"]);
-    expect(flags("fix")).toEqual(["--migrations", "--json", "--cwd", "--apply"]);
+    expect(flags("fix")).toEqual([
+      "--migrations",
+      "--build-inputs",
+      "--build-input",
+      "--json",
+      "--cwd",
+      "--apply",
+    ]);
     expect(flags("init")).toEqual([
       "--json",
       "--force",
