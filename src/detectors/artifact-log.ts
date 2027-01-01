@@ -69,7 +69,9 @@ function classify(line: string, download: boolean): Cause | undefined {
       line,
     ) ||
     (download &&
-      /fetch failed|network (?:error|unreachable)|\b(?:403|407|502|503|504)\b/i.test(line))
+      /fetch failed|socket hang up|proxy connection ended|socket disconnected|network (?:error|unreachable)|\b(?:403|407|502|503|504)\b/i.test(
+        line,
+      ))
   )
     return "network";
   if (

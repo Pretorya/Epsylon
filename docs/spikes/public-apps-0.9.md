@@ -5,6 +5,12 @@
 [0.8 comparison](public-apps-0.8.md) ·
 [Database contracts](postgres-0.9.md)
 
+The [#286 and #288 follow-up](repair-downloads-0.9.md) verifies a reviewed
+npm repair after manually isolating the ixartz npm inputs. It also tests
+`build --artifact-proxy` on a cold internal builder with an explicit
+allowlist and base image mirror. The Prisma demo retains manual standalone
+and rendering changes. These experiments do not change the assisted score.
+
 ## Scorecard
 
 One application built without hand editing after a reviewed Epsylon

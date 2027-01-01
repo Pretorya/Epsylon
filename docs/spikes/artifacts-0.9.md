@@ -1,5 +1,8 @@
 # Restricted build downloads in 0.9
 
+For the CLI option, see the [cold builds with `--artifact-proxy`](repair-downloads-0.9.md).
+The original `--artifacts` experiment below remains the manual control.
+
 The [recorded pair](artifacts-0.9.json) reproduces the
 [0.8 SWC failure](public-apps-0.8.md) on the
 [Prisma Postgres demo](https://github.com/prisma/nextjs-prisma-postgres-demo/tree/46c82a2d42053ca6d65608263bd3f9b6a06b9f3b)

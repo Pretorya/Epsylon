@@ -88,7 +88,7 @@ function compare(
   };
 }
 
-function metadataFor(
+export function metadataFor(
   lock: unknown,
   manager: Stack["packageManager"],
   path: string,

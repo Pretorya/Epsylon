@@ -11,6 +11,7 @@ import { EXIT_ERROR, EXIT_SUCCESS, writeJsonEnvelope } from "../output/json.js";
 import { proposeBuildInput } from "./build-input-fix.js";
 import { routeAccess, routeMessages } from "./build-inputs.js";
 import { previewLockfile } from "./install.js";
+import { runLockfileFix } from "./lockfile-fix.js";
 import { proposeMigrationHook } from "./migration-hook.js";
 import { proposeNextConfig } from "./next-config.js";
 import { applyReviewedEdit } from "./reviewed-edit.js";
@@ -21,6 +22,9 @@ type Options = {
   json?: boolean;
   apply?: string | null;
   migrations?: boolean;
+  lockfile?: boolean;
+  resolve?: boolean;
+  allowNetwork?: boolean;
   buildInput?: string | null;
   buildInputs?: boolean;
 };
@@ -38,6 +42,9 @@ export function registerFix(program: Command, io: ProgramIO): void {
     .option("--migrations", "review a migration hook against the saved Postgres job")
     .option("--build-inputs", "list build and runtime evidence without granting access")
     .option("--build-input <name>", "review one private build secret", once)
+    .option("--lockfile", "review a standalone npm lockfile offline")
+    .option("--resolve", "with --lockfile, prepare a reviewable npm candidate in Docker")
+    .option("--allow-network", "allow npm registry access for lockfile resolution or verification")
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "select a Next.js application directory", once)
     .option(
@@ -73,7 +80,17 @@ function preview(cwd: string, migrations = false, build?: string) {
 }
 
 export function runFix(
-  { cwd, json, apply, migrations, buildInput, buildInputs }: Options,
+  {
+    cwd,
+    json,
+    apply,
+    migrations,
+    buildInput,
+    buildInputs,
+    lockfile,
+    resolve: prepare,
+    allowNetwork,
+  }: Options,
   io: ProgramIO,
 ) {
   function fail(code: string, message: string) {
@@ -86,6 +103,9 @@ export function runFix(
   if (cwd === null || apply === null || cwd === "")
     return fail("FIX_INPUT_INVALID", "Select one application and supply at most one preview ID.");
   if (
+    (lockfile && (migrations || buildInputs || buildInput !== undefined)) ||
+    (prepare && (!lockfile || apply !== undefined)) ||
+    (allowNetwork && (!lockfile || (!prepare && apply === undefined))) ||
     buildInput === null ||
     (buildInput !== undefined && !/^[A-Za-z_]\w*$/.test(buildInput)) ||
     (buildInputs && (buildInput || apply !== undefined)) ||
@@ -99,6 +119,7 @@ export function runFix(
       ? `epsylon fix --build-input ${build}`
       : "epsylon fix";
   const app = resolve(cwd ?? process.cwd());
+  if (lockfile) return runLockfileFix(app, { json, apply, resolve: prepare, allowNetwork }, io);
   let change: ReturnType<typeof preview>;
   try {
     change = preview(app, migrations, build);
@@ -128,7 +149,7 @@ export function runFix(
     }
   }
 
-  // Advisory only. Lockfiles are never included in an approval or written by fix.
+  // Other fix modes only provide installation advice.
   let routes: ReturnType<typeof routeAccess> = [];
   let install: ReturnType<typeof previewLockfile> | undefined;
   if (apply === undefined) {

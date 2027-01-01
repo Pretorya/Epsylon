@@ -193,6 +193,35 @@ checks enabled. Supply credentials through [BuildKit secret mounts](https://docs
 for the specific command. Keep them out of Dockerfile arguments, permanent
 environment variables, image layers, caches and logs.
 
+### Approved artifact proxy
+
+For a local build behind a trusted HTTP(S) proxy, first verify that the
+builder can reach the proxy and pull the base images. Use BuildKit with
+secret environment mounts and [Node proxy support](https://nodejs.org/api/cli.html#node_use_env_proxy1)
+in the image (22.21+ on 22.x or 24+, excluding 23). For example, replace
+the example origin with the one approved for your environment.
+
+```sh
+EPSYLON_ARTIFACT_PROXY=http://proxy.example.org:3128 epsylon build --artifact-proxy
+```
+
+The flag reads only the process environment. Credentials, paths, query
+strings and proxy declarations in `environment.variables` are refused.
+Review the root `.dockerignore` and remove any Dockerfile-specific ignore
+file only after transferring its rules. Epsylon verifies the saved plan,
+then streams the recipe over stdin with no layer reuse. Each dependency
+setup, install, Prisma generation and application build step receives
+the proxy via a BuildKit secret. Node steps set `NODE_USE_ENV_PROXY=1`.
+Trust the scripts and the proxy before opting in. Scripts can read the
+origin, and tools that ignore proxy variables can still connect directly.
+Enforce egress restrictions at the network boundary.
+
+The flag leaves scripts, generated files, base image pulls, runtime and
+remote builds unchanged. Without it, normal Docker networking applies.
+TLS and integrity checks stay enabled. Check `data.artifactDiagnostics`
+on failure. A missing native library still requires an image or target
+change. See the [isolated replay](spikes/repair-downloads-0.9.md).
+
 ### Prisma engines and Docker
 
 `doctor --json` reports `data.prisma.images` and `data.prisma.findings` when
@@ -493,6 +522,39 @@ refresh is necessary, run the suggested `repair` in a clean copy using the
 selected manager at the install root. Review the diff, then verify with
 `npm ci --ignore-scripts` or `pnpm install --frozen-lockfile --ignore-scripts`.
 A manual refresh counts as manual configuration in the benchmark.
+
+### Reviewed npm lockfile repair
+
+For a standalone Next.js app, start offline. Confirm the selected root,
+npm version source, `npm ci` and stale direct dependency. Preload a trusted
+local Docker image `node:<selected-version>-alpine`. To select a matching
+image by tag or digest, set `EPSYLON_NPM_IMAGE` for both online commands.
+The image must provide the selected Node and npm versions and a `node`
+user. If npm is unpinned, review the exact bundled version in `npmVersion`.
+The CLI never pulls an image for this repair.
+
+```sh
+epsylon fix --lockfile
+epsylon fix --lockfile --resolve --allow-network
+# Review the entire diff, then substitute the returned ID.
+epsylon fix --lockfile --apply PREVIEW_ID --allow-network
+epsylon fix --lockfile
+```
+
+Only public `package-lock.json` v2/v3 with semver dependencies is supported.
+Keep competing lockfiles intact and confirm the authoritative manager.
+For a confirmed standalone npm app with multiple locks, review an isolated
+copy of just the manifest and npm lock. Workspaces, shrinkwrap, pnpm, Yarn,
+Bun, private sources, project `.npmrc`, patches and links need manual review.
+
+Resolution runs `npm install --package-lock-only --ignore-scripts`
+in a disposable container with registry access. Inspect the per-entry
+diff, including optional and transitive changes. Stop here to reject it.
+Application repeats resolution, checks the ID and runs a separate clean
+`npm ci --ignore-scripts` before replacing only the lock. A stale ID or
+failed verification leaves the original intact. Pause edits during approval.
+Expect `verified: true` and then `unchanged`. Review lifecycle scripts
+separately before a normal build. The generated recipe still runs `npm ci`.
 
 ### Versions of the image
 

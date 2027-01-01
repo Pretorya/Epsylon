@@ -80,7 +80,7 @@ export function previewLockfile(cwd: string) {
     ...detectToolchain(tools.dir, tools.pkg, null),
   };
   const result = lockfileDiagnostics(cwd, stack, tools);
-  return { ...result, installWarnings: [...result.installWarnings, ...result.skipped] };
+  return { ...result, stack, installWarnings: [...result.installWarnings, ...result.skipped] };
 }
 
 function lockfileDiagnostics(

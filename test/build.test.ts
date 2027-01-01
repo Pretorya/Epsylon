@@ -497,3 +497,116 @@ describe("doctor readiness with a build result", () => {
     },
   );
 });
+
+describe("opt-in artifact proxy", () => {
+  const inputs = { ...env, EPSYLON_ARTIFACT_PROXY: "http://private-proxy:3128" };
+  it("does not consult the proxy unless explicitly enabled", async () => {
+    const docker = engine();
+    const result = await invoke(project(false).cwd, docker, {}, inputs);
+    expect(result.status).toBe("success");
+    expect(result.data.artifactProxy).toBeUndefined();
+    expect(JSON.stringify(docker.calls)).not.toContain("EPSYLON_ARTIFACT_PROXY");
+  });
+  it("only sends the secret to the two builds and leaves runtime and plan intact", async () => {
+    const { cwd } = project();
+    const docker = engine();
+    const files: string[] = [];
+    const run = docker.run;
+    docker.run = (args, env, signal, file) => {
+      if (file) files.push(file);
+      return run(args, env, signal);
+    };
+    const result = await invoke(cwd, docker, { artifactProxy: true, smoke: true }, inputs);
+    expect(result.data.artifactProxy.enabled).toBe(true);
+    expect(result.status).toBe("success");
+    expect(files).toHaveLength(2);
+    for (const file of files) {
+      expect(file).toContain("id=EPSYLON_ARTIFACT_PROXY,env=HTTPS_PROXY,required=true");
+      expect(file).toContain("NODE_USE_ENV_PROXY=1 && pnpm install");
+      expect(file).toContain("NODE_USE_ENV_PROXY=1 && pnpm run build");
+      expect(file).not.toMatch(
+        /private-|^(?:ARG|ENV) .*PROXY|NODE_TLS_REJECT_UNAUTHORIZED|CHECKSUM_IGNORE/m,
+      );
+      expect(file.split("FROM base AS runner")[1]).not.toContain("PROXY");
+    }
+    for (const { args, env } of docker.calls) {
+      if (args[0] === "build") {
+        expect(args).toEqual(
+          expect.arrayContaining([
+            "--file",
+            "-",
+            "--no-cache",
+            "--secret",
+            "id=EPSYLON_ARTIFACT_PROXY,env=EPSYLON_ARTIFACT_PROXY",
+          ]),
+        );
+        expect(env.EPSYLON_ARTIFACT_PROXY).toBe(inputs.EPSYLON_ARTIFACT_PROXY);
+      } else expect(env.EPSYLON_ARTIFACT_PROXY).toBeUndefined();
+    }
+    expect((await invoke(cwd, engine())).status).toBe("success");
+  });
+  it.each([
+    "",
+    "https://user:private-pass@example.com",
+    "https://example.com?token=private-pass",
+    "file:///tmp",
+    "https://example.com/private-pass",
+    "http://[invalid",
+  ])("rejects invalid input without calling Docker (%#)", async (raw) => {
+    const docker = engine();
+    const result = await invoke(
+      project(false).cwd,
+      docker,
+      { artifactProxy: true },
+      { ...env, EPSYLON_ARTIFACT_PROXY: raw },
+    );
+    expect(result.errors[0].code).toBe("INPUT_INVALID");
+    expect(docker.calls).toEqual([]);
+  });
+  it.each(["20", "22.20.0", "23", "conflict", "ignore"])(
+    "blocks incompatible plans before the build (%s)",
+    async (value) => {
+      const { cwd } = project(false);
+      const path = join(cwd, "epsylon.yaml"),
+        m = readManifestFile(path);
+      if (value === "conflict")
+        m.environment.variables.push({ name: "HTTPS_PROXY", required: false, secret: true });
+      else if (value === "ignore")
+        writeFileSync(join(cwd, ".epsylon/Dockerfile.dockerignore"), "private-file");
+      else m.stack.nodeVersion = value;
+      writeManifestFile(path, m);
+      for (const f of generateDockerFiles(m)) writeFileSync(join(cwd, f.relativePath), f.contents);
+      const docker = engine();
+      const result = await invoke(cwd, docker, { artifactProxy: true }, inputs);
+      expect(result.errors[0].code).toBe("INPUT_INVALID");
+      expect(docker.calls).toEqual([]);
+    },
+  );
+  it.each([
+    [
+      "RUN node -e \"throw Error('Unsupported Node version for artifact proxy')\"\nConnection refused",
+      "proxy is reachable",
+      undefined,
+    ],
+    ["Error: Unsupported Node version for artifact proxy", "needs Node", undefined],
+    [
+      "prisma generate\nError: request to https://binaries.prisma.sh/engine.gz.sha256 failed, reason: Proxy connection ended before receiving CONNECT response",
+      "proxy",
+      "network",
+    ],
+    ["Downloading swc binary\nfetch failed", "proxy", "network"],
+    [
+      "Prisma libquery_engine.so.node: Error loading shared library libssl.so.1.1: No such file",
+      "libssl",
+      "native-library",
+    ],
+  ] as const)("classifies %s without a retry", async (log, hint, cause) => {
+    const docker = engine("build");
+    const run = docker.run;
+    docker.run = async (...args) => ({ ...(await run(...args)), log: `private-error\n${log}` });
+    const result = await invoke(project(false).cwd, docker, { artifactProxy: true }, inputs);
+    expect(result.errors[0].message).toContain(hint);
+    expect(result.data.artifactDiagnostics?.[0]?.cause).toBe(cause);
+    expect(docker.calls.filter((c) => c.args[0] === "build")).toHaveLength(1);
+  });
+});
