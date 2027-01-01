@@ -1,0 +1,1045 @@
+{
+  "schemaVersion": 2,
+  "cliRevision": "851a4d4c2a2b99c1f3ff3756e752b5c7da831224",
+  "total": 10,
+  "targets": {
+    "initialized": 10,
+    "untouched": 1,
+    "assisted": 4,
+    "configured": 8,
+    "http": 8,
+    "postgres": 6
+  },
+  "observed": {
+    "initialized": 10,
+    "untouched": 0,
+    "assisted": 1,
+    "configured": 8,
+    "noOp": 4,
+    "noOpBuilt": 0,
+    "offline200": 4,
+    "offline3xx": 1,
+    "http": 7,
+    "redirects": 2,
+    "postgres": 6
+  },
+  "rows": [
+    {
+      "repo": "nextjs/saas-starter",
+      "sha": "6e33e58b1e553a41fe22e6b941a7229a002de361",
+      "expectedRoot": [
+        200
+      ],
+      "expectedRedirect": null,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "initial": "e1862d3c574386048ec669897cf50644a3a6778896adfce17cd14db0dd53561c",
+        "approvals": [],
+        "reviewed": "e1862d3c574386048ec669897cf50644a3a6778896adfce17cd14db0dd53561c",
+        "source": "e1862d3c574386048ec669897cf50644a3a6778896adfce17cd14db0dd53561c",
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 200,
+        "adjustments": [
+          "Fetch Stripe pricing at request time",
+          "Synthetic build inputs: POSTGRES_URL, STRIPE_SECRET_KEY"
+        ],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "initial": "e1862d3c574386048ec669897cf50644a3a6778896adfce17cd14db0dd53561c",
+        "approvals": [],
+        "reviewed": "e1862d3c574386048ec669897cf50644a3a6778896adfce17cd14db0dd53561c",
+        "automatic": [
+          "fix --apply: standalone output in next.config.ts"
+        ],
+        "source": "037f31a115731dd4214f8e28c545f40d5965746f37ca71b48a8f93af3cc55d34",
+        "counted": true
+      },
+      "database": {
+        "offline": {
+          "startup": 200,
+          "errors": []
+        },
+        "adjustments": [
+          "Enable standalone output in next.config.ts",
+          "Fetch Stripe pricing at request time",
+          "Synthetic build inputs: POSTGRES_URL, STRIPE_SECRET_KEY",
+          "Add a benchmark-only route reading users with the app's Drizzle client"
+        ],
+        "steps": {
+          "init": 0,
+          "plan": 0,
+          "check": 1,
+          "build": 0,
+          "migrationBuild": 0
+        },
+        "postgres": {
+          "image": "mirror.gcr.io/library/postgres:18-alpine",
+          "ready": true,
+          "migrations": 1,
+          "expectedMigrations": 1,
+          "expectedRoot": [
+            200
+          ],
+          "expectedRedirect": null,
+          "path": "/api/epsylon-benchmark",
+          "expectedStatus": 200,
+          "operation": "users",
+          "root": 200,
+          "redirectOK": true,
+          "status": 200,
+          "data": true,
+          "errors": [],
+          "cleanup": true,
+          "verified": true
+        }
+      },
+      "http": "postgres",
+      "assisted": {
+        "mode": "assisted",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "initial": "e1862d3c574386048ec669897cf50644a3a6778896adfce17cd14db0dd53561c",
+        "approvals": [
+          {
+            "file": "next.config.ts",
+            "preview": "3c9b535f451e49e2addeeb00f19bce36b95be9afeb996dededa80129e3e3af77",
+            "applied": "3c9b535f451e49e2addeeb00f19bce36b95be9afeb996dededa80129e3e3af77"
+          }
+        ],
+        "reviewed": "581bf063994102d8a16fbef38046704eba5dc9c033471be4320f7c43d57b3ff9",
+        "source": "581bf063994102d8a16fbef38046704eba5dc9c033471be4320f7c43d57b3ff9",
+        "counted": false
+      },
+      "noOp": false
+    },
+    {
+      "repo": "vercel/chatbot",
+      "sha": "a8989b522fa3672a2ae52f053105e40993b36ca1",
+      "expectedRoot": [
+        307
+      ],
+      "expectedRedirect": "/api/auth/guest",
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.build -> lib/db/migrate.ts"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "9773a56cad8a2256729aeef0b443ccf6eef5fbfc65f2f440d4960ef3d72aebbe",
+        "approvals": [],
+        "reviewed": "9773a56cad8a2256729aeef0b443ccf6eef5fbfc65f2f440d4960ef3d72aebbe",
+        "source": "9773a56cad8a2256729aeef0b443ccf6eef5fbfc65f2f440d4960ef3d72aebbe",
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 307,
+        "adjustments": [
+          "Replace the conditional build hook with a separate drizzle-kit migrate job"
+        ],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "initial": "9773a56cad8a2256729aeef0b443ccf6eef5fbfc65f2f440d4960ef3d72aebbe",
+        "approvals": [],
+        "reviewed": "9773a56cad8a2256729aeef0b443ccf6eef5fbfc65f2f440d4960ef3d72aebbe",
+        "automatic": [
+          "fix --apply: standalone output in next.config.ts"
+        ],
+        "source": "37363ce1b8e5bc639af187ff11f7549c39a4d08c5375a20b187ab7dd1a4d41e7",
+        "guestRedirect": true,
+        "counted": true
+      },
+      "database": {
+        "offline": {
+          "startup": 307,
+          "errors": [],
+          "guestRedirect": true
+        },
+        "adjustments": [
+          "Enable standalone output in next.config.ts",
+          "Replace the conditional build hook with a separate drizzle-kit migrate job",
+          "Add a benchmark-only route calling the app's getUser with a missing synthetic email"
+        ],
+        "steps": {
+          "init": 0,
+          "plan": 0,
+          "check": 1,
+          "build": 0,
+          "migrationBuild": 0
+        },
+        "postgres": {
+          "image": "mirror.gcr.io/library/postgres:18-alpine",
+          "ready": true,
+          "migrations": 1,
+          "expectedMigrations": 1,
+          "expectedRoot": [
+            307
+          ],
+          "expectedRedirect": "/api/auth/guest",
+          "path": "/api/auth/epsylon-benchmark",
+          "expectedStatus": 200,
+          "operation": "User",
+          "root": 307,
+          "redirectOK": true,
+          "status": 200,
+          "data": true,
+          "errors": [],
+          "cleanup": true,
+          "verified": true
+        }
+      },
+      "http": "postgres",
+      "assisted": {
+        "mode": "assisted",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.build -> lib/db/migrate.ts"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "9773a56cad8a2256729aeef0b443ccf6eef5fbfc65f2f440d4960ef3d72aebbe",
+        "approvals": [
+          {
+            "file": "next.config.ts",
+            "preview": "9ec6395b01851dfc823569e53353969f3fad683cb411853c68f0a970dda7e99e",
+            "applied": "9ec6395b01851dfc823569e53353969f3fad683cb411853c68f0a970dda7e99e"
+          }
+        ],
+        "reviewed": "d8e6c743c0a5ba1777ae5a5580faa28e50c1219c6a1684ae29ae164a991d8dbd",
+        "source": "d8e6c743c0a5ba1777ae5a5580faa28e50c1219c6a1684ae29ae164a991d8dbd",
+        "counted": false
+      },
+      "noOp": false
+    },
+    {
+      "repo": "ixartz/Next-js-Boilerplate",
+      "sha": "bdb82ed7a8527830f67c11cd9964d57386f30d97",
+      "expectedRoot": [
+        200
+      ],
+      "expectedRedirect": null,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.build -> scripts.db:migrate"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "551dfd4472f3435809ca5003e5c5174e1637eeaeb7ab0efc041cd4f996f287bb",
+        "approvals": [],
+        "reviewed": "551dfd4472f3435809ca5003e5c5174e1637eeaeb7ab0efc041cd4f996f287bb",
+        "source": "551dfd4472f3435809ca5003e5c5174e1637eeaeb7ab0efc041cd4f996f287bb",
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 200,
+        "adjustments": [
+          "Enable standalone output in next.config.ts",
+          "Move drizzle-kit migrate to the detected migration job",
+          "Refresh the npm lock for Next 16.5.0 with scripts disabled, keep npm ci",
+          "Use synthetic Clerk publishable key and info logging",
+          "Synthetic build inputs: CLERK_SECRET_KEY, DATABASE_URL"
+        ],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "initial": "551dfd4472f3435809ca5003e5c5174e1637eeaeb7ab0efc041cd4f996f287bb",
+        "approvals": [],
+        "reviewed": "551dfd4472f3435809ca5003e5c5174e1637eeaeb7ab0efc041cd4f996f287bb",
+        "source": "a32a25dccea3acde7253d619d05f513351600d628888db7d4e79c86c796fa460",
+        "counted": true
+      },
+      "database": {
+        "offline": {
+          "startup": 200,
+          "errors": []
+        },
+        "adjustments": [
+          "Enable standalone output in next.config.ts",
+          "Move drizzle-kit migrate to the detected migration job",
+          "Refresh the npm lock for Next 16.5.0 with scripts disabled, keep npm ci",
+          "Use synthetic Clerk publishable key and info logging",
+          "Synthetic build inputs: CLERK_SECRET_KEY, DATABASE_URL",
+          "Leave optional Better Stack forwarding unset"
+        ],
+        "steps": {
+          "init": 0,
+          "plan": 0,
+          "check": 1,
+          "build": 0,
+          "migrationBuild": 0
+        },
+        "postgres": {
+          "image": "mirror.gcr.io/library/postgres:18-alpine",
+          "ready": true,
+          "migrations": 1,
+          "expectedMigrations": 1,
+          "expectedRoot": [
+            200
+          ],
+          "expectedRedirect": null,
+          "path": "/counter",
+          "expectedStatus": 200,
+          "operation": "counter",
+          "root": 200,
+          "redirectOK": true,
+          "status": 200,
+          "data": true,
+          "errors": [],
+          "cleanup": true,
+          "verified": true
+        }
+      },
+      "http": "postgres",
+      "assisted": {
+        "mode": "assisted",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "initial": "551dfd4472f3435809ca5003e5c5174e1637eeaeb7ab0efc041cd4f996f287bb",
+        "approvals": [
+          {
+            "file": "package.json",
+            "preview": "ecd7d01d892b78466df04a83a73694d41825de678472d12f6ae19f950802a37c",
+            "applied": "ecd7d01d892b78466df04a83a73694d41825de678472d12f6ae19f950802a37c"
+          }
+        ],
+        "reviewed": "2c2a606c69e771db52fa41a3d88503dcb2fa59b984ee4757d39c7526aaa300f7",
+        "source": "2c2a606c69e771db52fa41a3d88503dcb2fa59b984ee4757d39c7526aaa300f7",
+        "counted": false
+      },
+      "noOp": false
+    },
+    {
+      "repo": "spliit-app/spliit",
+      "sha": "f293974bb3f0da063c1ced76a4abeb48eddee1e3",
+      "expectedRoot": [
+        200
+      ],
+      "expectedRedirect": null,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.postinstall"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "9478e533281e6f28269f249842ac5dd135f4f0e79894a20e8ae7f8307cf6e75c",
+        "approvals": [],
+        "reviewed": "9478e533281e6f28269f249842ac5dd135f4f0e79894a20e8ae7f8307cf6e75c",
+        "source": "9478e533281e6f28269f249842ac5dd135f4f0e79894a20e8ae7f8307cf6e75c",
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 200,
+        "adjustments": [
+          "Move migrate deploy to the Prisma job with DATABASE_URL fallback and generate the custom client before next build",
+          "Synthetic build inputs: POSTGRES_PRISMA_URL, POSTGRES_URL_NON_POOLING"
+        ],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/prisma",
+          "migrate",
+          "deploy"
+        ],
+        "skippedMigration": false,
+        "initial": "9478e533281e6f28269f249842ac5dd135f4f0e79894a20e8ae7f8307cf6e75c",
+        "approvals": [],
+        "reviewed": "9478e533281e6f28269f249842ac5dd135f4f0e79894a20e8ae7f8307cf6e75c",
+        "source": "9052d37e6a48a6e0b7511d54af433c0e7d782094198f3e20ee552d91b76a51aa",
+        "counted": true
+      },
+      "database": {
+        "offline": {
+          "startup": 200,
+          "errors": []
+        },
+        "adjustments": [
+          "Move migrate deploy to the Prisma job with DATABASE_URL fallback and generate the custom client before next build",
+          "Synthetic build inputs: POSTGRES_PRISMA_URL, POSTGRES_URL_NON_POOLING"
+        ],
+        "steps": {
+          "init": 0,
+          "plan": 0,
+          "check": 1,
+          "build": 0,
+          "migrationBuild": 0
+        },
+        "postgres": {
+          "image": "mirror.gcr.io/library/postgres:18-alpine",
+          "ready": true,
+          "migrations": 28,
+          "expectedMigrations": 28,
+          "expectedRoot": [
+            200
+          ],
+          "expectedRedirect": null,
+          "path": "/api/health/readiness",
+          "expectedStatus": 200,
+          "operation": "readiness",
+          "root": 200,
+          "redirectOK": true,
+          "status": 200,
+          "data": true,
+          "errors": [],
+          "cleanup": true,
+          "verified": true
+        }
+      },
+      "http": "postgres",
+      "assisted": {
+        "mode": "assisted",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/prisma",
+          "migrate",
+          "deploy"
+        ],
+        "skippedMigration": false,
+        "initial": "9478e533281e6f28269f249842ac5dd135f4f0e79894a20e8ae7f8307cf6e75c",
+        "approvals": [
+          {
+            "file": "package.json",
+            "preview": "d27f71f5fdf7734be852d18070289bfaa588fe13f6b4faf29efccfa9ae4e8f59",
+            "applied": "d27f71f5fdf7734be852d18070289bfaa588fe13f6b4faf29efccfa9ae4e8f59"
+          }
+        ],
+        "reviewed": "ed673c72c8fd24cc2f53e055e51c1b3cad1f4e6cdce306b5cc1b921b095696bb",
+        "source": "ed673c72c8fd24cc2f53e055e51c1b3cad1f4e6cdce306b5cc1b921b095696bb",
+        "counted": false
+      },
+      "noOp": false
+    },
+    {
+      "repo": "prisma/nextjs-prisma-postgres-demo",
+      "sha": "46c82a2d42053ca6d65608263bd3f9b6a06b9f3b",
+      "expectedRoot": [
+        200
+      ],
+      "expectedRedirect": null,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 0,
+        "check": 0,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "3d0701431ebc58eb0312c95d9893a431bbfb69f9c86cd7dcd62a295e60288f12",
+        "approvals": [],
+        "reviewed": "3d0701431ebc58eb0312c95d9893a431bbfb69f9c86cd7dcd62a295e60288f12",
+        "source": "3d0701431ebc58eb0312c95d9893a431bbfb69f9c86cd7dcd62a295e60288f12",
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 0,
+        "build": 0,
+        "startup": 500,
+        "adjustments": [
+          "Use the dependency proxy for Node fetch during next build",
+          "Render / and /posts at request time. Accelerate still required at runtime"
+        ],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "3d0701431ebc58eb0312c95d9893a431bbfb69f9c86cd7dcd62a295e60288f12",
+        "approvals": [],
+        "reviewed": "3d0701431ebc58eb0312c95d9893a431bbfb69f9c86cd7dcd62a295e60288f12",
+        "automatic": [
+          "fix --apply: standalone output in next.config.ts"
+        ],
+        "source": "b00a62d0213c735ab7ec2dbad6c4d9d08aac1e7164f0dba3257ec9b24bf540fb",
+        "startupErrors": [
+          "PrismaClientInitializationError"
+        ],
+        "counted": true
+      },
+      "database": {
+        "blocked": "missing-migration-history",
+        "externalDependency": "Prisma Accelerate"
+      },
+      "http": null,
+      "assisted": {
+        "mode": "assisted",
+        "init": 0,
+        "plan": 0,
+        "check": 0,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "3d0701431ebc58eb0312c95d9893a431bbfb69f9c86cd7dcd62a295e60288f12",
+        "approvals": [
+          {
+            "file": "next.config.ts",
+            "preview": "8685b1bb7e89b9428ee4b199db702fc408cac02476523bcf0051d4956592b858",
+            "applied": "8685b1bb7e89b9428ee4b199db702fc408cac02476523bcf0051d4956592b858"
+          }
+        ],
+        "reviewed": "8470cc8fc5b47bcd6e50345d2685afcedc1b226efbbbc62ff51abee00ca48488",
+        "source": "8470cc8fc5b47bcd6e50345d2685afcedc1b226efbbbc62ff51abee00ca48488",
+        "counted": false
+      },
+      "noOp": false
+    },
+    {
+      "repo": "umami-software/umami",
+      "sha": "71b7be542490e6b7b342e4cf6873af592fbc1833",
+      "expectedRoot": [
+        200
+      ],
+      "expectedRedirect": null,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 1,
+        "check": 0,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.build -> scripts.check:db -> scripts/check-db.js"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+        "approvals": [],
+        "reviewed": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+        "source": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 0,
+        "build": 0,
+        "startup": 500,
+        "adjustments": [
+          "Replace check:db in build with a separate Prisma migrate deploy job. Omit optional GeoLite download",
+          "Synthetic build inputs: DATABASE_URL, SKIP_BUILD_GEO"
+        ],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/prisma",
+          "migrate",
+          "deploy"
+        ],
+        "skippedMigration": false,
+        "initial": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+        "approvals": [],
+        "reviewed": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+        "source": "a1dc55af741379c5f225b01344e451363fc8c6d08328b03124493231cfcb25c3",
+        "startupErrors": [
+          "APP_SECRET must be set"
+        ],
+        "counted": true
+      },
+      "database": {
+        "offline": {
+          "startup": 500,
+          "errors": [
+            "APP_SECRET must be set"
+          ]
+        },
+        "runtimeControl": {
+          "startup": 200
+        },
+        "adjustments": [
+          "Replace check:db in build with a separate Prisma migrate deploy job. Omit optional GeoLite download",
+          "Synthetic build inputs: DATABASE_URL, SKIP_BUILD_GEO",
+          "Supply disposable APP_SECRET at runtime only"
+        ],
+        "steps": {
+          "init": 0,
+          "plan": 0,
+          "check": 0,
+          "build": 0,
+          "migrationBuild": 0
+        },
+        "postgres": {
+          "image": "mirror.gcr.io/library/postgres:18-alpine",
+          "ready": true,
+          "migrations": 27,
+          "expectedMigrations": 27,
+          "expectedRoot": [
+            200
+          ],
+          "expectedRedirect": null,
+          "path": "/api/share/epsylon-missing",
+          "expectedStatus": 404,
+          "operation": "share",
+          "root": 200,
+          "redirectOK": true,
+          "status": 404,
+          "data": true,
+          "errors": [],
+          "cleanup": true,
+          "verified": true
+        }
+      },
+      "http": "postgres",
+      "assisted": {
+        "mode": "assisted",
+        "init": 0,
+        "plan": 1,
+        "check": 0,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.build -> scripts.check:db -> scripts/check-db.js"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+        "approvals": [],
+        "reviewed": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+        "source": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+        "counted": false
+      },
+      "noOp": true
+    },
+    {
+      "repo": "boxyhq/saas-starter-kit",
+      "sha": "abc9b686823cbfb4973c79bc36fea37a3244be6c",
+      "expectedRoot": [
+        200
+      ],
+      "expectedRedirect": null,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.build"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+        "approvals": [],
+        "reviewed": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+        "source": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [
+          "Keep the db push blocker pending schema review"
+        ],
+        "risks": [
+          "package.json scripts.build"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+        "approvals": [],
+        "reviewed": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+        "source": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+        "counted": false
+      },
+      "database": {
+        "blocked": "unsafe-db-push"
+      },
+      "http": null,
+      "assisted": {
+        "mode": "assisted",
+        "init": 0,
+        "plan": 1,
+        "check": 1,
+        "build": null,
+        "startup": null,
+        "adjustments": [],
+        "risks": [
+          "package.json scripts.build"
+        ],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+        "approvals": [],
+        "reviewed": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+        "source": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+        "counted": false
+      },
+      "noOp": true
+    },
+    {
+      "repo": "mickasmt/next-saas-stripe-starter",
+      "sha": "c6df229ae73c207e87356d5e592779c511a9b56d",
+      "expectedRoot": [
+        200
+      ],
+      "expectedRedirect": null,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "initial": "54d2a483da1a147f58811dfafcadf0014250d9c864aff60d053ace32170f7ea8",
+        "approvals": [],
+        "reviewed": "54d2a483da1a147f58811dfafcadf0014250d9c864aff60d053ace32170f7ea8",
+        "source": "54d2a483da1a147f58811dfafcadf0014250d9c864aff60d053ace32170f7ea8",
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 200,
+        "adjustments": [],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "initial": "54d2a483da1a147f58811dfafcadf0014250d9c864aff60d053ace32170f7ea8",
+        "approvals": [],
+        "reviewed": "54d2a483da1a147f58811dfafcadf0014250d9c864aff60d053ace32170f7ea8",
+        "automatic": [
+          "fix --apply: standalone output in next.config.ts"
+        ],
+        "source": "cc32b2da66052693425594f8cc501e8aadd710e8d35034acf1a544136298f150",
+        "counted": true
+      },
+      "database": {
+        "blocked": "unsupported-neon-websocket",
+        "externalDependency": "Neon WebSocket"
+      },
+      "http": "offline",
+      "assisted": {
+        "mode": "assisted",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 200,
+        "adjustments": [],
+        "risks": [],
+        "migration": [
+          "./node_modules/.bin/drizzle-kit",
+          "migrate"
+        ],
+        "skippedMigration": false,
+        "initial": "54d2a483da1a147f58811dfafcadf0014250d9c864aff60d053ace32170f7ea8",
+        "approvals": [
+          {
+            "file": "next.config.ts",
+            "preview": "7cd1b10b44a988ab9da9004afb364b3f9168247780713e0b6e161fff2c3e2275",
+            "applied": "7cd1b10b44a988ab9da9004afb364b3f9168247780713e0b6e161fff2c3e2275"
+          }
+        ],
+        "reviewed": "cc32b2da66052693425594f8cc501e8aadd710e8d35034acf1a544136298f150",
+        "source": "cc32b2da66052693425594f8cc501e8aadd710e8d35034acf1a544136298f150",
+        "counted": true
+      },
+      "noOp": false
+    },
+    {
+      "repo": "lukevella/rallly",
+      "sha": "969fc6ecdbf21f27697ca29260a8a8f0ebbfd07f",
+      "expectedRoot": [
+        200,
+        307
+      ],
+      "expectedRedirect": "/login",
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+        "approvals": [],
+        "reviewed": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+        "source": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "startup": 500,
+        "adjustments": [
+          "Trace from workspace root. Enable self-hosting and use a bare cookie domain. Preserve vercel.json db:deploy as a separate workspace job",
+          "Synthetic build inputs: DATABASE_URL, SECRET_PASSWORD, SUPPORT_EMAIL"
+        ],
+        "risks": [],
+        "migration": [
+          "pnpm",
+          "--filter",
+          "@rallly/database",
+          "exec",
+          "prisma",
+          "migrate",
+          "deploy"
+        ],
+        "skippedMigration": false,
+        "initial": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+        "approvals": [],
+        "reviewed": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+        "source": "4cabe5d3fb338a40588318b8dfd9e46e759e276502708a2b96a8605697f24c1c",
+        "startupErrors": [
+          "PrismaClientKnownRequestError",
+          "P1001"
+        ],
+        "counted": true
+      },
+      "database": {
+        "offline": {
+          "startup": 500,
+          "errors": [
+            "PrismaClientKnownRequestError",
+            "P1001"
+          ]
+        },
+        "adjustments": [
+          "Trace from workspace root. Enable self-hosting and use a bare cookie domain. Preserve vercel.json db:deploy as a separate workspace job",
+          "Synthetic build inputs: DATABASE_URL, SECRET_PASSWORD, SUPPORT_EMAIL"
+        ],
+        "steps": {
+          "init": 0,
+          "plan": 0,
+          "check": 1,
+          "build": 0,
+          "migrationBuild": 0
+        },
+        "postgres": {
+          "image": "mirror.gcr.io/library/postgres:18-alpine",
+          "ready": true,
+          "migrations": 186,
+          "expectedMigrations": 186,
+          "expectedRoot": [
+            200,
+            307
+          ],
+          "expectedRedirect": "/login",
+          "path": "/login",
+          "expectedStatus": 200,
+          "operation": "instance_licenses",
+          "root": 200,
+          "redirectOK": true,
+          "status": 200,
+          "data": true,
+          "errors": [],
+          "cleanup": true,
+          "verified": true
+        }
+      },
+      "http": "postgres",
+      "assisted": {
+        "mode": "assisted",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+        "approvals": [],
+        "reviewed": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+        "source": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+        "counted": false
+      },
+      "noOp": true
+    },
+    {
+      "repo": "shadcn-ui/taxonomy",
+      "sha": "298a8857c7128a0d121e7f699dfd729f23b3966d",
+      "expectedRoot": [
+        200
+      ],
+      "expectedRedirect": null,
+      "original": {
+        "mode": "original",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+        "approvals": [],
+        "reviewed": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+        "source": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+        "counted": false
+      },
+      "configured": {
+        "mode": "configured",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [
+          "Enable standalone output in next.config.mjs",
+          "Synthetic build inputs: DATABASE_URL, GITHUB_ACCESS_TOKEN, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, NEXTAUTH_SECRET, NEXTAUTH_URL, POSTMARK_ACTIVATION_TEMPLATE, POSTMARK_API_TOKEN, POSTMARK_SIGN_IN_TEMPLATE, SMTP_FROM, STRIPE_API_KEY, STRIPE_PRO_MONTHLY_PLAN_ID, STRIPE_WEBHOOK_SECRET"
+        ],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+        "approvals": [],
+        "reviewed": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+        "source": "eae0aed583dcbb15a34d3bb293bfd6e91d0703269f40a9e0984cb9d6d2a806c4",
+        "counted": false
+      },
+      "database": {
+        "blocked": "unsupported-mysql"
+      },
+      "http": null,
+      "assisted": {
+        "mode": "assisted",
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 1,
+        "startup": null,
+        "adjustments": [],
+        "risks": [],
+        "migration": null,
+        "skippedMigration": false,
+        "initial": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+        "approvals": [],
+        "reviewed": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+        "source": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+        "counted": false
+      },
+      "noOp": true
+    }
+  ]
+}

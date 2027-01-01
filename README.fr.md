@@ -68,7 +68,9 @@ l’application. [Examinez les changements](docs/deploy.fr.md#mode-standalone-de
 avant d’y lancer `epsylon fix --apply PREVIEW_ID`. Seule la configuration
 Next.js sélectionnée peut changer dans ce mode. Après `init`, examinez
 séparément la [proposition de `epsylon fix --migrations`](docs/deploy.fr.md#migrations-du-schéma)
-pour `package.json`. En 0.8, utilisez `epsylon init --fix-next`
+pour la tâche et les scripts de build. Examinez chaque accès privé avec
+[`epsylon fix --build-inputs`](docs/deploy.fr.md#variables-serveur-pendant-le-build).
+En 0.8, utilisez `epsylon init --fix-next`
 pour les deux étapes.
 
 Lors de la mise à niveau, conservez vos identifiants de services et vérifiez

@@ -114,12 +114,7 @@ export function migrationHistory(
   read: (path: string) => string | undefined,
 ) {
   const names = new Set(["DATABASE_URL", ...aliases.filter(isPostgresUrl)]);
-  const entries = (path: string) => {
-    const dir = join(cwd, path);
-    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
-    return readdirSync(dir).sort();
-  };
-  const files = entries(".").filter((f) => f.startsWith(`${tool}.config.`));
+  const files = entries(cwd, ".").filter((f) => f.startsWith(`${tool}.config.`));
   const file = files[0];
   if (files.length > 1 || (file && !/^(?:drizzle|prisma)\.config\.[cm]?[jt]s$/.test(file))) return;
   if (tool === "prisma") {
@@ -141,7 +136,7 @@ export function migrationHistory(
     const dir = "prisma/migrations";
     const lock = read(`${dir}/migration_lock.toml`);
     if (lock !== undefined && !/^provider\s*=\s*"postgresql"/m.test(lock)) return;
-    const migrations = entries(dir).filter((name) => name !== "migration_lock.toml");
+    const migrations = entries(cwd, dir).filter((name) => name !== "migration_lock.toml");
     if (
       !migrations.length ||
       !migrations.every(
@@ -164,6 +159,20 @@ export function migrationHistory(
     return;
   const dir = settings?.has("out") ? literal(settings.get("out"))?.replace(/^\.\//, "") : "drizzle";
   if (dir !== "drizzle" && dir !== "migrations") return;
+  return drizzleHistory(cwd, dir, read);
+}
+
+function entries(cwd: string, path: string) {
+  const dir = join(cwd, path);
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
+  return readdirSync(dir).sort();
+}
+
+export function drizzleHistory(
+  cwd: string,
+  dir: string,
+  read: (path: string) => string | undefined,
+) {
   const text = read(`${dir}/meta/_journal.json`);
   if (!text) return;
   let journal: { dialect?: unknown; entries?: unknown };
@@ -172,7 +181,7 @@ export function migrationHistory(
   } catch {
     return;
   }
-  const filesSQL = entries(dir).filter((name) => name.endsWith(".sql"));
+  const filesSQL = entries(cwd, dir).filter((name) => name.endsWith(".sql"));
   if (
     journal?.dialect !== "postgresql" ||
     !Array.isArray(journal.entries) ||
@@ -184,6 +193,8 @@ export function migrationHistory(
   for (const [i, entry] of journal.entries.entries()) {
     if (
       entry?.idx !== i ||
+      (dir === "lib/db/migrations" &&
+        (!Number.isSafeInteger(entry.when) || entry.when <= (journal.entries[i - 1]?.when ?? 0))) ||
       typeof entry.tag !== "string" ||
       !/^[\w.-]+$/.test(entry.tag) ||
       !tags.delete(`${entry.tag}.sql`) ||

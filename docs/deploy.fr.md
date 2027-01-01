@@ -611,8 +611,33 @@ Prisma interroge Postgres pendant le prérendu, fournir une URL ne suffit pas
 HTTP ou utilisez une base isolée accessible au builder. Ne passez jamais
 l’URL de la base en argument public.
 
-Si `next build` a besoin d’une variable serveur, modifiez son entrée sous
-`environment.variables` dans `epsylon.yaml`.
+En 0.9, lancez ces commandes après `init` dans l’application choisie.
+Remplacez `CMS_TOKEN` par un nom marqué `approval-required`. Ne passez
+jamais sa valeur.
+
+```sh
+epsylon fix --build-inputs
+epsylon fix --build-input CMS_TOKEN
+epsylon fix --build-input CMS_TOKEN --apply PREVIEW_ID
+epsylon plan
+```
+
+Lisez les indices et les changements YAML avant de valider. Avec `--json`,
+`data.environmentInputs` ajoute `decision` et `proposedDelivery` aux
+emplacements, exigences, phases et modes de transmission observés. Une
+validation obligatoire au build ou dans un module partagé peut justifier
+un montage privé. Vérifiez quand le module est importé. L’analyse se limite
+à l’application choisie et à ses dépendances de build.
+
+Chaque accord vise une seule entrée de `environment.variables`. La commande
+conserve les choix d’exécution ou ajoute une entrée privée si elle manque.
+Une nouvelle entrée utilise `required: false` à l’exécution, mais `build: true`
+impose une valeur à chaque déploiement. Un `build: false` explicite reste
+intact. Examinez manuellement les cas facultatifs, incertains ou dupliqués.
+Les arguments publics et les variables réservées à l’exécution ne reçoivent
+aucun nouvel accès. Redemandez un aperçu après toute modification des sources
+ou du manifeste. Relancez `plan` et contrôlez les montages BuildKit avant le
+commit. Pour annuler, restaurez l’entrée concernée. Voici un exemple d’entrée approuvée.
 
 ```yaml
 - name: CMS_TOKEN
@@ -627,7 +652,10 @@ valeur pendant le script de build avec BuildKit. L’application continue à la
 recevoir à l’exécution. Utilisez une version récente de Docker qui accepte
 les secrets en variables d’environnement et `COPY --exclude`. Gardez les
 secrets hors des journaux, des pages statiques et du code envoyé au navigateur.
-Le build peut ne pas avoir accès au réseau privé de Postgres.
+Le build peut ne pas avoir accès au réseau privé de Postgres. Les scripts
+du build peuvent lire tout secret monté. Utilisez une base jetable pour
+la validation. Ne donnez jamais accès à la production au build. En local,
+`build` et `smoke` refusent toujours les connexions à la base pendant le build.
 
 ## Environnement
 
@@ -921,7 +949,7 @@ epsylon plan
 ```
 
 Vérifiez les scripts modifiés, les contrôles conservés, le dossier SQL et
-la tâche dédiée avant d’appliquer la proposition. La commande suit une
+la tâche dédiée avant d’appliquer la proposition. Le cas général couvre une
 seule migration inconditionnelle de `build` ou `postinstall`, y compris les
 appels simples à des scripts nommés et les listes séquentielles `run-s` ou
 `npm-run-all`. Les scripts nommés restent disponibles en local. Si Prisma
@@ -934,9 +962,33 @@ La tâche Postgres enregistrée doit correspondre à l’outil installé.
 Vérifiez `prisma/migrations` ou le journal Drizzle et les fichiers SQL dans
 `drizzle` ou `migrations`. Un historique absent, une commande personnalisée,
 un membre de monorepo, un push, un reset ou un appel non résolu exigent une
-revue manuelle. La commande préserve le SQL, `epsylon.yaml` et les fichiers
+revue manuelle. Dans ce cas général, la commande préserve le SQL, `epsylon.yaml` et les fichiers
 de verrouillage. Elle n’exécute aucun script du projet. Pour annuler,
 rétablissez uniquement les scripts modifiés avant le déploiement.
+
+Un cas conditionnel est pris en charge. Pour le script Drizzle reconnu
+`tsx lib/db/migrate && next build`, examinez les deux changements proposés.
+Si la tâche manque, approuvez d’abord `database.migrations` dans `epsylon.yaml`.
+Relancez `epsylon fix --migrations` et utilisez le **nouvel** identifiant
+pour approuver la modification de `package.json`. Le build reste bloqué
+entre les deux validations. Si la tâche exacte existe déjà, seul le script
+reste à valider. Pour annuler, restaurez les deux fichiers. Redemandez un
+aperçu après tout changement de script, de tâche ou de SQL.
+
+La tâche lance le fichier original `lib/db/migrate.ts` avec le `tsx` local
+à la racine de l’application. Elle conserve le chargement dotenv, les
+journaux, le contrôle de `POSTGRES_URL`, l’historique Drizzle dans
+`lib/db/migrations` et le code d’échec. Sans URL, le script sort avec succès
+sans prouver la moindre migration. Compose exige l’URL gérée avant le
+démarrage. Un échec bloque le déploiement web.
+
+Avec `--json`, `data.action: "manual"` et `data.reason` expliquent les refus.
+Dans Umami, `SKIP_DB_CHECK` saute tous les contrôles et `SKIP_DB_MIGRATION`
+saute uniquement la migration Prisma. Préservez la génération, les contrôles
+de connexion et de version et le choix de l’URL directe. Les branches
+inconnues, une tâche différente ou désactivée, un historique incomplet et
+le `db push` de BoxyHQ restent bloqués. Consultez les
+[essais isolés](spikes/reviewed-fixes-0.9.md).
 
 Pour une séparation manuelle, remplacez `prisma migrate deploy && next build` par `next build`. Conservez
 `prisma generate`. Les changements de schéma reconnus dans les scripts

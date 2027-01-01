@@ -224,6 +224,10 @@ For “Copy the data”, the dump already includes the schema. Set
 database. Restore the dump and migration history before enabling migrations
 and repeating the deployment. Keep traffic on the old site until verified.
 
+In 0.9, review [migration hooks](deploy.md#schema-migrations) before
+deployment. Use `epsylon fix --build-inputs` after `init` to review build
+access and `epsylon fix --build-input NAME` to preview one change.
+
 Set `build: true` on a server entry under `environment.variables` when
 `next build` needs it. Supply the value at each deploy through the shell or
 `--env-file`. Compose reads Dokploy's `.epsylon/.env` and BuildKit mounts

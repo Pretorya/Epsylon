@@ -8,7 +8,8 @@ export const steps = [
   },
   {
     name: "fix",
-    description: "Preview or apply reviewed Next.js changes or migration hook splits",
+    description:
+      "Review Next.js settings, build inputs or migration hooks and apply one approved edit",
   },
   { name: "init", description: "Analyse the repository and write epsylon.yaml" },
   {

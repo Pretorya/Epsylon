@@ -237,6 +237,11 @@ pour créer une base vide. Restaurez le dump et l’historique des migrations
 avant de réactiver les migrations et de répéter le déploiement. Gardez le
 trafic sur l’ancien site jusqu’à la fin des vérifications.
 
+En 0.9, vérifiez les [scripts de migration](deploy.fr.md#migrations-du-schéma)
+avant le déploiement. Après `init`, examinez les accès au build avec
+`epsylon fix --build-inputs` et prévisualisez chaque modification avec
+`epsylon fix --build-input NAME`.
+
 Si `next build` a besoin d’une variable serveur, ajoutez `build: true` à son
 entrée sous `environment.variables`. Fournissez sa valeur à chaque déploiement
 via le shell ou `--env-file`. Compose lit le fichier `.epsylon/.env` de

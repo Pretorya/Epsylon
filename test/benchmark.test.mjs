@@ -67,3 +67,23 @@ it("counts images separately from check warnings and HTTP readiness, never bypas
   const blocked = results.rows.find((row) => row.migration === "blocked");
   expect(eligible(blocked, run)).toBe(false);
 });
+
+it("limits conditional job evidence to the exact pin, command and completed migration path", () => {
+  const app = apps.find((a) => a.repo === "vercel/chatbot");
+  const run = {
+    mode: "configured",
+    conditional: true,
+    init: 0,
+    plan: 0,
+    check: 1,
+    build: 0,
+    risks: [],
+    skippedMigration: false,
+    migration: ["./node_modules/.bin/tsx", "lib/db/migrate.ts"],
+  };
+  expect(eligible(app, run)).toBe(true);
+  expect(eligible({ ...app, sha: "different" }, run)).toBe(false);
+  expect(eligible(app, { ...run, skippedMigration: true })).toBe(false);
+  expect(eligible(app, { ...run, migration: ["./node_modules/.bin/tsx", "other.ts"] })).toBe(false);
+  expect(eligible(app, { ...run, conditional: false })).toBe(false);
+});

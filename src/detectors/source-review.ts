@@ -234,7 +234,10 @@ export class SourceReview {
               this.add(arg.value, {
                 source,
                 phase,
-                requirement: conditional(ancestors) ? "conditional" : "required",
+                requirement:
+                  conditional(ancestors) || (skip && (node.start ?? 0) > skip)
+                    ? "conditional"
+                    : "required",
                 reason: "build validation",
               });
         for (const field of schemaFields(node, schemas)) {
@@ -251,7 +254,7 @@ export class SourceReview {
             phase: field.name.startsWith("NEXT_PUBLIC_") ? "build" : phase,
             requirement: field.optional
               ? "optional"
-              : conditional(ancestors)
+              : conditional(ancestors) || (skip && (node.start ?? 0) > skip)
                 ? "conditional"
                 : "required",
             shape: field.shape,

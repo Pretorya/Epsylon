@@ -18,6 +18,13 @@ export function migrationSkipped(log) {
  * The offline score never treats an HTTP response as evidence of migration. */
 export function eligible(app, run) {
   if (!["original", "configured"].includes(run.mode)) return false;
+  if (run.mode === "original" && (app.risk || run.adjustments?.length || run.automatic?.length))
+    return false;
+  return hasImageEvidence(app, run);
+}
+
+// Mode-specific source and approval checks belong to the caller.
+export function hasImageEvidence(app, run) {
   if (
     run.init !== 0 ||
     run.plan !== 0 ||
@@ -28,8 +35,15 @@ export function eligible(app, run) {
     app.migration === "blocked"
   )
     return false;
-  if (run.mode === "original" && (app.risk || run.adjustments?.length || run.automatic?.length))
-    return false;
+  if (run.conditional)
+    return (
+      run.mode === "configured" &&
+      app.repo === "vercel/chatbot" &&
+      app.sha === "a8989b522fa3672a2ae52f053105e40993b36ca1" &&
+      app.migration === "drizzle" &&
+      JSON.stringify(run.migration) ===
+        JSON.stringify(["./node_modules/.bin/tsx", "lib/db/migrate.ts"])
+    );
   const expected = app.migration ? commands[app.migration] : null;
   return expected !== undefined && JSON.stringify(run.migration) === JSON.stringify(expected);
 }

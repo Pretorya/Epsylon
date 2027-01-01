@@ -5,7 +5,7 @@
 | **Status** | Accepted |
 | **Date** | 2026-12-30 |
 | **Amends** | [ADR-0016](./0016-next-config-edits.md) |
-| **Issues** | #261, #262, #263, #264, #265 |
+| **Issues** | #261, #262, #263, #264, #265, #285, #287 |
 
 ## Context
 
@@ -53,7 +53,7 @@ in a clean install. It never forms part of the approval.
 
 ### Migration hook approval
 
-After `init`, `fix --migrations` selects only the app's `package.json`.
+For unconditional hooks, `fix --migrations` selects the app's `package.json` after `init`.
 The saved managed Postgres job must already select the matching tool
 under [ADR-0013](./0013-database-migrations-and-build-secrets.md).
 The operator reviews the old and new values of each affected script,
@@ -81,6 +81,28 @@ job twice on Postgres. An invalid third migration leaves the same web
 container answering health checks. Simulated host tests verify the web
 deployment is never requested after the job fails.
 
+### Explicit build access and conditional jobs
+
+`fix --build-inputs` reports the source evidence, observed phase and delivery
+of each input in `data.environmentInputs`. Only a required build or shared
+observation can support `fix --build-input NAME`. Require independent
+selection and approval. Leave opt-outs, public names, runtime-only reads
+and uncertain evidence alone. Bind each ID to the selected application,
+its scanned build dependencies, the manifest and the exact proposed edit.
+Insert a single setting or private declaration and compare the parsed result
+with the intended manifest. Never use a value from the shell in a preview.
+
+For the [reviewed conditional Drizzle pattern](../spikes/reviewed-fixes-0.9.md),
+compare the complete syntax tree, including exit codes. Keep the original
+wrapper and working directory. Check for the installed tools, managed
+`POSTGRES_URL`, ordered journal and matching SQL. Show both changes before
+approval. When the job is absent, insert its fixed argument list into the
+manifest first. Only a new preview against the exact saved job can remove
+the build invocation. Interruption after the first edit leaves the migration
+guard active. Restore the added setting to undo that step. Require a nonempty
+managed URL in Compose so a successful skip cannot authorize rollout.
+Unknown programs and the Umami checks stay manual.
+
 ### Output
 
 Use the [version 1 envelope](./0003-json-output-contract.md) with
@@ -92,7 +114,7 @@ app-relative `file`, `reason`, `next` and `action`.
 | `preview` | Review `diff` and `previewId` before applying. |
 | `applied` | The reviewed change was written. Includes the same diff and ID. |
 | `manual` | Static inspection cannot propose a safe edit. Follow the guidance. |
-| `unchanged` | The standalone settings match or no migration hook was detected in the selected mode. |
+| `unchanged` | Existing settings match or no migration hook was detected in the selected mode. |
 
 The last two actions never carry an ID. Invalid inputs, stale approvals
 and write failures exit 1 with `FIX_INPUT_INVALID`, `FIX_PREVIEW_MISMATCH`

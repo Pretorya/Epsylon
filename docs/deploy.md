@@ -559,8 +559,31 @@ Postgres during prerendering, setting a URL alone cannot provide network
 access. Move the query to request time or use an isolated database reachable
 by the builder. Never put a database URL in a public argument.
 
-For a server variable required by `next build`, edit its entry under
-`environment.variables` in `epsylon.yaml`.
+In 0.9, run these commands after `init` in the selected app. Replace
+`CMS_TOKEN` with one name marked `approval-required`. Never pass its value.
+
+```sh
+epsylon fix --build-inputs
+epsylon fix --build-input CMS_TOKEN
+epsylon fix --build-input CMS_TOKEN --apply PREVIEW_ID
+epsylon plan
+```
+
+Read the evidence and exact YAML diff before applying. With `--json`,
+`data.environmentInputs` adds `decision` and `proposedDelivery` to the
+source locations, requirements, observed phase and current delivery.
+A required check in build or shared code can justify a private mount.
+Shared code may load during both build and runtime. Verify the import path.
+Only the selected app and its build dependencies contribute evidence.
+
+Each approval changes one entry in `environment.variables`. It preserves
+runtime settings or adds a private entry when missing. A new entry uses
+`required: false` for runtime, but `build: true` requires the input on every
+deployment. An explicit `build: false` stays in place. Optional, uncertain
+and duplicate entries need manual review. Public arguments and runtime-only
+values get no new access. Re-preview after any source or manifest edit.
+Run `plan` again and check the BuildKit mounts before committing. Undo by
+restoring the reviewed entry. A typical approved entry looks like this.
 
 ```yaml
 - name: CMS_TOKEN
@@ -575,6 +598,9 @@ the value for the build script using BuildKit. The application still receives
 it at runtime. Use a recent Docker builder supporting secret environment
 mounts and `COPY --exclude`. Keep secrets out of logs, static pages and
 browser bundles. The builder may have no route to private Postgres.
+A mount gives the app's build scripts access to its contents. Use only a
+disposable database for validation. Never grant a build production database
+access. Local `build` and `smoke` still reject database inputs at build time.
 
 ## Environment
 
@@ -853,7 +879,7 @@ epsylon plan
 ```
 
 Read the script changes, retained checks, SQL location and dedicated job
-before applying. The preview follows a single unconditional `build` or
+before applying. The usual split follows a single unconditional `build` or
 `postinstall` migration, including simple package script calls and serial
 `run-s` or `npm-run-all` lists. Named scripts stay available locally. With
 a custom Prisma client output, generation may move to the builder so the
@@ -864,8 +890,29 @@ The saved managed Postgres job must match the installed CLI. Review
 `prisma/migrations` or the Drizzle journal and SQL in `drizzle` or
 `migrations`. A missing history, custom command, nested workspace, push,
 reset or unresolved wrapper requires manual review. The command leaves
-SQL, `epsylon.yaml` and lockfiles unchanged. It never runs project scripts.
+SQL, `epsylon.yaml` and lockfiles unchanged for that split. It never runs project scripts.
 Undo by restoring just the reviewed script changes before deployment.
+
+One conditional split is supported. For the reviewed Drizzle wrapper
+`tsx lib/db/migrate && next build`, read both proposed edits. If the job
+is absent, approve `database.migrations` in `epsylon.yaml` first, then run
+`epsylon fix --migrations` again. Use the **new** ID to approve the
+`package.json` edit. The build remains blocked between approvals. If the
+exact job is already saved, only the script needs approval. Restore both
+edits to undo the split. Review again after any wrapper, job or SQL change.
+
+The job runs the original `lib/db/migrate.ts` with local `tsx` at the app
+root. It retains dotenv loading, logging, the `POSTGRES_URL` check, Drizzle
+history in `lib/db/migrations` and the error exit. Without a URL the script
+skips successfully, which proves no migration. Compose requires the managed
+URL before starting it. A job failure stops the web rollout.
+
+With `--json`, `data.action: "manual"` and `data.reason` explain refusals.
+Umami's `SKIP_DB_CHECK` bypasses all checks. `SKIP_DB_MIGRATION` skips only
+the Prisma step. Preserve generation, connection and version checks, and
+the direct URL fallback. Unknown branches, a different or disabled job,
+incomplete history and BoxyHQ's `db push` stay blocked. See the
+[isolated replays](spikes/reviewed-fixes-0.9.md).
 
 For a manual split, replace `prisma migrate deploy && next build` with `next build`. Keep any
 `prisma generate` step. Recognised database changes in the install or build

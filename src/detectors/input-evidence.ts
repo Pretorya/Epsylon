@@ -35,6 +35,8 @@ function shape(node: Node) {
   ) {
     const method = rule.callee.property.name;
     const arg = rule.arguments[0];
+    if (["preprocess", "transform", "pipe", "or", "union", "any", "unknown"].includes(method))
+      return;
     if (["optional", "default", "nullish", "catch"].includes(method)) optional = true;
     if (method === "url") formats.add("absolute URL with a protocol");
     if (method === "email") formats.add("email address");
@@ -84,7 +86,16 @@ export function schemaFields(node: Node, schemas: Map<string, Node>) {
     matchesPattern(arg, "process.env")
   ) {
     const target = node.callee.object;
-    const rule = target.type === "Identifier" ? schemas.get(target.name) : target;
+    let rule = target.type === "Identifier" ? schemas.get(target.name) : target;
+    // Refinements validate the parsed object without making required fields optional.
+    while (
+      rule?.type === "CallExpression" &&
+      rule.callee.type === "MemberExpression" &&
+      !rule.callee.computed &&
+      rule.callee.property.type === "Identifier" &&
+      ["refine", "superRefine"].includes(rule.callee.property.name)
+    )
+      rule = rule.callee.object;
     if (
       rule?.type === "CallExpression" &&
       matchesPattern(rule.callee, "z.object") &&

@@ -17,7 +17,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runInit } from "../src/commands/init.js";
+import { runPlan } from "../src/commands/plan.js";
+import { generateCompose } from "../src/generators/docker.js";
+import { prepareBuild } from "../src/local/plan.js";
+import { readManifestFile } from "../src/manifest/document.js";
 import { buildProgram } from "../src/program.js";
+import { collectEnvValues } from "../src/targets/inputs.js";
+import { checkMigrationPlan } from "../src/targets/migrations.js";
 
 vi.mock(import("node:fs"), async (original) => {
   const fs = await original();
@@ -596,4 +603,355 @@ export default defineConfig({dialect:"postgresql",dbCredentials:{url:process.env
       expect(scripts().build).toBe("prisma migrate deploy && next build");
     },
   );
+});
+
+const io = { writeOut: () => {}, writeErr: () => {} };
+describe("reviewed private inputs (#285)", () => {
+  const yaml = () => join(root, "epsylon.yaml");
+  const source = () => join(root, "env.ts");
+  const select = (...args: string[]) => fix(root, "--build-input", "CMS_TOKEN", ...args);
+  function setup() {
+    writeFileSync(join(root, "package-lock.json"), "{}");
+    writeFileSync(
+      source(),
+      `const schema=z.object({
+      CMS_TOKEN:z.string().min(8),
+      OTHER_TOKEN:z.string(),
+      OPTIONAL:z.string().optional(),
+      NEXT_PUBLIC_SITE:z.string().url(),
+      MAYBE:z.preprocess(fn,z.string().optional()),
+    }).superRefine(check)
+    export const env = schema.parse(process.env);
+    if(process.env.FEATURE) use(process.env.CONDITIONAL);
+    throw Error("private-value")`,
+    );
+    writeFileSync(
+      join(root, ".env.example"),
+      "CMS_TOKEN=private-value\nNEXT_PUBLIC_SITE=\nUNKNOWN=private-value\nMAYBE=\n",
+    );
+    mkdirSync(join(root, "app/api/status"), { recursive: true });
+    writeFileSync(
+      join(root, "app/api/status/route.ts"),
+      "export async function POST(){return new Response(process.env.RUNTIME)}",
+    );
+    expect(runInit({ cwd: root }, io)).toBe(0);
+    const text = readFileSync(yaml(), "utf8")
+      .replace("name: CMS_TOKEN", "name: CMS_TOKEN # private-value")
+      .replaceAll("\n", "\r\n");
+    writeFileSync(yaml(), text);
+    return text;
+  }
+
+  it("binds a one-line secret mount change to one selected input and preserves runtime access", () => {
+    const text = setup();
+    vi.stubEnv("CMS_TOKEN", "private-value");
+    try {
+      const rows = fix(root, "--build-inputs").data.environmentInputs;
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: "CMS_TOKEN",
+            decision: "approval-required",
+            proposedDelivery: "build-secret",
+          }),
+          expect.objectContaining({
+            name: "NEXT_PUBLIC_SITE",
+            decision: "keep",
+            proposedDelivery: "public-build-argument",
+          }),
+          expect.objectContaining({ name: "RUNTIME", phase: "runtime-only", decision: "keep" }),
+        ]),
+      );
+      expect(cli(root, "--build-inputs").out).toContain("env.ts:2 environment schema");
+      const { data } = select();
+      expect(data.action).toBe("preview");
+      expect(data.diff.split("\n").slice(3)).toEqual(["+      build: true", ""]);
+      expect(data.next).toContain("fix --build-input CMS_TOKEN --apply ");
+      expect(readFileSync(yaml(), "utf8")).toBe(text);
+      expect(fix(root, "--build-input", "OTHER_TOKEN", "--apply", data.previewId).status).toBe(
+        "error",
+      );
+      expect(select("--apply", data.previewId).data.action).toBe("applied");
+      const expected = text.replace(
+        "CMS_TOKEN # private-value\r\n",
+        "CMS_TOKEN # private-value\r\n      build: true\r\n",
+      );
+      expect(readFileSync(yaml(), "utf8")).toBe(expected);
+      expect(select("--apply", data.previewId).status).toBe("error");
+      expect(select().data.action).toBe("unchanged");
+      expect(readFileSync(yaml(), "utf8")).toBe(expected);
+      const manifest = readManifestFile(yaml());
+      expect(() => checkMigrationPlan(root, manifest)).toThrow(/missing or stale/);
+      expect(runPlan({ cwd: root }, io)).toBe(0);
+      checkMigrationPlan(root, manifest);
+      expect(() => prepareBuild(root, false, {})).toThrow(/CMS_TOKEN/);
+      const values = Object.fromEntries(
+        manifest.environment.variables.map((v) => [v.name, "synthetic"]),
+      );
+      const plan = prepareBuild(root, true, values);
+      expect(plan.secrets).toEqual(["CMS_TOKEN"]);
+      expect(plan.runtime.CMS_TOKEN).toBe("synthetic");
+      expect(plan.args).not.toContain("CMS_TOKEN");
+      expect(() => collectEnvValues(manifest, {}, "Coolify")).toThrow(/CMS_TOKEN/);
+      expect(collectEnvValues(manifest, values, "Dokploy")).toContainEqual({
+        name: "CMS_TOKEN",
+        secret: true,
+        value: "synthetic",
+      });
+      const docker = readFileSync(plan.dockerfile, "utf8");
+      expect(docker).toContain("--mount=type=secret,id=CMS_TOKEN,env=CMS_TOKEN,required=true");
+      expect(docker).not.toMatch(/private-value|(?:ARG|ENV) CMS_TOKEN|id=OTHER_TOKEN/);
+      const compose = generateCompose(manifest);
+      expect(compose).toContain("environment: CMS_TOKEN");
+      expect(compose).not.toContain("private-value");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it("refuses ambiguous selections, opt-outs, optional, unknown and public names", () => {
+    const text = setup();
+    for (const args of [
+      ["--build-inputs", "--apply", "bad"],
+      ["--build-input", "A", "--build-input", "B"],
+      ["--build-input", "BAD=X"],
+      ["--build-inputs", "--migrations"],
+    ])
+      expect(fix(root, ...args).errors[0].code).toBe("FIX_INPUT_INVALID");
+    for (const name of [
+      "UNKNOWN",
+      "MAYBE",
+      "OPTIONAL",
+      "CONDITIONAL",
+      "NEXT_PUBLIC_SITE",
+      "RUNTIME",
+      "PATH",
+      "COOLIFY_TOKEN",
+      "NONE",
+    ])
+      expect(fix(root, "--build-input", name).data.previewId).toBeUndefined();
+    const opted = text.replace("name: CMS_TOKEN", "name: CMS_TOKEN\r\n      build: false");
+    writeFileSync(yaml(), opted);
+    expect(select().data.reason).toContain("build: false");
+    expect(readFileSync(yaml(), "utf8")).toBe(opted);
+  });
+  it("leaves validators after an early successful exit for manual review", () => {
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({
+        dependencies: { next: "16" },
+        scripts: { build: "node check.js && next build" },
+      }),
+    );
+    writeFileSync(
+      join(root, "check.js"),
+      `if(process.env.SKIP){process.exit(0)}
+      z.object({CMS_TOKEN:z.string()}).parse(process.env);
+      checkMissing(["OTHER_TOKEN"]);`,
+    );
+    expect(runInit({ cwd: root }, io)).toBe(0);
+    for (const key of ["CMS_TOKEN", "OTHER_TOKEN"]) {
+      const { data } = fix(root, "--build-input", key);
+      expect(data.action).toBe("manual");
+      expect(data.environmentInputs[0].requirement).toBe("conditional");
+    }
+  });
+  it("rejects stale approvals even when evidence looks the same", () => {
+    const text = setup();
+    const { previewId } = select().data;
+    const original = readFileSync(source(), "utf8");
+    writeFileSync(source(), `${original}\n// changed`);
+    expect(select("--apply", previewId).errors[0].code).toBe("FIX_PREVIEW_MISMATCH");
+    writeFileSync(source(), original);
+    writeFileSync(yaml(), `${text}# changed\r\n`);
+    expect(select("--apply", previewId).errors[0].code).toBe("FIX_PREVIEW_MISMATCH");
+  });
+  it.each([false, true])(
+    "declares a newly required name using only its name and flags (existing list %s)",
+    (existing) => {
+      if (existing) writeFileSync(join(root, ".env.example"), "OTHER=private-value");
+      expect(runInit({ cwd: root }, io)).toBe(0);
+      writeFileSync(source(), 'if (!process.env.CMS_TOKEN) throw Error("private-value")');
+      const { data } = select();
+      expect(data.diff).toContain('name: "CMS_TOKEN"');
+      expect(select("--apply", data.previewId).data.action).toBe("applied");
+      expect(readManifestFile(yaml()).environment.variables[0]).toEqual({
+        name: "CMS_TOKEN",
+        secret: true,
+        required: false,
+        build: true,
+      });
+      expect(select().data.action).toBe("unchanged");
+    },
+  );
+
+  it("includes build dependencies but isolates sibling apps", () => {
+    const app = member("apps/web");
+    const sibling = member("apps/other");
+    const dep = member("packages/lib");
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "packages: ['apps/*','packages/*']");
+    writeFileSync(
+      join(app, "package.json"),
+      JSON.stringify({ name: "web", dependencies: { next: "16", lib: "workspace:*" } }),
+    );
+    writeFileSync(join(dep, "package.json"), '{"name":"lib"}');
+    writeFileSync(join(app, ".env.example"), "DEP_TOKEN=\nOTHER_TOKEN=\n");
+    const script = join(dep, "env.ts");
+    writeFileSync(script, "if (!process.env.DEP_TOKEN) throw Error()");
+    writeFileSync(join(sibling, "env.ts"), "if (!process.env.OTHER_TOKEN) throw Error()");
+    expect(runInit({ cwd: app }, io)).toBe(0);
+    expect(fix(app, "--build-input", "OTHER_TOKEN").data.action).toBe("manual");
+    const { data } = fix(app, "--build-input", "DEP_TOKEN");
+    expect(data.action).toBe("preview");
+    expect(JSON.stringify(data)).toContain("packages/lib/env.ts");
+    writeFileSync(script, "// changed");
+    expect(fix(app, "--build-input", "DEP_TOKEN", "--apply", data.previewId).status).toBe("error");
+    expect(existsSync(join(root, "epsylon.yaml"))).toBe(false);
+  });
+});
+
+describe("conditional migration approvals (#287)", () => {
+  const yaml = () => join(root, "epsylon.yaml");
+  const runner = () => join(root, "lib/db/migrate.ts");
+  const manifest = () => readManifestFile(yaml());
+  const preview = (...args: string[]) => fix(root, "--migrations", ...args);
+  const pkg = () => join(root, "package.json");
+  const sql = () => join(root, "lib/db/migrations/0000_initial.sql");
+  const script = `import {config} from 'dotenv';
+import {drizzle} from 'drizzle-orm/postgres-js';
+import {migrate} from 'drizzle-orm/postgres-js/migrator';
+import postgres from 'postgres';
+config({path:'.env.local'});
+const runMigrate=async()=>{
+ if(!process.env.POSTGRES_URL){ console.log('private-value'); process.exit(0) }
+ const connection=postgres(process.env.POSTGRES_URL,{max:1});
+ const db=drizzle(connection);
+ console.log('start');
+ const start=Date.now();
+ await migrate(db,{migrationsFolder:'./lib/db/migrations'});
+ const end=Date.now();
+ console.log('done',end-start,'ms');
+ process.exit(0);
+};
+runMigrate().catch((err)=>{console.error('failure');console.error(err);process.exit(1)});`;
+  function setup() {
+    mkdirSync(join(root, "lib/db/migrations/meta"), { recursive: true });
+    writeFileSync(runner(), script);
+    writeFileSync(sql(), "SELECT 1; -- private-value");
+    writeFileSync(
+      join(root, "lib/db/migrations/meta/_journal.json"),
+      JSON.stringify({
+        dialect: "postgresql",
+        entries: [{ idx: 0, tag: "0000_initial", when: 123 }],
+      }),
+    );
+    writeFileSync(
+      pkg(),
+      JSON.stringify({
+        name: "shop",
+        dependencies: { next: "16", postgres: "3", tsx: "4", dotenv: "17", "drizzle-orm": "0.45" },
+        scripts: { build: "tsx lib/db/migrate && next build", prepare: "husky", check: "tsc" },
+      }),
+    );
+    expect(runInit({ cwd: root }, io)).toBe(0);
+  }
+  it("keeps the original predicate and failure handling in a separate job before removing the hook", () => {
+    setup();
+    const before = readFileSync(pkg(), "utf8");
+    const { data } = preview();
+    expect(data.file).toBe("epsylon.yaml");
+    expect(data.reason).toMatch(/skip.*POSTGRES_URL.*exit.*1/);
+    expect(data.reason).toContain('+"next build"');
+    expect(data.diff).toContain('migrations: ["./node_modules/.bin/tsx","lib/db/migrate.ts"]');
+    expect(preview("--apply", data.previewId).data.action).toBe("applied");
+    expect(readFileSync(pkg(), "utf8")).toBe(before);
+    expect(runPlan({ cwd: root }, io)).toBe(1);
+    expect(preview("--apply", data.previewId).status).toBe("error");
+    const second = preview().data;
+    expect(second.file).toBe("package.json");
+    expect(preview("--apply", second.previewId).data.action).toBe("applied");
+    expect(JSON.parse(readFileSync(pkg(), "utf8")).scripts).toEqual({
+      build: "next build",
+      prepare: "husky",
+      check: "tsc",
+    });
+    expect(readFileSync(runner(), "utf8")).toBe(script);
+    expect(preview().data.action).toBe("unchanged");
+    expect(runPlan({ cwd: root }, io)).toBe(0);
+    checkMigrationPlan(root, manifest());
+    const docker = readFileSync(join(root, ".epsylon/Dockerfile"), "utf8");
+    expect(docker).toContain('CMD ["./node_modules/.bin/tsx","lib/db/migrate.ts"]');
+    expect(docker).not.toMatch(/^RUN .*migrate/m);
+    expect(readFileSync(join(root, ".epsylon/docker-compose.migrate.yml"), "utf8")).toMatch(
+      /POSTGRES_URL: .*DATABASE_URL:\?/,
+    );
+  });
+  it("rejects stale approvals in either step even when semantics are unchanged", () => {
+    setup();
+    for (const file of [
+      yaml(),
+      runner(),
+      pkg(),
+      sql(),
+      join(root, "lib/db/migrations/meta/_journal.json"),
+    ]) {
+      const old = preview().data.previewId;
+      const source = readFileSync(file, "utf8");
+      writeFileSync(file, `${source}\n`);
+      expect(preview("--apply", old).errors[0].code).toBe("FIX_PREVIEW_MISMATCH");
+      writeFileSync(file, source);
+    }
+    expect(preview("--apply", preview().data.previewId).data.action).toBe("applied");
+    const id = preview().data.previewId;
+    writeFileSync(runner(), `${script}\n// changed`);
+    expect(preview("--apply", id).status).toBe("error");
+    expect(readFileSync(pkg(), "utf8")).toContain("tsx lib/db/migrate &&");
+  });
+  it("blocks unverified branches, side effects, missing history and disabled jobs", () => {
+    setup();
+    for (const changed of [
+      script.replace("exit(1)", "exit(0)"),
+      script.replace("!process", "process"),
+      script.replace("await migrate", "check(); await migrate"),
+      script.replace("'private-value'", "danger()"),
+      script.replace("migrations'", "other'"),
+    ]) {
+      writeFileSync(runner(), changed);
+      expect(preview().data.action).toBe("manual");
+    }
+    writeFileSync(runner(), script);
+    const text = readFileSync(yaml(), "utf8");
+    for (const choice of ["null", "drizzle", "[custom]"]) {
+      writeFileSync(yaml(), text.replace("database:\n", `database:\n  migrations: ${choice}\n`));
+      expect(preview().data.action).toBe("manual");
+    }
+    writeFileSync(yaml(), text);
+    rmSync(sql());
+    expect(preview().data.reason).toContain("history");
+  });
+  it("describes both Umami guards and retains generation and validation", () => {
+    const source = JSON.stringify({
+      dependencies: { next: "16" },
+      scripts: {
+        build: "npm-run-all build:db check:db build:app",
+        "build:db": "prisma generate",
+        "check:db": "node scripts/check-db.js",
+        "build:app": "next build",
+      },
+    });
+    writeFileSync(pkg(), source);
+    mkdirSync(join(root, "scripts"));
+    writeFileSync(
+      join(root, "scripts/check-db.js"),
+      `if(process.env.SKIP_DB_CHECK) process.exit(0);
+      checkConnection(); checkDatabaseVersion();
+      if(!process.env.SKIP_DB_MIGRATION) execSync("prisma migrate deploy",{env:{DATABASE_URL:process.env.DIRECT_DATABASE_URL || process.env.DATABASE_URL}})`,
+    );
+    const { data } = preview();
+    expect(data.action).toBe("manual");
+    expect(data.reason).toMatch(
+      /SKIP_DB_CHECK.*SKIP_DB_MIGRATION.*DIRECT_DATABASE_URL.*prisma\/migrations/,
+    );
+    expect(data.previewId).toBeUndefined();
+    expect(readFileSync(pkg(), "utf8")).toBe(source);
+  });
 });
