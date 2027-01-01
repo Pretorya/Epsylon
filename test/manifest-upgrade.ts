@@ -8,10 +8,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { expect } from "vitest";
 import { runDeploy } from "../src/commands/deploy.js";
 import { runDoctor } from "../src/commands/doctor.js";
+import { runFix } from "../src/commands/fix.js";
 import { runInit } from "../src/commands/init.js";
 import { runPlan } from "../src/commands/plan.js";
 import { runStatus } from "../src/commands/status.js";
@@ -25,6 +26,16 @@ export const workspaceUpgrade = {
   major: 18,
   worker: true,
 } as const;
+
+export const workspace08 = {
+  ...workspaceUpgrade,
+  version: "0.8-workspace",
+} as const;
+export const savedCron = {
+  name: "epsylon cron /api/tick",
+  command: `wget -q -O /dev/null --header="Authorization: Bearer $CRON_SECRET" 'http://127.0.0.1:3000/api/tick'`,
+  enabled: false,
+};
 
 export const upgrades = [
   {
@@ -43,11 +54,17 @@ export const upgrades = [
     worker: false,
   },
   workspaceUpgrade,
+  workspace08,
 ] as const;
 
 /** Snapshot all sources and generated files, including untracked additions during read-only steps. */
-function snapshot(dir: string) {
+function snapshot(dir: string, app?: string) {
   return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((file) => {
+      if (!app) return true;
+      const path = relative(app, join(dir, file));
+      return path !== "epsylon.yaml" && path !== ".epsylon" && !path.startsWith(`.epsylon${sep}`);
+    })
     .sort()
     .map((file) => {
       const path = join(dir, file);
@@ -57,7 +74,7 @@ function snapshot(dir: string) {
 
 /** Run both sides of init --update against the same existing application. */
 export async function verifyUpgrade(
-  sample: (typeof upgrades)[number],
+  sample: Omit<(typeof upgrades)[number], "worker"> & { worker: boolean },
   host: HostId,
   fetch: typeof globalThis.fetch,
   env: NodeJS.ProcessEnv,
@@ -68,24 +85,25 @@ export async function verifyUpgrade(
     cpSync(join(import.meta.dirname, sample.source), dir, { recursive: true });
     const cwd = join(dir, sample.root);
     const path = join(cwd, "epsylon.yaml");
-    cpSync(
-      join(
-        import.meta.dirname,
-        "fixtures/upgrades",
-        `${remote ? "0.7-remote" : sample.version}-${host}.yaml`,
-      ),
-      path,
-    );
+    const current = sample.version === "0.8-workspace";
+    const version = remote ? sample.version.replace("workspace", "remote") : sample.version;
+    const fixture = join(import.meta.dirname, "fixtures/upgrades", `${version}-${host}.yaml`);
+    cpSync(fixture, path);
     const original = readManifestFile(path);
     const target = manifestHost(original);
     expect(target.id).toBe(host);
     expect(original.project.root).toBe(sample.root);
     const serverId = remote ? "srv_1" : null;
-    if (remote) expect(original.target.dokploy?.serverId).toBe(serverId);
+    if (remote || (host === "dokploy" && current))
+      expect(original.target.dokploy).toHaveProperty("serverId", serverId);
     else expect(original.target[host]).not.toHaveProperty("serverId");
-    const workspace07 = sample.version === "0.7-workspace";
+    if (current && !sample.worker) {
+      expect(original.database.migrations).toBeNull();
+      expect(original.target.dokploy?.migrationId).toBeNull();
+    }
+    const configuredWorkspace = current || sample.version === "0.7-workspace";
     expect(original.stack.prismaGenerators).toEqual(
-      workspace07 ? ["packages/database"] : undefined,
+      configuredWorkspace ? ["packages/database"] : undefined,
     );
     expect(original.database.postgres.major ?? 16).toBe(sample.major);
     const options = { cwd, json: true };
@@ -96,7 +114,12 @@ export async function verifyUpgrade(
         methods.push(init?.method ?? "GET");
         return fetch(input, init);
       }) as typeof globalThis.fetch,
-      env: { ...env, OWNER_SETTING: "fixture-only" },
+      env: {
+        ...env,
+        OWNER_SETTING: "fixture-only",
+        NEXT_PUBLIC_SITE: "fixture-only-site",
+        ...(current && host === "dokploy" ? { DOKPLOY_SERVER_ID: "unrelated" } : {}),
+      },
       probe: {
         resolve: async () => ["198.51.100.15"],
         https: async (_host: string, _timeout: number, path: string) => {
@@ -113,10 +136,13 @@ export async function verifyUpgrade(
       writeOut: (line: string) => {
         text += line;
       },
-      writeErr: () => {},
+      writeErr: (line: string) => {
+        throw new Error(`Unexpected stderr during a JSON command (${line.length} characters)`);
+      },
     };
     function envelope(command: string, code: number, expected = 0) {
       expect(code, text).toBe(expected);
+      expect(text.trim().split("\n")).toHaveLength(1);
       const result = JSON.parse(text);
       expect(result).toMatchObject({
         command,
@@ -129,6 +155,7 @@ export async function verifyUpgrade(
     }
     const config = join(cwd, "next.config.mjs");
     const configBefore = readFileSync(config, "utf8");
+    const sources = snapshot(dir, cwd);
     const untouched = snapshot(dir);
     const doctor = envelope("doctor", runDoctor(options, io));
     expect(doctor).toMatchObject({
@@ -136,6 +163,20 @@ export async function verifyUpgrade(
       checks: expect.any(Array),
       nextConfig: { file: "next.config.mjs" },
     });
+    // Keep reading the original fields independently of the new readiness report.
+    expect(doctor.checks).toContainEqual(
+      expect.objectContaining({
+        id: "lockfile",
+        operation: "image install",
+        status: expect.any(String),
+        message: expect.any(String),
+      }),
+    );
+    expect(doctor.toolchain.manager).toBe(original.stack.packageManager);
+    const fix = envelope("fix", runFix(options, io));
+    expect(fix.action).toBe(sample.version === "0.5" ? "preview" : "unchanged");
+    if (fix.action === "preview") expect(fix.previewId).toEqual(expect.any(String));
+    expect(envelope("fix", runFix({ ...options, migrations: true }, io)).action).toBe("unchanged");
     if (sample.version === "0.5") {
       expect(doctor.nextConfig.findings).toContainEqual(
         expect.objectContaining({ state: "missing" }),
@@ -157,6 +198,7 @@ export async function verifyUpgrade(
       "0.6": [],
       "0.6-workspace": ["/stack/prismaGenerators"],
       "0.7-workspace": [],
+      "0.8-workspace": [],
     };
     expect(preview.changes.map(({ path }: { path: string }) => path)).toEqual(
       changedPaths[sample.version],
@@ -170,6 +212,8 @@ export async function verifyUpgrade(
           changes: preview.changes,
           kept: preview.kept,
         });
+        if (!preview.changes.length)
+          expect(readFileSync(path, "utf8")).toBe(readFileSync(fixture, "utf8"));
         const once = snapshot(dir);
         expect(envelope("init", runInit({ ...options, update: true }, io))).toMatchObject({
           updated: false,
@@ -181,9 +225,9 @@ export async function verifyUpgrade(
         expect(updated.target).toEqual(original.target);
         expect(updated.compliance).toEqual(original.compliance);
         expect(updated.database).toEqual(original.database);
-        expect(updated.environment.variables).toEqual(
-          expect.arrayContaining(original.environment.variables),
-        );
+        expect(updated.vercel.crons).toEqual(original.vercel.crons);
+        expect(updated.environment.variables).toEqual(original.environment.variables);
+        expect(snapshot(dir, cwd)).toEqual(sources);
         expect(updated.stack).toMatchObject(original.stack);
         if (sample.root !== ".")
           expect(updated.stack.prismaGenerators).toEqual(["packages/database"]);
@@ -193,16 +237,25 @@ export async function verifyUpgrade(
       const plan = envelope("plan", runPlan(options, io));
       expect(plan.outputs).toContainEqual(expect.stringContaining(".epsylon/Dockerfile"));
       const generated = snapshot(dir);
+      expect(snapshot(dir, cwd)).toEqual(sources);
+      expect(readFileSync(path, "utf8")).toBe(before);
       expect(envelope("plan", runPlan(options, io))).toEqual(plan);
       expect(snapshot(dir)).toEqual(generated);
       const dockerfile = readFileSync(join(cwd, ".epsylon/Dockerfile"), "utf8");
       expect(dockerfile.includes("FROM deps AS migrator")).toBe(sample.worker);
       expect(dockerfile.includes("pnpm --dir ./packages/database exec prisma generate")).toBe(
-        (refresh || workspace07) && sample.root !== ".",
+        (refresh || configuredWorkspace) && sample.root !== ".",
       );
-      if (workspace07)
+      if (configuredWorkspace && sample.worker)
         expect(dockerfile).toContain(`CMD ${JSON.stringify(original.database.migrations)}`);
-      expect(dockerfile.includes("--mount=type=secret,id=OWNER_SETTING,")).toBe(sample.worker);
+      expect(dockerfile.includes("--mount=type=secret,id=OWNER_SETTING,")).toBe(
+        current || sample.worker,
+      );
+      if (current) {
+        expect(dockerfile).toContain("ARG NEXT_PUBLIC_SITE");
+        expect(dockerfile).not.toContain("ARG OWNER_SETTING");
+        expect(dockerfile).not.toContain("OPTIONAL_INPUT");
+      }
       methods.length = 0;
       const dry = envelope("deploy", await runDeploy({ ...options, dryRun: true }, io, deps));
       expect(dry).toMatchObject({
@@ -215,7 +268,13 @@ export async function verifyUpgrade(
       expect(dry.changes).toContainEqual(
         expect.objectContaining({ resource: "database", action: "unchanged" }),
       );
-      expect(dry.changes).not.toContainEqual(expect.objectContaining({ action: "create" }));
+      for (const action of ["create", "delete"])
+        expect(dry.changes).not.toContainEqual(expect.objectContaining({ action }));
+      if (current)
+        for (const resource of ["backup", "cron"])
+          expect(dry.changes).toContainEqual(
+            expect.objectContaining({ resource, action: "unchanged" }),
+          );
       expect(methods.length).toBeGreaterThan(0);
       expect(new Set(methods)).toEqual(new Set(["GET"]));
       expect(snapshot(dir)).toEqual(generated);
@@ -226,6 +285,16 @@ export async function verifyUpgrade(
         serviceUuid: target.applicationId,
         database: { action: "unchanged", uuid: target.databaseId },
       });
+      if (current) {
+        expect(deployed.backup).toMatchObject({
+          action: "unchanged",
+          uuid: "backup-1",
+          deleted: [],
+        });
+        expect(deployed.crons.tasks).toMatchObject([
+          { action: "unchanged", taskUuid: "task-1", path: "/api/tick" },
+        ]);
+      }
       expect(deployed).toHaveProperty("deploymentUuid");
       expect(deployed).not.toHaveProperty("health");
       methods.length = 0;
@@ -238,6 +307,16 @@ export async function verifyUpgrade(
         applicationUuid: target.applicationId,
         database: { uuid: target.databaseId, isPublic: false },
       });
+      if (current) {
+        expect(status.backup).toMatchObject({
+          uuid: "backup-1",
+          enabled: false,
+          schedule: "0 3 * * *",
+        });
+        expect(status.crons).toMatchObject([
+          { enabled: false, path: "/api/tick", schedule: "0 5 * * *" },
+        ]);
+      }
       if (host === "dokploy") {
         expect(status.placements).toHaveLength(sample.worker ? 3 : 2);
         for (const item of status.placements) {
@@ -271,6 +350,9 @@ export async function verifyUpgrade(
     writeFileSync(path, readFileSync(path, "utf8").replace("schemaVersion: 1", "schemaVersion: 2"));
     const incompatible = snapshot(dir);
     methods.length = 0;
+    expect(envelope("doctor", runDoctor(options, io), 1)).toContainEqual(
+      expect.objectContaining({ code: "DOCTOR_MANIFEST" }),
+    );
     expect(envelope("init", runInit({ ...options, update: true }, io), 1)).toContainEqual(
       expect.objectContaining({ code: "MANIFEST_INVALID" }),
     );

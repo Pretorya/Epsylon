@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      botid:
+        specifier: 1.5.11
+        version: 1.5.11(next@16.5.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       next:
         specifier: 16.5.0
         version: 16.5.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -317,6 +320,17 @@ packages:
     resolution: {integrity: sha512-zZavzWoNo65+3gcv5AQetEgQ86Rbsge3QPe3wjQFjl1D4/mYzqreOR6DkE0SMMBqYr95w0mLi+69+V0SSeOStQ==}
     engines: {node: '>=6.0.0'}
     hasBin: true
+
+  botid@1.5.11:
+    resolution: {integrity: sha512-KOO1A3+/vFVJk5aFoG3sNwiogKFPVR+x4aw4gQ1b2e0XoE+i5xp48/EZn+WqR07jRHeDGwHWQUOtV5WVm7xiww==}
+    peerDependencies:
+      next: '*'
+      react: ^18.0.0 || ^19.0.0
+    peerDependenciesMeta:
+      next:
+        optional: true
+      react:
+        optional: true
 
   caniuse-lite@1.0.30001830:
     resolution: {integrity: sha512-0TFl6VuW52V0JxUPXnqjNNxZ9I8bAH9to34KYZZBUWe/5yD+YBWda/mBXxlwnLLHm5LSoGyyo2KeuNheSJXywA==}
@@ -655,6 +669,11 @@ snapshots:
   '@swc/helpers@0.5.24': {}
 
   baseline-browser-mapping@2.11.42: {}
+
+  botid@1.5.11(next@16.5.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1):
+    optionalDependencies:
+      next: 16.5.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react: 19.3.1
 
   caniuse-lite@1.0.30001830: {}
 

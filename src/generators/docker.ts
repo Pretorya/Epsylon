@@ -1,6 +1,11 @@
 import { applicationVariables, DIRECT_URL_NAMES, isPostgresUrl } from "../manifest/environment.js";
 import { manifestHost } from "../manifest/host.js";
-import { DEFAULT_POSTGRES_MAJOR, postgresImage, postgresMajor } from "../manifest/postgres.js";
+import {
+  DEFAULT_POSTGRES_MAJOR,
+  isConditionalJob,
+  postgresImage,
+  postgresMajor,
+} from "../manifest/postgres.js";
 import { DEFAULT_NODE_MAJOR, type ManifestV1 } from "../manifest/schema.js";
 
 /** Generated artefacts live here so the repo root stays the manifest only. */
@@ -140,7 +145,16 @@ export function imageRecipe(manifest: ManifestV1): PackageManagerRecipe {
     : { ...recipe, build: `pnpm --filter '{./${manifest.project.root}}...' run build` };
 }
 
-export function generateDockerfile(manifest: ManifestV1): string {
+// Only the opt-in local build passes this variant to BuildKit on stdin.
+// The value lives in a secret mount for the duration of a RUN, never an ARG or ENV.
+export function generateDockerfile(manifest: ManifestV1, artifactProxy = false): string {
+  const checkNode = artifactProxy
+    ? `RUN node -e "const [major,minor]=process.versions.node.split('.').map(Number); if (!(major>=24 || major===22 && minor>=21)) throw Error('Unsupported Node version for artifact proxy')"\n`
+    : "";
+  const run = (command: string, extra = "") =>
+    artifactProxy
+      ? `RUN --mount=type=secret,id=EPSYLON_ARTIFACT_PROXY,env=HTTPS_PROXY,required=true ${extra}export HTTP_PROXY="$HTTPS_PROXY" http_proxy="$HTTPS_PROXY" https_proxy="$HTTPS_PROXY"${command.startsWith("apk ") ? "" : " NODE_USE_ENV_PROXY=1"} && ${command}`
+      : `RUN ${extra}${command}`;
   const { stack } = manifest;
   const recipe = imageRecipe(manifest);
   const workspace = manifest.project.root !== ".";
@@ -155,30 +169,27 @@ export function generateDockerfile(manifest: ManifestV1): string {
       : `# next@${stack.nextVersion}`;
   // One COPY per entry: a file and a directory then land at the same path.
   const installFiles = (stack.installFiles ?? []).map((file) => `COPY ${file} ./${file}`);
-  const tool = recipe.toolLines.length === 0 ? "" : `${recipe.toolLines.join("\n")}\n`;
+  const tool =
+    recipe.toolLines.length === 0
+      ? ""
+      : `${recipe.toolLines.map((line) => (line.startsWith("RUN ") ? run(line.slice(4)) : line)).join("\n")}\n`;
   const buildArgs = buildTimeVariables(manifest);
   const privateNames = buildSecretNames(manifest);
   const mounts = privateNames
     .map((name) => `--mount=type=secret,id=${name},env=${name},required=true `)
     .join("");
   const migrations = manifest.database.migrations;
+  // Local builds also see untracked files. Keep dotenv files and host build
+  // products out of every source layer, including the migration job.
   const copy =
-    migrations || mounts
-      ? "COPY --exclude=.env* --exclude=.epsylon/.env* --exclude=.git --exclude=node_modules . ."
-      : "COPY . .";
-  // Preserve workspace links and package-local node_modules between stages. Include the
-  // shared sources for postinstall scripts, but never copy local build products or env files.
-  const workspaceCopy =
     "COPY --exclude=**/node_modules --exclude=**/.next --exclude=**/.turbo --exclude=**/.env* --exclude=.git . .";
-  const dependencies = workspace
-    ? workspaceCopy
-    : [`COPY ${recipe.copy} ./`, ...installFiles].join("\n");
+  const dependencies = workspace ? copy : [`COPY ${recipe.copy} ./`, ...installFiles].join("\n");
   const builder = workspace
     ? "FROM deps AS builder"
     : `FROM base AS builder\n${tool}COPY --from=deps /app/node_modules ./node_modules\n${copy}`;
   const generate = workspace
     ? (stack.prismaGenerators ?? [])
-        .map((dir) => `RUN pnpm --dir ./${dir} exec prisma generate\n`)
+        .map((dir) => `${run(`pnpm --dir ./${dir} exec prisma generate`)}\n`)
         .join("")
     : "";
   const command =
@@ -206,17 +217,17 @@ CMD ${JSON.stringify(command)}
 ${version}
 # packageManager: ${packageManagerLabel(stack)}
 FROM ${nodeImage(stack)} AS base
-RUN apk add --no-cache libc6-compat
+${checkNode}${run("apk add --no-cache libc6-compat")}
 WORKDIR /app
 
 FROM base AS deps
 ${tool}${dependencies}
-RUN ${recipe.install}
+${run(recipe.install)}
 ${generate}${migrator}
 ${builder}
 RUN mkdir -p ${prefix}public
 ENV NEXT_TELEMETRY_DISABLED=1
-${args}${mounts ? "ARG EPSYLON_BUILD_ID\n" : ""}RUN ${mounts}${recipe.build}
+${args}${mounts ? "ARG EPSYLON_BUILD_ID\n" : ""}${run(recipe.build, mounts)}
 
 FROM base AS runner
 ENV NODE_ENV=production
@@ -248,11 +259,11 @@ export function generateMigrationCompose(manifest: ManifestV1): string {
     ...manifest.database.postgres.hints.envVarNames,
     ...applicationVariables(manifest).map((v) => v.name),
   ]);
-  const urls = renderMapping(
-    "environment",
-    [...names].filter(isPostgresUrl),
-    6,
-    () => `\${DATABASE_URL}`,
+  // The reviewed tsx wrapper exits successfully without a URL. Require the
+  // managed connection before Compose can start that job.
+  const requiresUrl = isConditionalJob(manifest.database.migrations);
+  const urls = renderMapping("environment", [...names].filter(isPostgresUrl), 6, () =>
+    requiresUrl ? `\${DATABASE_URL:?Managed Postgres URL required}` : `\${DATABASE_URL}`,
   );
   return `# Generated by epsylon. Run in a separate Compose project.
 services:
@@ -418,7 +429,7 @@ export function packageManagerLabel(stack: ManifestV1["stack"]): string {
     : `${packageManager} ${packageManagerVersion}`;
 }
 
-function packageManagerRecipe(stack: ManifestV1["stack"]): PackageManagerRecipe {
+export function packageManagerRecipe(stack: ManifestV1["stack"]): PackageManagerRecipe {
   const { packageManagerVersion: version } = stack;
   const hasCorepack =
     Number.parseInt(stack.nodeVersion ?? `${DEFAULT_NODE_MAJOR}`, 10) < NODE_WITHOUT_COREPACK;

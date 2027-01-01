@@ -18,3 +18,14 @@ export function imageMajor(image: unknown): number | null {
   const major = tag?.match(/^(?:pg)?(\d{1,2})(?:[.-]|$)/)?.[1];
   return major ? Number(major) : null;
 }
+
+/** The reviewed Drizzle wrapper must receive its managed URL even if the script permits a skip. */
+export const conditionalJob = ["./node_modules/.bin/tsx", "lib/db/migrate.ts"];
+
+export function isConditionalJob(job: ManifestV1["database"]["migrations"]) {
+  return (
+    Array.isArray(job) &&
+    job.length === conditionalJob.length &&
+    conditionalJob.every((arg, i) => arg === job[i])
+  );
+}

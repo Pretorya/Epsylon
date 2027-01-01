@@ -9,13 +9,14 @@ reports technical gaps only.
 
 ## What is supported
 
-Epsylon 0.8 supports local deployment on self-hosted Dokploy and
+Epsylon 0.9.0 supports local deployment on self-hosted Dokploy and
 deployment to an existing server on self-hosted Dokploy or Dokploy Cloud.
-See the [0.8 rehearsal](dogfood/0.8-runbook.md) for versions, placement
-and verification limits per host. The [0.7 rehearsal](dogfood/0.7-runbook.md)
+The [0.9 rehearsal](dogfood/0.9-runbook.md) covered Dokploy v0.31.12
+locally and over SSH, plus Cloud v0.32.1. Both remote paths passed the
+scheduled S3 restore checks. The [0.7 rehearsal](dogfood/0.7-runbook.md)
 records the earlier Cloud v0.32.0 tests. See the [Cloud v0.32.1 timer checks](dogfood/0.8-runbook.md#cloud-timer-observations)
 for the separate pause and schedule edit procedure. For an existing local
-app, [keep your IDs](release/upgrade-0.8.md)
+app, [keep your IDs](release/upgrade-0.9.md)
 and leave `serverId` unset. Changing it does not move your data.
 
 Swarm stacks are not supported. Epsylon does not move an application from
@@ -23,12 +24,24 @@ Coolify to Dokploy.
 
 ## Order
 
+Install [Epsylon 0.9.0](release/0.9.0.md) with Node.js 24 or later.
+For an existing project, replace initialization with an
+`epsylon init --update --dry-run` preview and a reviewed update.
+Use test inputs for the [local image](deploy.md#local-image). The
+optional build proxy stays local. A smoke test cannot check your
+Dokploy server or backup jobs.
+
 ```bash
+npm install -g epsylon@0.9.0
+epsylon doctor
+epsylon fix
 epsylon init --target dokploy
 # For a remote server, set target.dokploy.serverId in epsylon.yaml
 epsylon plan
 epsylon check
-# commit and push .epsylon/ before deploy
+# Optional with local Docker and test inputs
+epsylon build --smoke
+# Review, commit and push generated files before deploying.
 epsylon deploy --dry-run
 epsylon deploy --wait
 ```
@@ -50,6 +63,8 @@ target:
 The generated Compose file belongs to one host: Dokploy resolves
 `build.context` from `.epsylon/`, Coolify from the root of the repository.
 After a change of host, run `epsylon plan` again and commit.
+
+Before deploying, [build the planned image locally](deploy.md#local-image) with `epsylon build`. Add `--smoke` to test startup against empty, temporary PostgreSQL.
 
 ## Preview a deployment
 
@@ -221,6 +236,10 @@ For “Copy the data”, the dump already includes the schema. Set
 `database.migrations: null`, plan, push and deploy to provision an empty
 database. Restore the dump and migration history before enabling migrations
 and repeating the deployment. Keep traffic on the old site until verified.
+
+In 0.9, review [migration hooks](deploy.md#schema-migrations) before
+deployment. Use `epsylon fix --build-inputs` after `init` to review build
+access and `epsylon fix --build-input NAME` to preview one change.
 
 Set `build: true` on a server entry under `environment.variables` when
 `next build` needs it. Supply the value at each deploy through the shell or

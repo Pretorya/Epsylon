@@ -92,7 +92,23 @@ describe("epsylon doctor (#217)", () => {
     const { io, read } = output();
     await buildProgram(io).parseAsync(["doctor", "--cwd", cwd, "--json"], { from: "user" });
     expect(process.exitCode).toBe(0);
-    const { checks, toolchain } = JSON.parse(read().out).data;
+    const { checks, toolchain, readiness } = JSON.parse(read().out).data;
+    expect(readiness).toMatchObject({
+      status: "partial",
+      nextAction: expect.stringContaining("epsylon init"),
+    });
+    expect(readiness.groups.map((g: { id: string }) => g.id)).toEqual([
+      "configuration",
+      "dependencies",
+      "environment",
+      "migrations",
+      "image-build",
+      "application-health",
+    ]);
+    expect(readiness.groups.slice(-2)).toMatchObject([
+      { status: "unknown" },
+      { status: "unknown" },
+    ]);
     expect(checks.map((c: { id: string }) => c.id)).toEqual([
       "node",
       "git",
@@ -120,6 +136,9 @@ describe("epsylon doctor (#217)", () => {
     const { io, read } = output();
     expect(runDoctor({ cwd }, io)).toBe(0);
     expect(read().out).toContain("[warning] git (deploy)");
+    expect(read().out).toContain("Deployment readiness (local) — partial");
+    expect(read().out).toContain("Application health [unknown]");
+    expect(read().out).toContain("epsylon fix");
     expect(read().out).toContain("[warning] docker (local build)");
     expect(read().out).toContain("[skipped] compose (local preview)");
     expect(read().out).toContain("[warning] package-manager (local install)");
@@ -140,6 +159,10 @@ describe("epsylon doctor (#217)", () => {
     cpSync("test/e2e/pnpm-turbo", cwd, { recursive: true });
     const choice = inspect(cwd, 1);
     expect(choice.apps).toEqual(["apps/web"]);
+    expect(choice.readiness).toMatchObject({
+      status: "blocked",
+      nextAction: expect.stringContaining("epsylon doctor --cwd apps/web"),
+    });
     expect(JSON.stringify(choice)).toContain("epsylon doctor --cwd apps/web");
     const data = inspect(join(cwd, "apps/web"));
     expect(data.root).toBe("apps/web");
@@ -175,6 +198,17 @@ describe("epsylon doctor (#217)", () => {
     );
     expect(data.buildInputs).toContainEqual(expect.objectContaining({ name: "API_TOKEN" }));
     expect(data.migrationRisks[0].kind).toBe("direct");
+    expect(data.readiness.status).toBe("blocked");
+    expect(data.readiness.groups[1].status).toBe("blocker");
+    expect(data.readiness.groups[3].findings).toContainEqual(
+      expect.objectContaining({
+        status: "blocker",
+        action: expect.stringContaining("epsylon fix --migrations"),
+      }),
+    );
+    for (const group of data.readiness.groups)
+      for (const finding of group.findings)
+        if (finding.status !== "pass") expect(finding.action).toBeTruthy();
     expect(JSON.stringify(data)).not.toContain("secret-value");
   });
   it("honours existing manifests and flags missing lockfiles and invalid YAML without editing them", () => {
@@ -244,6 +278,29 @@ describe("Prisma image compatibility (#237)", () => {
     }
     return cwd;
   }
+  it("keeps the Prisma image conflict blocking when the supplied log shows a loader failure", () => {
+    const cwd = prismaApp('binaryTargets = ["debian-openssl-1.1.x"]', "FROM node:24-bookworm");
+    const buildLog = join(cwd, "engine.log");
+    writeFileSync(
+      buildLog,
+      "node server.js\nUnable to require libquery_engine-debian.so.node\nlibssl.so.1.1: cannot open shared object file",
+    );
+    const { io, read } = output();
+    expect(runDoctor({ cwd, buildLog, json: true }, io)).toBe(1);
+    const { data } = JSON.parse(read().out);
+    expect(data.prisma.findings[0]).toMatchObject({
+      status: "error",
+      reason: expect.stringContaining("OpenSSL 3"),
+    });
+    expect(data.artifactDiagnostics).toMatchObject([
+      {
+        stage: "runtime",
+        artifact: "prisma-engine",
+        cause: "native-library",
+        action: expect.stringContaining("instead of retrying"),
+      },
+    ]);
+  });
   it("reproduces Taxonomy's locked 4.13 risk without changing the MySQL provider", () => {
     const cwd = directory();
     cpSync("test/fixtures/taxonomy-prisma", cwd, { recursive: true });
@@ -488,5 +545,574 @@ export default async function Posts(){ return prisma.post.findMany() }`,
     expect(data.checks).toContainEqual(
       expect.objectContaining({ id: "migrations", status: "error" }),
     );
+  });
+});
+
+describe("shared lockfile guidance (#264)", () => {
+  function preview(cwd: string) {
+    const { io, read } = output();
+    buildProgram(io).parse(["fix", "--cwd", cwd, "--json"], { from: "user" });
+    expect(process.exitCode).toBe(0);
+    const { out, err } = read();
+    expect(err).toBe("");
+    expect(out.trim().split("\n")).toHaveLength(1);
+    expect(out).not.toContain("private-value");
+    return JSON.parse(out).data;
+  }
+
+  it("reports both ixartz problems offline, keeps the approval scoped to Next.js and never runs npm", () => {
+    const cwd = app();
+    const path = join(cwd, "package-lock.json");
+    const lock = JSON.parse(readFileSync(path, "utf8"));
+    lock.packages["node_modules/next"] = {
+      version: "16.4.6",
+      resolved: "https://private-value@registry.invalid/pkg",
+    };
+    const original = JSON.stringify(lock);
+    writeFileSync(path, original);
+    writeFileSync(join(cwd, "bun.lock"), "private-value");
+    const bin = directory();
+    const marker = join(cwd, "executed");
+    executable(bin, "npm", `echo started > '${marker}'`);
+    vi.stubEnv("PATH", bin);
+    const names = readdirSync(cwd);
+    const doctor = inspect(cwd, 1);
+    const fix = preview(cwd);
+    expect(fix.toolchain).toEqual(doctor.toolchain);
+    expect(fix.toolchain).toMatchObject({
+      manager: "npm",
+      ambiguous: true,
+      otherLockfiles: ["bun.lock"],
+      metadata: {
+        status: "stale",
+        pins: [{ name: "next", requested: "16.5.0", locked: "16.4.6" }],
+      },
+    });
+    const { io, read } = output();
+    buildProgram(io).parse(["fix", "--cwd", cwd], { from: "user" });
+    for (const text of [read().out, JSON.stringify(doctor), fix.installWarnings.join(" ")]) {
+      expect(text).toContain("Ambiguous lockfiles");
+      expect(text).toContain("next requested 16.5.0, locked 16.4.6");
+      expect(text).toContain("review the diff");
+      expect(text).toContain("npm ci --dry-run --ignore-scripts");
+      expect(text).not.toContain("private-value");
+    }
+    expect(readdirSync(cwd)).toEqual(names);
+    expect(fix.diff).not.toContain("package-lock");
+    buildProgram(output().io).parse(["fix", "--cwd", cwd, "--apply", fix.previewId], {
+      from: "user",
+    });
+    expect(process.exitCode).toBe(0);
+    expect(readFileSync(path, "utf8")).toBe(original);
+    expect(readFileSync(join(cwd, "bun.lock"), "utf8")).toBe("private-value");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it.each([
+    ["^16.4.6", "16.5.0", "matching"],
+    ["~16.4.6", "16.5.0", "stale"],
+    [">=15 <16 || ^16.4.0", "16.5.0", "matching"],
+    ["^0.2.0", "0.3.0", "stale"],
+    ["^16.5.0", "16.5.0-rc.1", "stale"],
+    ["^16.4.6", "https://private-value@registry.invalid/pkg", "unchecked"],
+  ])("compares npm request %s with resolution %s (%s)", (requested, locked, status) => {
+    const dependencies = { next: requested };
+    const cwd = app({ dependencies });
+    writeFileSync(
+      join(cwd, "package-lock.json"),
+      JSON.stringify({
+        lockfileVersion: 2,
+        packages: { "": { dependencies }, "node_modules/next": { version: locked } },
+      }),
+    );
+    const tool = inspect(cwd, status === "stale" ? 1 : 0).toolchain;
+    expect(tool.metadata.status).toBe(status);
+    expect(preview(cwd).toolchain).toEqual(tool);
+    expect(JSON.stringify(tool)).not.toContain("private-value");
+  });
+
+  it("checks only the workspace root and selected pnpm importer, even with other lockfiles", () => {
+    const root = directory();
+    const cwd = join(root, "apps/web");
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "packages: [apps/*]\n");
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ packageManager: "pnpm@10.33.0", devDependencies: { turbo: "^2" } }),
+    );
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({ name: "web", dependencies: { next: "^16.5.0" } }),
+    );
+    writeFileSync(join(cwd, "package-lock.json"), "private-value");
+    writeFileSync(join(root, "yarn.lock"), "private-value");
+    const path = join(root, "pnpm-lock.yaml");
+    const write = (turbo: string, next: string) =>
+      writeFileSync(
+        path,
+        `lockfileVersion: '9.0'
+importers:
+  .:
+    devDependencies:
+      turbo: {specifier: ^2, version: ${turbo}}
+  apps/web:
+    dependencies:
+      next: {specifier: ^16.5.0, version: ${next}(react@19.0.0)}
+  apps/other:
+    dependencies:
+      next: {specifier: ^16.5.0, version: 14.0.0}
+`,
+      );
+    write("2.1.1", "16.5.1");
+    const clean = preview(cwd).toolchain;
+    expect(clean).toMatchObject({
+      manager: "pnpm",
+      ambiguous: false,
+      otherLockfiles: ["yarn.lock"],
+      metadata: { status: "matching" },
+    });
+    expect(clean.manifests).toHaveLength(2);
+    expect(inspect(cwd).toolchain).toEqual(clean);
+    write("2.1.1", "16.4.6");
+    const stale = preview(cwd);
+    expect(inspect(cwd, 1).toolchain).toEqual(stale.toolchain);
+    expect(stale.toolchain.manifests).toMatchObject([
+      { file: "package.json", metadata: { status: "matching" } },
+      { file: "apps/web/package.json", metadata: { status: "stale", dependencies: ["next"] } },
+    ]);
+    for (const msg of [
+      "apps/web/package.json",
+      "next requested ^16.5.0, locked 16.4.6",
+      "pnpm install --frozen-lockfile",
+      "pnpm install --lockfile-only",
+      "review the diff",
+    ])
+      expect(stale.installWarnings.join(" ")).toContain(msg);
+    write("1.0.0", "16.5.1");
+    expect(inspect(cwd, 1).toolchain.metadata.dependencies).toEqual(["turbo"]);
+  });
+
+  it("rejects malformed pnpm YAML even if the importer can be recovered", () => {
+    const cwd = app({ packageManager: "pnpm@10.33.0" });
+    rmSync(join(cwd, "package-lock.json"));
+    writeFileSync(
+      join(cwd, "pnpm-lock.yaml"),
+      "lockfileVersion: '9.0'\nimporters: {.: {}}\npackages: [private-value",
+    );
+    const tool = inspect(cwd, 1).toolchain;
+    expect(tool.metadata.status).toBe("unreadable");
+    expect(preview(cwd).toolchain).toEqual(tool);
+  });
+
+  it.each([
+    ["lockfileVersion: '42.0'", "unsupported-format"],
+    ["lockfileVersion: '9.0'\nimporters: {}", "missing-importer"],
+    [
+      "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      next: {specifier: 16.5.0, version: 'https://private-value@registry.invalid'}",
+      "unknown-resolution",
+    ],
+  ])("explains unchecked pnpm metadata without exposing input (%s)", (text, reason) => {
+    const cwd = app({ packageManager: "pnpm@10.33.0" });
+    rmSync(join(cwd, "package-lock.json"));
+    writeFileSync(join(cwd, "pnpm-lock.yaml"), text);
+    const data = inspect(cwd);
+    expect(data.toolchain.metadata).toMatchObject({ status: "unchecked", reason });
+    expect(JSON.stringify(data)).not.toContain("private-value");
+    expect(preview(cwd).toolchain).toEqual(data.toolchain);
+    expect(preview(cwd).installWarnings.join(" ")).toContain("pnpm install --frozen-lockfile");
+  });
+});
+
+describe("environment phases and route review (#267, #268)", () => {
+  function source(cwd: string, file: string, content: string) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), content);
+  }
+  function preview(cwd: string, json = true) {
+    const { io, read } = output();
+    buildProgram(io).parse(["fix", "--cwd", cwd, ...(json ? ["--json"] : [])], { from: "user" });
+    expect(process.exitCode).toBe(0);
+    const { out, err } = read();
+    expect(err).toBe("");
+    expect(out).not.toContain("private-value");
+    return json ? JSON.parse(out).data : out;
+  }
+  function input(data: ReturnType<typeof inspect>, name: string) {
+    expect(JSON.stringify(data)).not.toContain("private-value");
+    return data.environmentInputs.find((v: { name: string }) => v.name === name);
+  }
+
+  it("explains Rallly's public switch and domain, validation shapes and unknown accesses without reading values", () => {
+    const cwd = app();
+    source(
+      cwd,
+      "next.config.ts",
+      `export default {output: process.env.NEXT_PUBLIC_SELF_HOSTED === "true" ? "standalone": undefined}`,
+    );
+    source(
+      cwd,
+      "src/env.ts",
+      `export const env=createEnv({
+        server:{SECRET_PASSWORD:z.string().min(32),DATABASE_URL:z.url(), CONTACT:z.string().email().optional(),DOKPLOY_API_KEY:z.string()},
+        client:{NEXT_PUBLIC_COOKIE_DOMAIN:cookieDomainSchema.optional(), NEXT_PUBLIC_SELF_HOSTED:z.enum(["true","false"]).optional()},
+        runtimeEnv:{SECRET_PASSWORD:process.env.SECRET_PASSWORD,NEXT_PUBLIC_COOKIE_DOMAIN:process.env.NEXT_PUBLIC_COOKIE_DOMAIN || "private-value"}
+      });`,
+    );
+    source(cwd, "src/dynamic.ts", 'const x=process.env[getKey("private-value")];');
+    source(cwd, ".env.example", "UNUSED=private-value");
+    vi.stubEnv("SECRET_PASSWORD", "private-value");
+    const data = inspect(cwd);
+    expect(input(data, "NEXT_PUBLIC_SELF_HOSTED")).toMatchObject({
+      phase: "build-only",
+      delivery: "public-build-argument",
+      action: expect.stringContaining("boolean string"),
+    });
+    expect(input(data, "NEXT_PUBLIC_COOKIE_DOMAIN")).toMatchObject({
+      requirement: "optional",
+      action: expect.stringContaining("without protocol"),
+    });
+    expect(input(data, "SECRET_PASSWORD")).toMatchObject({
+      phase: "shared",
+      requirement: "required",
+      delivery: "private-runtime",
+      action: expect.stringContaining("32 characters"),
+    });
+    expect(input(data, "DATABASE_URL").action).toContain("absolute URL");
+    expect(input(data, "CONTACT").action).toContain("email address");
+    expect(input(data, "DOKPLOY_API_KEY")).toBeUndefined();
+    expect(input(data, "UNUSED").phase).toBe("unknown");
+    expect(data.dynamicEnvironment).toEqual(["src/dynamic.ts:1"]);
+    const { io, read } = output();
+    runDoctor({ cwd }, io);
+    expect(read().out).toContain("NEXT_PUBLIC_COOKIE_DOMAIN");
+    expect(read().out).toContain("Dynamic environment access");
+    expect(read().out).not.toContain("private-value");
+  });
+
+  it("keeps Umami's early-exit build checks separate from the runtime instrumentation guard", () => {
+    const cwd = app({
+      scripts: {
+        build: "npm-run-all check:env check:db && next build",
+        "check:env": "node scripts/check-env.js",
+        "check:db": "node scripts/check-db.js",
+      },
+    });
+    source(
+      cwd,
+      "scripts/check-env.js",
+      'if(!process.env.SKIP_DB_CHECK && !process.env.DATABASE_TYPE) checkMissing(["DATABASE_URL"]);',
+    );
+    source(
+      cwd,
+      "scripts/check-db.js",
+      "if(process.env.SKIP_DB_CHECK){process.exit(0)}\nconst url=new URL(process.env.DATABASE_URL)",
+    );
+    source(
+      cwd,
+      "src/instrumentation.ts",
+      `import { getAppSecret } from "./lib/app-secret";
+export function register(){ if(process.env.NEXT_PHASE !== PHASE_PRODUCTION_BUILD)getAppSecret(); }`,
+    );
+    source(
+      cwd,
+      "src/lib/app-secret.ts",
+      `export function getAppSecret(){
+const value=process.env.APP_SECRET;
+if(!value?.trim()||value.trim()==="private-value")throw Error("private-value");
+return value;
+}`,
+    );
+    const data = inspect(cwd);
+    expect(input(data, "APP_SECRET")).toMatchObject({
+      phase: "runtime-only",
+      requirement: "required",
+      delivery: "private-runtime",
+      action: expect.stringContaining("non-blank"),
+    });
+    expect(input(data, "DATABASE_URL")).toMatchObject({
+      phase: "build-only",
+      requirement: "conditional",
+      action: expect.stringContaining("absolute URL"),
+    });
+    expect(data.buildInputs.some((v: { name: string }) => v.name === "APP_SECRET")).toBe(false);
+  });
+
+  it("recognises module initializers and failing HTTP guards without treating success as validation", () => {
+    const cwd = app();
+    source(
+      cwd,
+      "lib/prisma.ts",
+      `
+      function getClient(){return process.env.DATABASE_URL}
+      const client = globalThis.client || getClient();`,
+    );
+    source(
+      cwd,
+      "app/api/control/route.ts",
+      `
+      export function POST(){
+        const value = process.env.CONTROL_SECRET;
+        if(!value?.trim()) return new Response(null,{status:503});
+        if(!process.env.BANNER) return new Response(null,{status:200});
+        if(!process.env.POSTGRES_URL) throw Error("private-value");
+      }`,
+    );
+    const data = inspect(cwd);
+    expect(input(data, "DATABASE_URL").phase).toBe("shared");
+    expect(input(data, "CONTROL_SECRET")).toMatchObject({
+      phase: "runtime-only",
+      requirement: "required",
+      delivery: "private-runtime",
+    });
+    expect(input(data, "BANNER").requirement).not.toBe("required");
+    expect(preview(cwd).databaseAccess).toMatchObject([
+      { route: "/api/control", kind: "validation", phase: "runtime" },
+    ]);
+  });
+
+  it("associates a Prisma datasource only with matching query evidence", () => {
+    const cwd = app();
+    source(
+      cwd,
+      "prisma/schema.prisma",
+      `datasource db {
+      provider = "postgresql"
+      url = env("DATABASE_URL")
+    }`,
+    );
+    source(
+      cwd,
+      "app/page.tsx",
+      'export default function Page(){return pool.query("private-value")}',
+    );
+    source(cwd, "app/api/items/route.ts", "export function POST(){return prisma.item.findMany()}");
+    const data = inspect(cwd);
+    expect(input(data, "DATABASE_URL")).toMatchObject({
+      phase: "runtime-only",
+      requirement: "conditional",
+    });
+  });
+
+  it("preserves reviewed public, private and shared settings across updates", () => {
+    const cwd = app({ scripts: { build: "node scripts/check.js && next build" } });
+    source(cwd, "scripts/check.js", 'if(!process.env.SHARED)throw Error("private-value");');
+    source(
+      cwd,
+      "app/api/status/route.ts",
+      `export async function GET(){return [process.env.SHARED, process.env.TOKEN ?? "private-value", process.env.NEXT_PUBLIC_KEY]}`,
+    );
+    expect(runInit({ cwd }, output().io)).toBe(0);
+    const path = join(cwd, "epsylon.yaml");
+    const doc = readManifestFile(path);
+    for (const v of doc.environment.variables) {
+      if (v.name === "SHARED") {
+        v.build = true;
+        v.secret = true;
+      }
+      if (v.name === "NEXT_PUBLIC_KEY") v.secret = true;
+    }
+    writeManifestFile(path, doc);
+    expect(runInit({ cwd, update: true }, output().io)).toBe(0);
+    const data = inspect(cwd);
+    expect(input(data, "SHARED")).toMatchObject({
+      phase: "shared",
+      delivery: "build-secret",
+      evidence: expect.arrayContaining([
+        expect.objectContaining({ source: "scripts/check.js:1" }),
+        expect.objectContaining({ source: "app/api/status/route.ts:1" }),
+      ]),
+    });
+    expect(input(data, "NEXT_PUBLIC_KEY").delivery).toBe("blocked");
+    expect(input(data, "TOKEN")).toMatchObject({
+      phase: "runtime-only",
+      requirement: "optional",
+      delivery: "private-runtime",
+    });
+    expect(readManifestFile(path).environment.variables).toEqual(doc.environment.variables);
+  });
+
+  it("includes built workspace dependencies without importing unrelated apps or changing the manifest", () => {
+    const root = directory();
+    cpSync("test/e2e/pnpm-turbo", root, { recursive: true });
+    const cwd = join(root, "apps/web");
+    source(
+      root,
+      "packages/shared/build.js",
+      'const schema=z.object({BUILD_URL:z.string().url(),ENUM:z.enum(["private-value"])}); schema.parse(process.env);',
+    );
+    source(root, "apps/other/package.json", '{"name":"unrelated"}');
+    source(root, "apps/other/page.ts", "export default process.env.UNRELATED");
+    const data = inspect(cwd);
+    expect(input(data, "BUILD_URL")).toMatchObject({
+      phase: "build-only",
+      requirement: "required",
+      settings: null,
+      action: expect.stringContaining("Missing"),
+      evidence: [expect.objectContaining({ source: "packages/shared/build.js:1" })],
+    });
+    expect(input(data, "UNRELATED")).toBeUndefined();
+    expect(existsSync(join(cwd, "epsylon.yaml"))).toBe(false);
+  });
+
+  it("links SaaS pricing to Stripe, keeping module validation and client construction separate from queries", () => {
+    const cwd = app();
+    const file = "app/(dashboard)/pricing/page.tsx";
+    source(
+      cwd,
+      file,
+      `import {getPrices as prices} from "@/lib/payments/stripe";
+export const revalidate=3600;
+export default async function Page(){return prices()}`,
+    );
+    source(
+      cwd,
+      "lib/payments/stripe.ts",
+      `import {other} from "../db";
+const stripe=new Stripe(process.env.STRIPE_SECRET_KEY!);
+export const getPrices=async()=>stripe.prices.list({key:"private-value"});`,
+    );
+    source(
+      cwd,
+      "lib/db/index.ts",
+      `if(!process.env.POSTGRES_URL)throw Error("private-value");
+export const client=postgres(process.env.POSTGRES_URL);
+export function other(){return db.user.findMany()}`,
+    );
+    const data = inspect(cwd);
+    expect(input(data, "POSTGRES_URL")).toMatchObject({ phase: "shared", requirement: "required" });
+    expect(input(data, "STRIPE_SECRET_KEY")).toMatchObject({
+      phase: "shared",
+      delivery: "private-runtime",
+    });
+    const report = preview(cwd);
+    expect(report.databaseAccess).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "external-request",
+          phase: "prerender",
+          route: "/pricing",
+          source: "lib/payments/stripe.ts:3",
+          via: `${file}:3`,
+        }),
+        expect.objectContaining({ kind: "validation", phase: "collection", route: "/pricing" }),
+        expect.objectContaining({ kind: "client", phase: "collection", route: "/pricing" }),
+      ]),
+    );
+    expect(report.databaseAccess.some((a: { kind: string }) => a.kind === "query")).toBe(false);
+    expect(preview(cwd, false)).toContain("Stripe pricing API");
+    expect(report.diff).not.toContain("stripe");
+  });
+
+  it("reports Prisma reads per route and offers only manual rendering advice", () => {
+    const cwd = app();
+    source(
+      cwd,
+      "app/page.tsx",
+      `import {unstable_noStore as noStore} from "next/cache";export default function Home(){noStore();return prisma.user.findMany()}`,
+    );
+    source(
+      cwd,
+      "app/posts/page.tsx",
+      `export default function Posts(){return prisma.post.findMany()}`,
+    );
+    source(cwd, "next.config.mjs", 'export default {output:"standalone"}');
+    const before = readFileSync(join(cwd, "app/posts/page.tsx"), "utf8");
+    const review = preview(cwd);
+    expect(review.action).toBe("unchanged");
+    expect(review.previewId).toBeUndefined();
+    expect(review.databaseAccess).toEqual(inspect(cwd).databaseAccess);
+    expect(review.databaseAccess).toMatchObject([
+      { route: "/", phase: "runtime", kind: "query" },
+      { route: "/posts", phase: "prerender", confidence: "possible", kind: "query" },
+    ]);
+    for (const hint of [
+      "connection()",
+      "caching",
+      "static export",
+      "runtime",
+      "isolated database",
+      "Never connect production",
+    ])
+      expect(review.databaseAccess[1].action).toContain(hint);
+    expect(readFileSync(join(cwd, "app/posts/page.tsx"), "utf8")).toBe(before);
+  });
+
+  it("keeps conditional imports uncertain and does not infer a read from a static page", () => {
+    const cwd = app();
+    source(
+      cwd,
+      "app/page.tsx",
+      `import type { User } from "@/lib/db"; export default () => "prisma.user.findMany()"`,
+    );
+    source(cwd, "lib/db.ts", "export const rows=prisma.user.findMany()");
+    expect(preview(cwd).databaseAccess).toBeUndefined();
+    source(
+      cwd,
+      "app/products/page.tsx",
+      `export default async function Page(){if(flag)await import("../../lib/db");return null}`,
+    );
+    expect(preview(cwd).databaseAccess).toMatchObject([
+      { route: "/products", kind: "conditional-import", phase: "uncertain" },
+    ]);
+    source(cwd, "next.config.mjs", 'export default {output:"export"}');
+    const data = preview(cwd);
+    expect(data.action).toBe("manual");
+    expect(data.previewId).toBeUndefined();
+  });
+
+  it("distinguishes import effects from default helper calls and groups the repeated guidance", () => {
+    const cwd = app();
+    source(cwd, "lib/setup.ts", "z.object({ DATABASE_URL: z.string().url() }).parse(process.env);");
+    source(cwd, "lib/posts.ts", "export default function read(){ return prisma.post.findMany() }");
+    for (const route of ["blog", "posts"])
+      source(
+        cwd,
+        `app/${route}/page.tsx`,
+        `import "../../lib/setup";
+      import load from "../../lib/posts";
+      export default function Page(){ return load() }`,
+      );
+    const review = preview(cwd);
+    for (const route of ["/blog", "/posts"]) {
+      expect(review.databaseAccess).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            route,
+            phase: "collection",
+            kind: "validation",
+            via: `app${route}/page.tsx`,
+          }),
+          expect.objectContaining({
+            route,
+            phase: "prerender",
+            kind: "query",
+            source: "lib/posts.ts:1",
+          }),
+        ]),
+      );
+    }
+    const text = preview(cwd, false);
+    expect(text.match(/schema validation alone/g)).toHaveLength(1);
+    expect(text).toContain("/blog");
+    expect(text).toContain("/posts");
+  });
+
+  it("resolves an explicit helper call but never reads SQL literals", () => {
+    const cwd = app();
+    source(
+      cwd,
+      "pages/items/index.ts",
+      `import {items} from "../../lib/db";export async function getServerSideProps(){return items()}`,
+    );
+    source(cwd, "lib/db.ts", `export function items(){return pool.query("private-value")}`);
+    expect(preview(cwd).databaseAccess).toMatchObject([
+      {
+        route: "/items",
+        source: "lib/db.ts:1",
+        via: "pages/items/index.ts:1",
+        kind: "query",
+        phase: "runtime",
+      },
+    ]);
   });
 });

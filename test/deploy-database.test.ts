@@ -15,7 +15,7 @@ import { coolifyBlock } from "../src/manifest/host.js";
 import { type ManifestV1, manifestV1Schema } from "../src/manifest/schema.js";
 import { DEPLOY_FAILED, DEPLOY_PREREQUISITE } from "../src/targets/errors.js";
 import { projectFiles } from "./deploy-files.js";
-import { upgrades, verifyUpgrade } from "./manifest-upgrade.js";
+import { savedCron, upgrades, verifyUpgrade } from "./manifest-upgrade.js";
 
 /** Standalone Postgres kept by deploy (ADR-0011, #147). */
 
@@ -78,17 +78,51 @@ describe("deploy with a standalone Coolify Postgres", () => {
   it.each(upgrades)(
     "reuses the Coolify resources from $version before and after init --update",
     async (sample) => {
-      const host = fakeCoolify({ database: { image: `postgres:${sample.major}-alpine` } });
+      const host = fakeCoolify({
+        database: { image: `postgres:${sample.major}-alpine` },
+        ...(sample.version === "0.8-workspace"
+          ? {
+              tasks: [
+                {
+                  ...savedCron,
+                  uuid: "task-1",
+                  frequency: "0 5 * * *",
+                  container: "app",
+                  timeout: 300,
+                },
+              ],
+              backups: [
+                {
+                  uuid: "backup-1",
+                  enabled: false,
+                  frequency: "0 3 * * *",
+                  save_s3: true,
+                  s3_storage_uuids: [STORAGE.uuid],
+                  database_backup_retention_days_s3: 30,
+                },
+              ],
+            }
+          : {}),
+      });
       await verifyUpgrade(sample, "coolify", host.fetch, {
         COOLIFY_TOKEN: TOKEN,
         COOLIFY_DOMAIN: "app.example.com",
         EPSYLON_GIT_REPOSITORY: "https://github.com/example/demo.git",
         EPSYLON_GIT_BRANCH: "main",
       });
+      const ids = sample.worker ? ["worker0001", APP] : [APP];
+      const writes = [
+        "POST /deploy",
+        ...ids.flatMap((id) => [
+          `PATCH /applications/${id}`,
+          `PATCH /applications/${id}/envs/bulk`,
+        ]),
+      ];
+      for (const call of host.calls.filter((c) => c.method !== "GET"))
+        expect(writes).toContain(route(call));
       const starts = host.calls
         .filter((c) => c.method === "POST")
         .map((c) => new URL(c.url).searchParams.get("uuid"));
-      const ids = sample.worker ? ["worker0001", APP] : [APP];
       expect(starts).toEqual([...ids, ...ids]);
     },
   );
@@ -1041,6 +1075,8 @@ function fakeCoolify(options: FakeOptions = {}): {
   const handler = (call: Recorded): { status?: number; json: unknown } => {
     const path = new URL(call.url).pathname.replace("/api/v1", "");
     if (path === "/projects") return { json: [{ uuid: "proj-1", name: "Demo" }] };
+    if (path === "/servers/srv-1")
+      return { json: { uuid: "srv-1", settings: { server_timezone: "UTC" } } };
     if (path === "/servers") return { json: [{ uuid: "srv-1", name: "eu" }] };
     if (call.method === "POST" && path === "/databases/postgresql") {
       return { status: 201, json: { uuid: DB } };

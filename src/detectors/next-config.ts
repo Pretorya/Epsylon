@@ -70,11 +70,101 @@ function pathRequire(node: Node) {
   );
 }
 
-// Only follow a directly exported literal or one local const. Other references
-// to that const could mutate the object before Next reads it.
+// A local config or plugin list must have just its declaration and its use.
+// Additional references could mutate it before the export.
+function singleUse(program: Node, name: string) {
+  let count = 0;
+  traverseFast(program, (node) => {
+    if (node.type === "Identifier" && node.name === name) count++;
+  });
+  return count === 2;
+}
+
+type Plugin = "withBotId" | "createMDX";
+
+function knownPlugin(node: Node, imports: Map<string, Plugin>) {
+  if (node.type === "Identifier") return imports.get(node.name) === "withBotId";
+  return (
+    node.type === "CallExpression" &&
+    node.arguments.length === 0 &&
+    node.callee.type === "Identifier" &&
+    imports.get(node.callee.name) === "createMDX"
+  );
+}
+
+// Match exactly plugin(config) or plugins.reduce((config, plugin) => plugin(config), base).
+// Only follow imported bindings, never infer a plugin from a local variable name.
+function wrappedObject(
+  call: Extract<Node, { type: "CallExpression" }>,
+  program: Node,
+  imports: Map<string, Plugin>,
+  locals: Map<string, Node>,
+) {
+  const { callee, arguments: args } = call;
+  if (args.length === 1 && knownPlugin(callee, imports)) return args[0];
+  if (
+    args.length !== 2 ||
+    callee.type !== "MemberExpression" ||
+    callee.computed ||
+    callee.property.type !== "Identifier" ||
+    callee.property.name !== "reduce" ||
+    callee.object.type !== "Identifier" ||
+    !singleUse(program, callee.object.name)
+  )
+    return;
+  const list = locals.get(callee.object.name);
+  if (
+    list?.type !== "ArrayExpression" ||
+    !list.elements.length ||
+    !list.elements.every((item) => item && knownPlugin(item, imports))
+  )
+    return;
+  const reducer = args[0];
+  if (reducer?.type !== "ArrowFunctionExpression" || reducer.async || reducer.params.length !== 2)
+    return;
+  const [config, plugin] = reducer.params;
+  const { body } = reducer;
+  if (
+    config?.type !== "Identifier" ||
+    plugin?.type !== "Identifier" ||
+    body.type !== "CallExpression" ||
+    body.callee.type !== "Identifier" ||
+    body.callee.name !== plugin.name ||
+    body.arguments.length !== 1 ||
+    body.arguments[0]?.type !== "Identifier" ||
+    body.arguments[0].name !== config.name
+  )
+    return;
+  return args[1];
+}
+
+type Property = Extract<Node, { type: "ObjectExpression" }>["properties"][number];
+function propertyName(property: Property) {
+  if (property.type === "SpreadElement" || property.computed) return;
+  if (property.key.type === "Identifier") return property.key.name;
+  if (property.key.type === "StringLiteral") return property.key.value;
+}
+
+// Chatbot conditionally spreads routing options. Both alternatives must be
+// literal objects whose keys cannot override any setting the inspector checks.
+function routingSpread(node: Node) {
+  return (
+    node.type === "ConditionalExpression" &&
+    [node.consequent, node.alternate].every(
+      (branch) =>
+        branch.type === "ObjectExpression" &&
+        branch.properties.every((p) => {
+          const name = propertyName(p);
+          return name === "assetPrefix" || name === "basePath" || name === "redirects";
+        }),
+    )
+  );
+}
+
 function staticConfig(file: string, source: string) {
   const program = parseSource(file, source)?.program;
   if (!program || program.interpreter) return;
+  const plugins = new Map<string, Plugin>();
   const paths = new Set<string>();
   const functions = new Set<string>();
   const locals = new Map<string, Node>();
@@ -86,6 +176,18 @@ function staticConfig(file: string, source: string) {
       for (const binding of statement.specifiers) {
         const name = binding.local.name;
         if (["__dirname", "module", "require"].includes(name)) return;
+        if (
+          binding.type === "ImportSpecifier" &&
+          binding.importKind !== "type" &&
+          binding.imported.type === "Identifier"
+        ) {
+          const imported = binding.imported.name;
+          if (
+            (statement.source.value === "botid/next/config" && imported === "withBotId") ||
+            (statement.source.value === "fumadocs-mdx/next" && imported === "createMDX")
+          )
+            plugins.set(name, imported);
+        }
         if (!/^(node:)?path$/.test(statement.source.value)) continue;
         if (binding.type !== "ImportSpecifier") paths.add(name);
         else if (
@@ -125,25 +227,18 @@ function staticConfig(file: string, source: string) {
       return;
   }
   if (commonJS && /\.m[jt]s$/.test(file)) return;
+  const wrapped = exported?.type === "CallExpression";
+  if (exported?.type === "CallExpression")
+    exported = wrappedObject(exported, program, plugins, locals);
   if (exported?.type === "Identifier") {
-    const name = exported.name;
-    let count = 0;
-    traverseFast(program, (node) => {
-      if (node.type === "Identifier" && node.name === name) count++;
-    });
-    if (count !== 2) return;
-    exported = locals.get(name);
+    if (!singleUse(program, exported.name)) return;
+    exported = locals.get(exported.name);
   }
   if (exported?.type !== "ObjectExpression" || exported.start == null) return;
   const fields = new Map<string, Node>();
   for (const property of exported.properties) {
-    if (property.type === "SpreadElement" || property.computed) return;
-    const key =
-      property.key.type === "Identifier"
-        ? property.key.name
-        : property.key.type === "StringLiteral"
-          ? property.key.value
-          : undefined;
+    if (wrapped && property.type === "SpreadElement" && routingSpread(property.argument)) continue;
+    const key = propertyName(property);
     if (!key || key === "__proto__" || fields.has(key)) return;
     fields.set(key, property.type === "ObjectProperty" ? unwrap(property.value) : property);
   }
@@ -212,8 +307,7 @@ function expectedString(node: Node, expected: string): State {
   return "indeterminate";
 }
 
-export function inspectNextConfig(cwd: string) {
-  const root = workspaceRoot(cwd);
+export function inspectNextConfig(cwd: string, root = workspaceRoot(cwd)) {
   const up = relative(cwd, root).split(sep).join("/");
   const config = configFile(cwd);
   const { file, source } = config;

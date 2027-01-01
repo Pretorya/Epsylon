@@ -8,6 +8,7 @@
     "start": "next start"
   },
   "dependencies": {
+    "botid": "1.5.11",
     "next": "16.5.0",
     "pg": "8.23.1",
     "react": "19.3.1",

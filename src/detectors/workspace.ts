@@ -4,12 +4,17 @@ import { parse } from "yaml";
 
 const SKIP = new Set(["node_modules", ".git", ".turbo", ".next", ".epsylon", "dist", "coverage"]);
 
-function workspacePatterns(dir: string): string[] | undefined {
+function readWorkspace(file: string) {
+  return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+}
+
+function workspacePatterns(dir: string, read = readWorkspace): string[] | undefined {
   const file = join(dir, "pnpm-workspace.yaml");
-  if (!existsSync(file)) return undefined;
   let config: unknown;
   try {
-    config = parse(readFileSync(file, "utf8"));
+    const source = read(file);
+    if (source === undefined) return undefined;
+    config = parse(source);
   } catch {
     throw new Error("Cannot parse pnpm-workspace.yaml. Check the workspace package patterns.");
   }
@@ -28,11 +33,11 @@ function included(path: string, patterns: string[]): boolean {
 }
 
 /** Match a member against the nearest workspace, without crossing a Git boundary. */
-export function workspaceRoot(cwd: string): string {
+export function workspaceRoot(cwd: string, read = readWorkspace): string {
   const app = resolve(cwd);
   if (existsSync(join(app, "pnpm-workspace.yaml")) || existsSync(join(app, ".git"))) return app;
   for (let dir = dirname(app); ; dir = dirname(dir)) {
-    const patterns = workspacePatterns(dir);
+    const patterns = workspacePatterns(dir, read);
     if (patterns) return included(relative(dir, app).split(sep).join("/"), patterns) ? dir : app;
     if (existsSync(join(dir, ".git")) || dirname(dir) === dir) return app;
   }

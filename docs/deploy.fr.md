@@ -7,20 +7,21 @@ Dokploy, voir [deploy-dokploy.fr.md](deploy-dokploy.fr.md). Il ne
 certifie pas la conformité au RGPD : `check` signale seulement des manques
 techniques.
 
-Installation :
+Installez [Epsylon 0.9.0](release/0.9.0.md) avec Node.js 24 ou plus.
 
 ```bash
-npm install -g epsylon
+npm install -g epsylon@0.9.0
+epsylon --version
 epsylon --help
 ```
 
 Depuis ce dépôt, `pnpm install && pnpm build` puis `node dist/cli.js`, ou
 `pnpm dev`, lancent les mêmes commandes.
 
-Pour passer de la 0.5, 0.6 ou 0.7 à la 0.8, suivez le
-[guide de mise à niveau et sa matrice de compatibilité](release/upgrade-0.8.fr.md).
+Pour passer d’une version 0.5 à 0.8 à la 0.9, suivez le
+[guide de mise à niveau et sa matrice de compatibilité](release/upgrade-0.9.fr.md).
 
-La [répétition de la 0.8](dogfood/0.8-runbook.md) utilise une route Prisma
+La [répétition de la 0.9](dogfood/0.9-runbook.md) utilise une route Prisma
 qui exige 42 lignes à la révision attendue. Si une migration échoue,
 vérifiez d’abord son historique et l’identifiant du déploiement. L’ancienne
 application peut encore répondre 200. Une sonde ne relance aucun déploiement.
@@ -61,6 +62,44 @@ Tout résultat `error` entraîne le code de sortie **1** et figure dans
 contrôles ignorés. Un diagnostic réussi ne garantit pas la réussite du build
 ou du déploiement.
 
+### Préparation au déploiement
+
+Lisez d’abord `data.readiness.status` et `nextAction`. Les six groupes de
+`groups` couvrent la configuration, les dépendances, l’environnement,
+les migrations, la construction de l’image et la santé de l’application.
+Chaque constat indique `blocker`, `warning`, `pass`, `unknown` ou `stale`.
+Suivez le conseil `action`. Le champ `checkIndex` renvoie à l’entrée de
+`data.checks` en comptant à partir de zéro. Les constats propres au rapport
+contiennent directement un `message`. Un blocage donne `blocked`. Un
+avertissement ou une vérification inconnue ou périmée donne `partial` en
+l’absence de blocage. Seul un succès dans tous les groupes donne `ready`.
+
+Après vérification du plan et des valeurs de test, enregistrez le résultat
+**hors du contexte de compilation**, y compris hors de la racine du workspace.
+Adaptez la route publique à votre application.
+
+```sh
+result=$(mktemp)
+epsylon build --smoke --probe-path /api/health --expect-status 200 --json > "$result"
+epsylon doctor --build-result "$result" --json
+```
+
+Le diagnostic lit le résultat sans relancer le test. Un build seul laisse la
+santé inconnue. La présence de Docker et `--build-log` ne confirment aucun
+succès. Une modification des fichiers générés ou des métadonnées du dépôt,
+y compris d’un paquet partagé, peut périmer le résultat. Utilisez un fichier
+local de confiance. La comparaison des métadonnées ne détecte pas les
+changements du terminal ou de fichiers externes. Relancez le test après
+tout changement de valeurs. Un ancien format ou un résultat illisible ou
+invalide ne confirme aucun succès. Voir les [limites](adr/0019-readiness.md).
+
+Le code de sortie historique reste inchangé. Un test local échoué peut donner
+`blocked` avec un code 0 pour `doctor`. En CI, lisez le rapport et contrôlez
+aussi le code de sortie de `build`. Utilisez `status --probe` pour le service
+déployé. Lancez `epsylon check` séparément pour les règles techniques de
+conformité comme la région d’hébergement et les sauvegardes. Ces commandes
+ne certifient pas la conformité au RGPD.
+
 ### Mode standalone de Next.js
 
 Le Dockerfile copie `.next/standalone`. Le contrôle `next-config` analyse
@@ -82,33 +121,129 @@ se trouve dans `.next/standalone/apps/web/server.js`. Une variable
 d’environnement ou `process.cwd()` ne suffit pas à confirmer cette racine
 par analyse statique.
 
-Enregistrez vos modifications locales. Lancez ces commandes dans le dossier
-de l’application ou ajoutez le même `--cwd apps/web` à chacune.
+Sélectionnez la même application à chaque
+étape. Omettez `--cwd apps/web` depuis son dossier. Sauvegardez vos
+modifications et arrêtez les autres processus qui écrivent dans les
+fichiers concernés. Remplacez `PREVIEW_ID` par l’identifiant du diff vérifié.
 
 ```bash
-epsylon doctor
-epsylon init --fix-next
-# Remplacez PREVIEW_ID par l’identifiant du diff que vous avez vérifié
-epsylon init --fix-next --apply PREVIEW_ID
-epsylon doctor
+epsylon doctor --cwd apps/web
+epsylon fix --cwd apps/web
+epsylon fix --cwd apps/web --apply PREVIEW_ID
+epsylon fix --cwd apps/web --json
 ```
 
-`--fix-next` seul ou avec `--dry-run` affiche un diff unifié sans écrire.
-Sur les lignes scindées, `[unchanged]` masque le contenu conservé pour
-protéger les valeurs sensibles. Avec `--json`, consultez `data.action`,
-`data.diff` et `data.previewId`. La commande revérifie la proposition avant
-d’écrire. Si elle a changé, relancez la prévisualisation. Une fois la
-correction appliquée, les exécutions suivantes indiquent `unchanged`.
-Lancez `init` séparément pour le manifeste.
+`fix` affiche l’application, le fichier, le motif et un diff unifié sans
+écrire. Sur les lignes scindées, `[unchanged]` masque le contenu existant.
+Avec `--json`, consultez `data.app`, `data.file`, `data.reason`, `data.action`
+et `data.next`. Seules les actions `preview` et `applied` incluent
+`data.previewId` et `data.diff`. Un résultat `manual` demande une intervention
+manuelle. `unchanged` indique que les réglages standalone conviennent déjà.
+Ces deux résultats ne permettent aucune écriture.
 
-L’outil ajoute les options manquantes à un objet exporté directement ou
-via une constante simple, ou crée `next.config.mjs`. Traitez manuellement
-les fonctions d’enrobage, les décompositions d’objets, les clés calculées,
-les choix contradictoires, les fichiers multiples et les liens. Pour annuler,
-retirez uniquement les lignes et l’import ajoutés ou supprimez le nouveau
-fichier si vous ne l’avez pas modifié depuis. Vérifiez le démarrage avec
-le build généré. Dans les comparatifs, comptez ces corrections parmi les
-changements de configuration.
+Après application, vérifiez que `fix` indique `unchanged`. Un identifiant
+périmé, une autre application ou une proposition modifiée entraîne un code
+de sortie 1. Vérifiez le diff local et les permissions, réglez les conflits,
+puis examinez une nouvelle proposition. Aucune sauvegarde n’est conservée.
+Lancez `doctor` pour les autres contrôles et `init` séparément pour le manifeste.
+
+En 0.8, utilisez `epsylon init --fix-next` puis `epsylon init --fix-next --apply PREVIEW_ID`. Cette commande reste disponible en 0.9. Son option
+`--dry-run` sert à la prévisualisation. Utilisez l’identifiant de la même commande.
+
+L’outil ajoute les options manquantes à un objet littéral ou crée
+`next.config.mjs`. L’objet peut être défini directement ou via une constante
+utilisée uniquement pour l’export. La 0.9 reconnaît également les formes
+suivantes sans charger les plugins.
+
+- `withBotId(config)` avec un import nommé depuis `botid/next/config`.
+- `createMDX()(config)` avec un import nommé depuis `fumadocs-mdx/next`.
+- `plugins.reduce((config, plugin) => plugin(config), base)` si `plugins`
+  est un tableau constant utilisé une seule fois et contenant uniquement
+  `withBotId` ou `createMDX()`.
+
+Les imports nommés peuvent avoir des alias. Dans ces configurations,
+une décomposition conditionnelle est acceptée si ses deux branches sont
+des objets littéraux dont les seules clés possibles sont `basePath`,
+`assetPrefix` et `redirects`. Traitez manuellement les autres plugins, les
+décompositions ambiguës, les clés calculées, les modes de sortie
+incompatibles, les fichiers multiples et les liens. L’ordre des plugins
+est conservé. Un plugin peut encore modifier les options à l’exécution.
+Construisez l’image et vérifiez le serveur et les fichiers publics.
+
+Pour annuler, retirez uniquement les lignes et l’import ajoutés ou supprimez
+le nouveau fichier si vous ne l’avez pas modifié depuis. Dans les comparatifs,
+comptez séparément les corrections validées et les builds sans modification.
+
+### Téléchargements de SWC et de Prisma en réseau restreint
+
+Conservez la sortie texte de BuildKit dans un fichier privé hors du contexte
+de build. Depuis le répertoire où vous avez enregistré le fichier, lancez
+la commande suivante.
+
+```sh
+epsylon doctor --cwd ./apps/web --build-log ./build.log --json
+```
+
+Le chemin de `--build-log` est relatif au répertoire du terminal. Le diagnostic
+lit les 128 derniers Kio d’un fichier ordinaire et renvoie au plus 12 entrées
+dans `data.artifactDiagnostics`. Chacune précise le composant (`swc` ou
+`prisma-engine`), l’étape (`install`, `generate`, `build`, `runtime` ou
+`unknown`), la cause et un conseil prédéfini. Le rapport ne reproduit aucun
+extrait, chemin ou identifiant du journal. Ces avertissements décrivent
+une exécution passée. Un fichier absent ou illisible produit une erreur.
+Une liste vide signifie qu’aucun échec reconnu n’a été trouvé. Utilisez
+un extrait privé si la première erreur a été tronquée.
+
+| Cause | Vérification |
+| --- | --- |
+| `network` | Vérifiez le DNS, les certificats et l’accès au proxy ou au cache autorisé depuis l’étape concernée. L’installation des paquets peut réussir avant un échec du téléchargement par Node. |
+| `package` | Vérifiez la version, le registre et les dépendances facultatives. Consultez les [conseils de Next.js sur SWC](https://nextjs.org/docs/messages/failed-loading-swc) et contrôlez le paquet cible, par exemple `@next/swc-linux-x64-musl` pour Alpine x64. Vérifiez et versionnez le fichier de verrouillage puis relancez l’installation figée. |
+| `platform` | Alignez le processeur, le système et la libc. Régénérez Prisma pour la cible. Évitez de copier des dépendances natives entre plateformes. |
+| `native-library` | Comparez `data.prisma` avec l’erreur de chargement. Répéter le téléchargement ne fournira pas une bibliothèque `libssl.so.1.1` absente. Alignez les images, OpenSSL et les cibles Prisma comme indiqué ci-dessous. |
+| `unknown` | Examinez la première erreur localement. Un échec générique du chargement ou du contrôle d’intégrité ne suffit pas à en déterminer la cause. |
+
+La [reproduction en réseau restreint](spikes/artifacts-0.9.md) utilise un
+proxy approuvé pour les paquets et active le [proxy de Node](https://nodejs.org/api/cli.html#node_use_env_proxy1)
+avec `NODE_USE_ENV_PROXY=1` uniquement pour la seconde compilation. Epsylon
+n’active jamais cette option automatiquement. Pour un build déconnecté,
+préparez un cache de confiance pour chaque version, processeur et libc.
+Un [miroir des moteurs Prisma](https://www.prisma.io/docs/orm/reference/environment-variables-reference#prisma_engines_mirror)
+doit inclure les binaires et les sommes de contrôle. Conservez les
+vérifications TLS et d’intégrité. Fournissez les identifiants via les
+[secrets BuildKit](https://docs.docker.com/build/building/secrets/) pour
+la seule commande concernée. Excluez-les des arguments Dockerfile, des
+variables persistantes, des couches d’image, des caches et des journaux.
+
+### Proxy de téléchargement autorisé
+
+Pour un build local, vérifiez que le moteur de build peut joindre le proxy
+HTTP(S) approuvé et récupérer les images de base. Utilisez BuildKit avec
+montage des secrets en variables d’environnement et une image compatible
+avec le [proxy de Node](https://nodejs.org/api/cli.html#node_use_env_proxy1)
+(22.21 ou plus sur la branche 22, ou 24 et plus, hors 23). Remplacez
+l’adresse de cet exemple par celle de votre proxy.
+
+```sh
+EPSYLON_ARTIFACT_PROXY=http://proxy.example.org:3128 epsylon build --artifact-proxy
+```
+
+Cette option lit uniquement l’environnement du processus. Les identifiants,
+chemins, paramètres d’URL et déclarations de proxy dans `environment.variables`
+sont refusés. Transférez les règles spécifiques au Dockerfile dans le
+`.dockerignore` racine avant de retirer le fichier spécifique. Après
+vérification du plan, Epsylon transmet la recette sur l’entrée standard
+sans réutiliser les couches. Un secret BuildKit fournit le proxy aux étapes
+de préparation, d’installation, de génération Prisma et de compilation.
+Les étapes Node activent `NODE_USE_ENV_PROXY=1`. Vérifiez les scripts et
+le proxy avant utilisation. Les scripts peuvent lire l’adresse, et certains
+outils ignorent ces variables. Limitez les sorties au niveau du réseau.
+
+Les scripts, fichiers générés, téléchargements des images de base,
+conteneurs en exécution et builds distants restent inchangés. Sans cette
+option, Docker conserve son comportement réseau habituel. Les contrôles
+TLS et d’intégrité restent actifs. En cas d’échec, consultez
+`data.artifactDiagnostics`. Une bibliothèque native absente exige toujours
+une image ou une cible compatible. Voir [l’essai isolé](spikes/repair-downloads-0.9.md).
 
 ### Moteurs Prisma et Docker
 
@@ -144,6 +279,40 @@ obsolètes. Sans moteur natif, vérifiez séparément l’adaptateur et les outi
 de migration. MySQL et SQLite restent à gérer en dehors d’Epsylon.
 Le diagnostic ne modifie ni le fournisseur ni les dépendances.
 
+### Quand l’application a-t-elle besoin d’une variable ?
+
+Lancez `epsylon doctor --cwd apps/web --json` dans un monorepo, ou omettez
+`--cwd` à la racine de l’application. Consultez `data.environmentInputs`
+avec `data.buildInputs`. Chaque entrée décrit une variable.
+
+- `phase` résume les usages observés au build (`build-only`), à l’exécution
+  (`runtime-only`), aux deux étapes (`shared`) ou à un moment indéterminé
+  (`unknown`). Un module partagé peut être chargé pendant la collecte des
+  pages et au démarrage du serveur. `evidence` donne les chemins et les
+  indices. Pour un accès calculé comme `process.env[key]`, seul
+  l’emplacement figure dans `data.dynamicEnvironment`.
+- `requirement` précise si la variable est obligatoire (`required`),
+  conditionnelle (`conditional`), facultative (`optional`) ou si le besoin
+  reste indéterminé (`unknown`). Vérifiez les conditions, les valeurs de
+  repli et le format attendu (`shape`). Rallly compare par exemple
+  `NEXT_PUBLIC_SELF_HOSTED` à un booléen sous forme de chaîne. La variable
+  facultative `NEXT_PUBLIC_COOKIE_DOMAIN` attend un domaine enregistrable
+  sans protocole, port ni chemin. `SECRET_PASSWORD` exige au moins 32
+  caractères. Le diagnostic décrit ces contraintes sans tester vos secrets.
+- `settings` reprend les options du manifeste (les réglages détectés avant
+  `init`), ou `null` si le nom manque. `delivery` et `action` permettent
+  de résoudre les écarts. Réservez les arguments de build `NEXT_PUBLIC_`
+  aux données publiques. Renommez toute variable privée marquée `blocked`.
+  Pour un contrôle au démarrage comme celui d’`APP_SECRET` dans Umami,
+  fournissez une valeur privée avec `deploy --env-file`. Examinez séparément
+  les contrôles conditionnels du build. Réservez `build: true` aux builds
+  de confiance qui exigent un secret BuildKit. `init --update` conserve
+  les réglages des variables déjà vérifiées.
+
+L’analyse inclut les dépendances du monorepo qui ont une étape de build.
+Elle n’exécute aucun code applicatif. Vérifiez manuellement les appels
+non résolus et les clés dynamiques.
+
 ### Accès à la base pendant le build
 
 Lisez `data.databaseAccess` avec `data.buildInputs` et `data.migrationRisks`.
@@ -153,6 +322,7 @@ exigence du code. Le diagnostic ne l’exécute pas et ne teste pas le réseau.
 
 | Phase | Vérification |
 | --- | --- |
+| `collection` | Vérifiez les imports. La création du client ou la validation peut échouer avant le rendu. Différez l’initialisation si elle dépend de variables disponibles au démarrage. |
 | `validation` / `build-input` | Vérifiez le nom de la variable et le script qui l’utilise. Une URL valide peut pointer vers une base inaccessible. |
 | `build-query` / `prerender` | Examinez le script, le module ou la route indiquée. Déplacez les lectures de données actualisées au moment de la requête, par exemple avec [connection()](https://nextjs.org/docs/app/api-reference/functions/connection) avant la lecture. Si la génération statique exige des données, utilisez une base isolée accessible depuis le conteneur de build. Réservez les secrets aux builds de confiance. |
 | `runtime` | Vérifiez la connexion depuis l’application démarrée. Gardez les identifiants à l’exécution. |
@@ -162,14 +332,62 @@ exigence du code. Le diagnostic ne l’exécute pas et ne teste pas le réseau.
 Le rapport peut indiquer à la fois une validation et une requête pour
 la même URL. Aucun de ces indices n’active les secrets de build.
 
+`doctor` et l’aperçu de `fix` précisent la route (`route`), la nature de
+l’opération (`kind`) et, pour les fonctions liées, l’appel (`via`) dans
+`data.databaseAccess`. Un import conditionnel laisse un doute sur l’exécution.
+Dans le starter SaaS, `/pricing` appelle Stripe (`external-request`).
+L’import du client Postgres ne prouve aucune requête. Dans la démo Prisma,
+comparez la lecture à l’exécution sur `/` au prérendu possible sur `/posts`.
+Vérifiez chaque emplacement (`source`) et le degré de certitude (`confidence`).
+
+Pour afficher des données à jour dans une page App Router, voici un exemple
+à adapter avec un client Prisma existant.
+
+```tsx
+import { connection } from "next/server"
+
+export default async function Posts() {
+  await connection()
+  const rows = await prisma.post.findMany()
+  return <p>{rows.length}</p>
+}
+```
+
+Une lecture au chargement du module précède toujours `connection()`.
+Différez-la aussi. Avec le Pages Router, envisagez `getServerSideProps`.
+Le rendu à la demande peut réduire la mise en cache, exige une base disponible
+à l’exécution et empêche l’export statique. Pour conserver un rendu statique,
+envisagez un instantané vérifié ou des données explicites issues d’une base
+de test isolée. Ne connectez jamais la production au build de l’image.
+Un secret de build ne fournit aucun accès réseau.
+
+Ces recommandations restent manuelles. `fix --apply` laisse le code des
+pages et le cache intacts. Dans le dépôt Epsylon, lancez
+`pnpm test:compose next-postgres-app` pour compiler hors réseau après
+installation des dépendances, vérifier la lecture de lignes Postgres
+à jour et tester la même image hors réseau avec et sans secret.
+
 ## Ordre
 
+Pour une nouvelle application, examinez les avertissements de `doctor`
+et les propositions de `fix` avant de poursuivre. Chaque modification
+nécessite un accord séparé. Pour un projet existant, commencez par
+`epsylon init --update --dry-run` et conservez les identifiants.
+
 ```bash
+epsylon doctor
+epsylon fix
 epsylon init
+epsylon fix --build-inputs
+epsylon fix --migrations
 epsylon plan
 epsylon check
-# commiter et pousser .epsylon/ avant deploy
-epsylon deploy
+# Facultatif avec Docker local et des valeurs de test
+epsylon build --smoke
+# Vérifiez, commitez et poussez les fichiers générés avant le déploiement.
+epsylon deploy --dry-run
+# Vérifiez les changements proposés sur Coolify.
+epsylon deploy --wait
 ```
 
 | Commande | Résultat |
@@ -185,7 +403,7 @@ sans texte autour) et `--cwd <chemin>`.
 
 Avec Dokploy, `target.dokploy.serverId: null` sélectionne la machine locale
 si l’instance auto-hébergée le permet. Un identifiant entre guillemets comme
-`"srv_eu_1"` sélectionne un serveur de déploiement actif avec Epsylon 0.8.
+`"srv_eu_1"` sélectionne un serveur de déploiement actif.
 Sur Dokploy Cloud ou une instance qui exige un serveur distant,
 renseignez-le avant `deploy --dry-run`. L’application, la base et le service de
 migration doivent partager le même serveur et le même environnement.
@@ -195,6 +413,60 @@ Sur Dokploy, [status](deploy-dokploy.fr.md#status) compare les identifiants
 réels au manifeste avec `--drift`. La sonde `--probe` vérifie l’adresse du
 serveur web réel et conserve le domaine public pour HTTPS. Vérifiez le point
 d’entrée si le DNS diffère.
+
+## Image locale
+
+Après `epsylon plan`, utilisez un moteur Docker local avec BuildKit et la
+prise en charge de `COPY --exclude`. Pour un membre de workspace pnpm,
+ajoutez `--cwd apps/web` à chaque commande. Epsylon vérifie que le membre
+appartient au workspace et utilise sa racine comme contexte de compilation
+pour les deux hébergeurs. Pour une application seule, il utilise son dossier.
+
+```sh
+epsylon build --env-file ../test.env
+epsylon build --smoke --env-file ../test.env --probe-path /api/health --expect-status 200 --timeout 300 --json
+```
+
+- Relisez le dépôt, les scripts d’installation et de compilation et
+  `database.migrations`. La compilation exécute du code du projet et peut
+  télécharger des dépendances. Elle ne contacte aucun hébergeur, ne pousse
+  aucune image et ne modifie aucun fichier du projet. Si les fichiers Docker
+  sont absents ou périmés, vérifiez `epsylon.yaml` et relancez `epsylon plan`.
+  Si le workspace ou l’installation ont changé, lancez d’abord
+  `epsylon init --update` et relisez les changements.
+- Utilisez des valeurs de test. Le chemin du fichier facultatif est relatif au
+  répertoire du terminal. Placez-le hors du contexte ou utilisez un fichier
+  ordinaire nommé `.env*`. La copie des sources exclut les fichiers dotenv.
+  Excluez les autres identifiants locaux avec `.dockerignore` et vérifiez les
+  fichiers d’installation explicites. Comme pour `deploy`, les valeurs non
+  vides du terminal ont priorité. Les paramètres de la machine comme le
+  proxy doivent venir du fichier. Fournissez les arguments publics
+  `NEXT_PUBLIC_*` obligatoires et tous les secrets `build: true`. BuildKit
+  monte ces secrets uniquement pendant le script de compilation. Ce script
+  peut lui-même intégrer des valeurs aux fichiers produits. Par défaut,
+  `build` ne lance ni application ni migration. Il conserve une image locale
+  avec un tag unique et affiche la commande `docker image rm` exacte.
+- `--smoke` exige aussi les variables obligatoires à l’exécution. Retirez les
+  paramètres de connexion comme `DATABASE_URL`, `DIRECT_URL` et `PGHOST` du
+  terminal et du fichier. Les bases externes, Prisma Accelerate et Valkey ne
+  sont pas pris en charge. Pour PostgreSQL géré, la commande crée une base
+  vide de la version majeure prévue sur un réseau interne avec des identifiants
+  temporaires et un stockage en mémoire. Seule la migration prévue au plan
+  s’exécute avant le démarrage. Son échec arrête le test. Sans PostgreSQL,
+  le réseau de l’application est désactivé. Aucun port n’est publié.
+- La sonde effectue jusqu’à 12 requêtes GET dans le conteneur sur le port
+  3000. Par défaut, elle interroge `/` et accepte les réponses 2xx ou 3xx
+  sans suivre les redirections. Choisissez un chemin public sans paramètres
+  et des codes de 200 à 599 séparés par des virgules. Le délai par défaut est
+  de 900 secondes, compilation comprise. La réponse confirme la disponibilité
+  HTTP. Vérifiez séparément les données.
+- `--json` fournit `data.stage`, `image` (identifiant et tag), `elapsedMs`,
+  `probe`, `remove` et `cleanupFailures`. Un échec renvoie le code 1. Le test
+  supprime ses conteneurs, son réseau et ses tags après succès, échec,
+  expiration ou interruption. En cas d’échec du nettoyage, inspectez les noms
+  signalés et supprimez uniquement ces ressources. Docker conserve les images
+  de base et les couches en cache. Consultez `docker system df` et vérifiez
+  l’usage partagé du cache avant tout `docker builder prune`.
 
 ## Prévisualiser un déploiement
 
@@ -293,15 +565,64 @@ retenu, les autres candidats et les commandes locales `check` et `repair`.
 En cas d’ambiguïté, vérifiez `packageManager` à la racine et retirez les
 lockfiles obsolètes. Relancez `epsylon init --update` après un changement.
 
-Pour les lockfiles npm de format 2 ou 3, Epsylon compare les dépendances
-déclarées à la racine aux versions verrouillées. Une dépendance requise absente
-ou une version exacte incompatible donne `stale`. Un simple changement de plage
-donne `metadata-mismatch`. Les autres formats restent `unchecked`. Les dépendances
-transitives peuvent encore poser problème. Testez dans une copie propre avec
-la même version du gestionnaire. Pour npm, lancez `npm ci --dry-run --ignore-scripts`.
-Si nécessaire, régénérez le lockfile avec `npm install --package-lock-only --ignore-scripts`,
-relisez les changements et répétez le contrôle avant le commit. Epsylon laisse
-les lockfiles intacts.
+En 0.9, `doctor` et la prévisualisation de `fix` comparent hors ligne les
+dépendances directes aux versions verrouillées. Pour npm (formats 2 et 3),
+la comparaison porte sur la racine. Pour pnpm (format 9.0), elle utilise les
+entrées `importers` de la racine et de l’application choisie.
+`data.toolchain.manifests` détaille les chemins et les résultats. Un lockfile
+dans le dossier de l’application ne remplace pas celui du monorepo.
+
+Une dépendance requise absente ou une version hors plage donne `stale`.
+Par exemple, Next.js 16.4.6 ne satisfait pas une demande de 16.5.0. Un
+simple changement de plage donne `metadata-mismatch`. `unchecked` précise
+la raison du contrôle incomplet, par exemple un format non pris en charge,
+une entrée absente ou une résolution inconnue comme un lien local.
+Un fichier illisible donne `unreadable`. Une installation réelle reste
+nécessaire pour les dépendances transitives.
+
+Consultez `data.installWarnings` dans la prévisualisation de `fix` même
+quand la configuration Next.js indique `unchanged`. `fix --apply` laisse les
+dépendances et lockfiles intacts. Si une mise à jour est nécessaire, lancez
+la commande `repair` proposée à la racine d’installation dans une copie propre
+avec le gestionnaire sélectionné. Relisez le diff, puis vérifiez-le avec
+`npm ci --ignore-scripts` ou `pnpm install --frozen-lockfile --ignore-scripts`.
+Dans le benchmark, cette mise à jour compte comme une adaptation manuelle.
+
+### Réparation du lockfile npm
+
+Pour une application Next.js autonome, commencez hors ligne. Vérifiez la
+racine sélectionnée, l’origine de la version npm, la commande `npm ci` et
+la dépendance directe incompatible. Préchargez une image Docker locale
+de confiance `node:<version-sélectionnée>-alpine`. Pour choisir une autre
+image par tag ou empreinte, définissez `EPSYLON_NPM_IMAGE` pour les deux
+commandes en ligne. Elle doit fournir les versions Node et npm sélectionnées
+et un utilisateur `node`. Si la version npm est libre, contrôlez la version
+embarquée dans `npmVersion`. La commande ne télécharge aucune image.
+
+```sh
+epsylon fix --lockfile
+epsylon fix --lockfile --resolve --allow-network
+# Examinez le diff complet puis remplacez PREVIEW_ID par l’identifiant obtenu.
+epsylon fix --lockfile --apply PREVIEW_ID --allow-network
+epsylon fix --lockfile
+```
+
+Seul `package-lock.json` v2/v3 du registre public avec des dépendances
+semver est pris en charge. Conservez les lockfiles concurrents et confirmez
+le gestionnaire de référence. Si npm est confirmé pour une application
+autonome, examinez une copie isolée du manifeste et du lockfile npm.
+Les workspaces, shrinkwrap, pnpm, Yarn, Bun, sources privées, fichiers
+`.npmrc` du projet, correctifs locaux et liens demandent une revue manuelle.
+
+La résolution exécute `npm install --package-lock-only --ignore-scripts`
+dans un conteneur jetable avec accès au registre. Vérifiez chaque entrée
+modifiée, y compris les dépendances facultatives et transitives. Arrêtez-vous
+ici pour refuser. L’application répète la résolution, contrôle l’identifiant
+puis exécute `npm ci --ignore-scripts` dans un autre conteneur propre avant
+de remplacer le seul lockfile. Un identifiant périmé ou un échec de
+vérification préserve l’original. Suspendez les éditions pendant l’application.
+Attendez `verified: true` puis `unchanged`. Vérifiez séparément les scripts
+avant le build normal. La recette générée conserve `npm ci`.
 
 ### Versions de l'image
 
@@ -371,8 +692,33 @@ Prisma interroge Postgres pendant le prérendu, fournir une URL ne suffit pas
 HTTP ou utilisez une base isolée accessible au builder. Ne passez jamais
 l’URL de la base en argument public.
 
-Si `next build` a besoin d’une variable serveur, modifiez son entrée sous
-`environment.variables` dans `epsylon.yaml`.
+En 0.9, lancez ces commandes après `init` dans l’application choisie.
+Remplacez `CMS_TOKEN` par un nom marqué `approval-required`. Ne passez
+jamais sa valeur.
+
+```sh
+epsylon fix --build-inputs
+epsylon fix --build-input CMS_TOKEN
+epsylon fix --build-input CMS_TOKEN --apply PREVIEW_ID
+epsylon plan
+```
+
+Lisez les indices et les changements YAML avant de valider. Avec `--json`,
+`data.environmentInputs` ajoute `decision` et `proposedDelivery` aux
+emplacements, exigences, phases et modes de transmission observés. Une
+validation obligatoire au build ou dans un module partagé peut justifier
+un montage privé. Vérifiez quand le module est importé. L’analyse se limite
+à l’application choisie et à ses dépendances de build.
+
+Chaque accord vise une seule entrée de `environment.variables`. La commande
+conserve les choix d’exécution ou ajoute une entrée privée si elle manque.
+Une nouvelle entrée utilise `required: false` à l’exécution, mais `build: true`
+impose une valeur à chaque déploiement. Un `build: false` explicite reste
+intact. Examinez manuellement les cas facultatifs, incertains ou dupliqués.
+Les arguments publics et les variables réservées à l’exécution ne reçoivent
+aucun nouvel accès. Redemandez un aperçu après toute modification des sources
+ou du manifeste. Relancez `plan` et contrôlez les montages BuildKit avant le
+commit. Pour annuler, restaurez l’entrée concernée. Voici un exemple d’entrée approuvée.
 
 ```yaml
 - name: CMS_TOKEN
@@ -387,7 +733,10 @@ valeur pendant le script de build avec BuildKit. L’application continue à la
 recevoir à l’exécution. Utilisez une version récente de Docker qui accepte
 les secrets en variables d’environnement et `COPY --exclude`. Gardez les
 secrets hors des journaux, des pages statiques et du code envoyé au navigateur.
-Le build peut ne pas avoir accès au réseau privé de Postgres.
+Le build peut ne pas avoir accès au réseau privé de Postgres. Les scripts
+du build peuvent lire tout secret monté. Utilisez une base jetable pour
+la validation. Ne donnez jamais accès à la production au build. En local,
+`build` et `smoke` refusent toujours les connexions à la base pendant le build.
 
 ## Environnement
 
@@ -670,7 +1019,59 @@ verrouillage incluant l’outil. Ne mettez aucun secret dans les arguments.
 Un champ absent ou à `null` désactive les migrations. La détection conserve
 un choix explicite de `null`.
 
-Remplacez `prisma migrate deploy && next build` par `next build`. Conservez
+Sauvegardez votre travail et examinez la
+proposition pour `package.json` après `init`. Restez dans le même dossier.
+
+```sh
+epsylon fix --migrations
+epsylon fix --migrations --apply PREVIEW_ID
+epsylon fix --migrations
+epsylon plan
+```
+
+Vérifiez les scripts modifiés, les contrôles conservés, le dossier SQL et
+la tâche dédiée avant d’appliquer la proposition. Le cas général couvre une
+seule migration inconditionnelle de `build` ou `postinstall`, y compris les
+appels simples à des scripts nommés et les listes séquentielles `run-s` ou
+`npm-run-all`. Les scripts nommés restent disponibles en local. Si Prisma
+génère son client dans un dossier personnalisé, la génération peut passer
+au build pour conserver le client après l’installation. Pour
+`dotenv -c -- drizzle-kit migrate`, vérifiez que la tâche dédiée fournit
+la bonne URL à l’exécution.
+
+La tâche Postgres enregistrée doit correspondre à l’outil installé.
+Vérifiez `prisma/migrations` ou le journal Drizzle et les fichiers SQL dans
+`drizzle` ou `migrations`. Un historique absent, une commande personnalisée,
+un membre de monorepo, un push, un reset ou un appel non résolu exigent une
+revue manuelle. Dans ce cas général, la commande préserve le SQL, `epsylon.yaml` et les fichiers
+de verrouillage. Elle n’exécute aucun script du projet. Pour annuler,
+rétablissez uniquement les scripts modifiés avant le déploiement.
+
+Un cas conditionnel est pris en charge. Pour le script Drizzle reconnu
+`tsx lib/db/migrate && next build`, examinez les deux changements proposés.
+Si la tâche manque, approuvez d’abord `database.migrations` dans `epsylon.yaml`.
+Relancez `epsylon fix --migrations` et utilisez le **nouvel** identifiant
+pour approuver la modification de `package.json`. Le build reste bloqué
+entre les deux validations. Si la tâche exacte existe déjà, seul le script
+reste à valider. Pour annuler, restaurez les deux fichiers. Redemandez un
+aperçu après tout changement de script, de tâche ou de SQL.
+
+La tâche lance le fichier original `lib/db/migrate.ts` avec le `tsx` local
+à la racine de l’application. Elle conserve le chargement dotenv, les
+journaux, le contrôle de `POSTGRES_URL`, l’historique Drizzle dans
+`lib/db/migrations` et le code d’échec. Sans URL, le script sort avec succès
+sans prouver la moindre migration. Compose exige l’URL gérée avant le
+démarrage. Un échec bloque le déploiement web.
+
+Avec `--json`, `data.action: "manual"` et `data.reason` expliquent les refus.
+Dans Umami, `SKIP_DB_CHECK` saute tous les contrôles et `SKIP_DB_MIGRATION`
+saute uniquement la migration Prisma. Préservez la génération, les contrôles
+de connexion et de version et le choix de l’URL directe. Les branches
+inconnues, une tâche différente ou désactivée, un historique incomplet et
+le `db push` de BoxyHQ restent bloqués. Consultez les
+[essais isolés](spikes/reviewed-fixes-0.9.md).
+
+Pour une séparation manuelle, remplacez `prisma migrate deploy && next build` par `next build`. Conservez
 `prisma generate`. Les changements de schéma reconnus dans les scripts
 d’installation ou de build bloquent `plan` et `deploy`. Consultez le chemin
 du script dans l’avertissement ou dans `data.migrationRisks` avec

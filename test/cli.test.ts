@@ -23,7 +23,7 @@ afterEach(() => {
 describe("epsylon", () => {
   it("exposes the commands in migration order", () => {
     const names = buildProgram().commands.map((command) => command.name());
-    expect(names).toEqual(["doctor", "init", "plan", "check", "deploy", "status"]);
+    expect(names).toEqual(["doctor", "fix", "init", "plan", "check", "build", "deploy", "status"]);
   });
 
   it("prints its version", async () => {
@@ -36,7 +36,18 @@ describe("epsylon", () => {
       return command?.options.map((option) => option.long);
     };
 
-    expect(flags("doctor")).toEqual(["--json", "--cwd"]);
+    expect(flags("doctor")).toEqual(["--json", "--cwd", "--build-log", "--build-result"]);
+    expect(flags("fix")).toEqual([
+      "--migrations",
+      "--build-inputs",
+      "--build-input",
+      "--lockfile",
+      "--resolve",
+      "--allow-network",
+      "--json",
+      "--cwd",
+      "--apply",
+    ]);
     expect(flags("init")).toEqual([
       "--json",
       "--force",
@@ -49,6 +60,16 @@ describe("epsylon", () => {
     ]);
     expect(flags("plan")).toEqual(["--json", "--cwd"]);
     expect(flags("check")).toEqual(["--json", "--strict", "--cwd", "--report"]);
+    expect(flags("build")).toEqual([
+      "--json",
+      "--cwd",
+      "--env-file",
+      "--artifact-proxy",
+      "--smoke",
+      "--probe-path",
+      "--expect-status",
+      "--timeout",
+    ]);
     expect(flags("deploy")).toEqual([
       "--json",
       "--cwd",

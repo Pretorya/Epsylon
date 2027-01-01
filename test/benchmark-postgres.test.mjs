@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import evidence from "../docs/spikes/postgres-0.8.json" with { type: "json" };
 import apps from "../scripts/benchmark/apps.json" with { type: "json" };
 import { configure, inputs } from "../scripts/benchmark/configure.mjs";
-import { markers, postgresRun, review } from "../scripts/benchmark/postgres.mjs";
+import { markers, postgresRun, review, review08 } from "../scripts/benchmark/postgres.mjs";
 import { eligible } from "../scripts/benchmark/report.mjs";
 import { runInit } from "../src/commands/init.js";
 import { runPlan } from "../src/commands/plan.js";
@@ -14,6 +14,7 @@ import { readManifestFile, writeManifestFile } from "../src/manifest/document.js
 const umami = apps.find((a) => a.repo === "umami-software/umami");
 const good = {
   mode: "configured",
+  startup: 500,
   init: 0,
   plan: 0,
   check: 1,
@@ -74,7 +75,7 @@ function exercise({
 }
 
 it("limits SQL to reviewed pins and checks history before running jobs", () => {
-  expect(apps.filter((a) => !review(a).blocked)).toHaveLength(4);
+  expect(apps.filter((a) => !review(a).blocked)).toHaveLength(6);
   expect(review({ ...umami, migration: "drizzle" }).blocked).toBeTruthy();
   expect(review({ ...umami, root: "other" }).blocked).toBeTruthy();
   expect(review({ ...umami, sha: "0".repeat(40) }).blocked).toBeTruthy();
@@ -112,6 +113,66 @@ it("limits SQL to reviewed pins and checks history before running jobs", () => {
     expect(calls).toHaveLength(0);
   }
   expect(eligible(umami, { ...good, mode: "postgres" })).toBe(false);
+});
+
+const chatbot = apps.find((a) => a.repo === "vercel/chatbot");
+const boilerplate = apps.find((a) => a.repo === "ixartz/Next-js-Boilerplate");
+const drizzle = { ...good, migration: ["./node_modules/.bin/drizzle-kit", "migrate"] };
+
+it.each([
+  [chatbot, 307, "POSTGRES_URL", "User"],
+  [boilerplate, 200, "DATABASE_URL", "counter"],
+])("requires the reviewed Drizzle job and an actual read for $repo", (app, home, key, table) => {
+  const result = { ...drizzle, startup: home, guestRedirect: home === 307 };
+  const options = { app, result, home, status: 200, count: "1" };
+  const { record, calls } = exercise(options);
+  expect(record).toMatchObject({ verified: true, operation: table, migrations: 1, cleanup: true });
+  const job = calls.find((c) => c.args.includes("t-job") && c.args[0] === "run");
+  expect(Object.keys(job.options.env)).toEqual(["PATH", key]);
+  const check = calls.find((c) => c.options.input?.startsWith("SELECT EXISTS")).options.input;
+  expect(check).toContain("userid='bench'::regrole");
+  expect(check).toContain(`"${table}"`);
+  for (const patch of [
+    { read: "f" },
+    { valid: false },
+    { count: "0" },
+    { status: 307 },
+    { fail: "rm" },
+    { fail: "skipped" },
+  ])
+    expect(exercise({ ...options, ...patch }).record.verified).toBe(false);
+  for (const patch of [{ startup: "failed" }, { migration: ["drizzle-kit", "push"] }])
+    expect(exercise({ ...options, result: { ...result, ...patch } }).calls).toHaveLength(0);
+});
+
+it("requires the guest path on both Chatbot controls and an HTTP redirect on the connected root", () => {
+  const result = { ...drizzle, startup: 307, guestRedirect: true };
+  const options = { app: chatbot, result, home: 307, status: 200, count: "1" };
+  expect(exercise({ ...options, home: 200 }).record.failed).toBe("root");
+  expect(exercise({ ...options, redirect: false }).record.failed).toBe("root");
+  expect(exercise({ ...options, result: { ...result, guestRedirect: false } }).calls).toHaveLength(
+    0,
+  );
+});
+
+it("skips the Neon WebSocket driver and rejects drift in both new SQL histories", () => {
+  const stripe = apps.find((a) => a.repo === "mickasmt/next-saas-stripe-starter");
+  expect(review(stripe)).toMatchObject({ blocked: "unsupported-neon-websocket" });
+  expect(exercise({ app: stripe }).calls).toHaveLength(0);
+  const dir = mkdtempSync(join(tmpdir(), "epsylon-new-sql-"));
+  try {
+    for (const app of [chatbot, boilerplate]) {
+      const profile = review(app);
+      expect(profile.digest).toMatch(/^[a-f0-9]{64}$/);
+      expect(review(app, dir).blocked).toBe("missing-migration-history");
+      const folder = join(dir, profile.history);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "unreviewed.sql"), "SELECT 1;");
+      expect(review(app, dir).blocked).toBe("unreviewed-sql");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it("uses private PostgreSQL, separate disposable credentials and fresh application evidence", () => {
@@ -254,7 +315,7 @@ it("separates the published PostgreSQL evidence from skips and reproduces the tw
   for (const app of apps) {
     const row = rows.get(app.repo);
     expect(row.sha).toBe(app.sha);
-    const profile = review(app);
+    const profile = review08(app);
     if (profile.blocked) {
       expect(row.blocked).toBe(profile.blocked);
       expect(row.postgres).toBeUndefined();

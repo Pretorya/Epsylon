@@ -189,6 +189,10 @@ export function readPackageJson(cwd: string): PackageJson | undefined {
     throw error;
   }
 
+  return parsePackageJson(text);
+}
+
+export function parsePackageJson(text: string): PackageJson {
   let value: unknown;
   try {
     value = JSON.parse(text) as unknown;

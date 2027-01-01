@@ -6,7 +6,7 @@ export type DatabaseQuery = {
   evidence: string;
 };
 
-function isQuery(node: Node) {
+export function isQuery(node: Node) {
   if (node.type === "TaggedTemplateExpression") {
     const tag = node.tag;
     return (
@@ -42,12 +42,7 @@ function isQuery(node: Node) {
 
 // Use actual exports and calls. A comment mentioning force-dynamic, or a
 // noStore call in another function, says nothing about this query.
-export function queryDetector(
-  program: Program,
-  path: string,
-  build: boolean,
-  queries: DatabaseQuery[],
-) {
+export function executionDetector(program: Program, path: string, build: boolean) {
   const exports = new Map<Node, string>();
   const requestFunctions = new Set<Node>();
   const noStore = new Set<string>();
@@ -90,7 +85,7 @@ export function queryDetector(
   const api = /^(?:src\/)?pages\/api\//.test(path);
   const route = /\/route\.[jt]sx?$/.test(path);
 
-  return (node: Node, ancestors: readonly { node: Node }[], source: string) => {
+  return (node: Node, ancestors: readonly { node: Node }[]) => {
     const fn = ancestors.findLast((a) => isFunction(a.node))?.node;
     if (fn && node.type === "CallExpression" && node.callee.type === "Identifier") {
       const awaited = ancestors.at(-1)?.node.type === "AwaitExpression";
@@ -105,10 +100,9 @@ export function queryDetector(
       )
         requestFunctions.add(fn);
     }
-    if (!isQuery(node)) return;
     const hook = fn && exports.get(fn);
     function add(phase: DatabaseQuery["phase"], evidence: string) {
-      queries.push({ source, phase, evidence });
+      return { phase, evidence };
     }
     if (build) return add("build-query", "Query in a build script or Next.js configuration");
     if (!fn) return add("build-query", "Module-level query may run on import");
@@ -127,5 +121,18 @@ export function queryDetector(
     if (pages || (route && !forceStatic) || (path.includes("[") && !staticParams && !forceStatic))
       return add("uncertain", "Rendering depends on routing, caching or static parameters");
     return add("prerender", "Query in a potentially prerendered route");
+  };
+}
+
+export function queryDetector(
+  program: Program,
+  path: string,
+  build: boolean,
+  queries: DatabaseQuery[],
+) {
+  const timing = executionDetector(program, path, build);
+  return (node: Node, ancestors: readonly { node: Node }[], source: string) => {
+    const when = timing(node, ancestors);
+    if (isQuery(node)) queries.push({ source, ...when });
   };
 }

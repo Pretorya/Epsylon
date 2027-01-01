@@ -1,0 +1,79 @@
+schemaVersion: 1
+project:
+  name: existing-shop
+  root: apps/web
+stack:
+  framework: nextjs
+  nextVersion: 16.5.0
+  packageManager: pnpm
+  packageManagerVersion: 10.33.0
+  nodeVersion: "24"
+  installFiles:
+    - pnpm-workspace.yaml
+  prismaGenerators:
+    - packages/database
+database:
+  migrations:
+    - pnpm
+    - --filter
+    - "@example/database"
+    - exec
+    - prisma
+    - migrate
+    - deploy
+  postgres:
+    detected: true
+    major: 18
+    hints:
+      envVarNames:
+        - DATABASE_URL
+environment:
+  variables:
+    - name: DATABASE_URL
+      required: true
+      secret: true
+    - name: OWNER_SETTING
+      required: true
+      build: true
+      secret: true
+    - name: NEXT_PUBLIC_SITE
+      required: true
+      secret: false
+    - name: OPTIONAL_INPUT
+      required: false
+      build: false
+      secret: true
+compliance:
+  hosting:
+    region: FR
+  backup:
+    destinationRegion: FR
+vercel:
+  projectDetected: false
+  crons:
+    - path: /api/tick
+      schedule: 0 5 * * *
+  edge:
+    edgeRoutes: []
+    middleware: false
+  images:
+    usesNextImage: false
+  cache:
+    isrSignals: []
+    unstableCache: false
+  vendorServices: []
+  routing:
+    redirects: []
+    headers: []
+    rewrites: []
+target:
+  coolify:
+    apiUrl: https://coolify.example.com
+    teamSlug: null
+    applicationUuid: app0000000000000000000001
+    migrationUuid: worker0001
+    databaseUuid: db00000000000000000000001
+    backup:
+      storage: scw-fr
+      schedule: 0 3 * * *
+      retentionDays: 30

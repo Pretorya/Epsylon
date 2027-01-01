@@ -4,11 +4,12 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import apps from "./apps.json" with { type: "json" };
+import { assist, digest, followUp, followUpRepos, proposal, snapshot } from "./assisted.mjs";
 import { configure, inputs, reviewedLock } from "./configure.mjs";
-import { markers, postgresRun, review } from "./postgres.mjs";
+import { markers, offlineMatches, postgresRun, review } from "./postgres.mjs";
 import { eligible, migrationSkipped, report } from "./report.mjs";
 
-const [optIn, work, out, builder, proxy, profile, selected] = process.argv.slice(2);
+const [optIn, work, out, builder, proxy, profile, selected, sample] = process.argv.slice(2);
 if (
   optIn !== "--allow-public-builds" ||
   !builder?.startsWith("epsylon-bench-") ||
@@ -119,7 +120,8 @@ function startup(tag, values, result, app) {
         ? JSON.parse(response.stdout)
         : ["failed", false];
     result.startup = code;
-    if (comparison && app.repo === "vercel/chatbot") result.guestRedirect = code === 307 && guest;
+    if ((comparison || database) && app.repo === "vercel/chatbot")
+      result.guestRedirect = code === 307 && guest;
     if (result.startup === "failed" || result.startup >= 400) {
       // Only include known error names. A stack trace can contain build inputs.
       const { stdout, stderr } = run("docker", ["logs", "--tail", "100", tag]);
@@ -130,40 +132,59 @@ function startup(tag, values, result, app) {
   }
 }
 
-const database = profile === "--postgres";
-const comparison = profile === "--comparison";
-const lock = comparison ? reviewedLock(selected) : undefined;
+const fixes = profile === "--fixes";
+const conditional = profile === "--conditional";
+const database = conditional || profile === "--postgres";
+const artifacts = profile === "--artifacts";
+const matrix = profile === "--matrix";
+const comparison = matrix || profile === "--comparison";
+const lock = comparison
+  ? reviewedLock(selected)
+  : database &&
+      (!selected || selected === "ixartz/Next-js-Boilerplate") &&
+      process.env.EPSYLON_IXARTZ_LOCK
+    ? reviewedLock(process.env.EPSYLON_IXARTZ_LOCK)
+    : undefined;
 
-// Only the two pinned literal configs produced this exact reviewed insertion.
-function standaloneEdit(app, cwd) {
-  const fix = (...args) =>
+function fixer(cwd) {
+  return (...args) =>
     JSON.parse(
-      checked(process.execPath, [
-        resolve("dist/cli.js"),
-        "init",
-        "--cwd",
-        cwd,
-        "--json",
-        "--fix-next",
-        ...args,
-      ]),
+      checked(process.execPath, [resolve("dist/cli.js"), "fix", "--cwd", cwd, "--json", ...args]),
     ).data;
-  if (!["nextjs/saas-starter", "prisma/nextjs-prisma-postgres-demo"].includes(app.repo))
-    return false;
+}
+function standaloneEdit(app, cwd) {
+  const fix = fixer(cwd);
+  const expected = proposal(app.repo);
+  if (expected?.file !== "next.config.ts") return false;
   const preview = fix();
-  if (
-    preview.action !== "preview" ||
-    preview.diff !==
-      '--- a/next.config.ts\n+++ b/next.config.ts\n@@ -3,0 +4,1 @@\n+  output: "standalone",\n'
-  )
+  if (preview.action !== "preview" || preview.diff !== expected.diff)
     throw Error("Review the Next.js config change");
   if (fix("--apply", preview.previewId).action !== "applied") throw Error("Edit failed");
   return true;
 }
 
-function benchmark(app, mode) {
-  const key = `${app.sha.slice(0, 12)}-${database ? "postgres" : mode}`;
-  const root = join(work, key);
+function runDoctorLog(cwd, path) {
+  const step = run(process.execPath, [
+    resolve("dist/cli.js"),
+    "doctor",
+    "--json",
+    "--cwd",
+    cwd,
+    "--build-log",
+    path,
+  ]);
+  const data = JSON.parse(step.stdout).data;
+  if (!Array.isArray(data?.artifactDiagnostics)) throw Error("Missing artifact diagnostic");
+  return data.artifactDiagnostics;
+}
+
+function benchmark(app, mode, useProxy = false) {
+  const variant = artifacts ? (useProxy ? "approved" : "restricted") : database ? "postgres" : mode;
+  const key = `${app.sha.slice(0, 12)}-${variant}`;
+  // An unnamed package inherits its directory name during init. Keep that
+  // name identical without sharing the checkout or generated files.
+  const root = matrix ? join(work, mode, app.sha.slice(0, 12)) : join(work, key);
+  if (matrix) mkdirSync(join(work, mode), { recursive: true });
   const cwd = join(root, app.root ?? ".");
   checkout(app, root);
   const result = {
@@ -193,13 +214,46 @@ function benchmark(app, mode) {
   }
   cli("init");
   if (result.init !== 0) return result;
+  if (fixes || conditional) result.approvals = followUp(app, root, cwd, fixer(cwd));
+  if (matrix) {
+    const before = snapshot(root, cwd);
+    result.initial = digest(before);
+    result.approvals = mode === "assisted" ? assist(app, root, cwd, fixer(cwd), before) : [];
+    result.reviewed = digest(snapshot(root, cwd));
+  }
   const path = join(cwd, "epsylon.yaml");
   const manifest = parse(readFileSync(path, "utf8"));
   if (mode === "configured") {
     const applied = comparison && standaloneEdit(app, cwd);
-    if (applied)
-      result.automatic = ["init --fix-next --apply: standalone output in next.config.ts"];
-    result.adjustments = configure(app, cwd, manifest, comparison ? { applied, lock } : undefined);
+    if (applied) result.automatic = ["fix --apply: standalone output in next.config.ts"];
+    const ixartz = database && app.repo === "ixartz/Next-js-Boilerplate";
+    if (ixartz && !lock) return { ...result, blocked: "missing-reviewed-ixartz-lock" };
+    result.adjustments = conditional
+      ? []
+      : configure(
+          app,
+          cwd,
+          manifest,
+          comparison || ixartz ? { applied, lock } : artifacts ? { restricted: true } : undefined,
+        );
+    if (database && app.repo === "vercel/chatbot") {
+      const route = join(cwd, "app/(auth)/api/auth/epsylon-benchmark");
+      mkdirSync(route);
+      writeFileSync(
+        join(route, "route.ts"),
+        `import { connection } from "next/server";
+import { getUser } from "@/lib/db/queries";
+export async function GET() {
+  await connection();
+  const users = await getUser("probe@example.invalid");
+  return Response.json({ ok: users.length === 0 });
+}
+`,
+      );
+      result.adjustments.push(
+        "Add a benchmark-only route calling the app's getUser with a missing synthetic email",
+      );
+    }
     if (database && app.repo === "nextjs/saas-starter") {
       const route = join(cwd, "app/api/epsylon-benchmark");
       mkdirSync(route);
@@ -218,19 +272,40 @@ export async function GET() {
         "Add a benchmark-only route reading users with the app's Drizzle client",
       );
     }
-    writeFileSync(path, stringify(manifest));
+    if (!conditional) writeFileSync(path, stringify(manifest));
   }
   const plan = cli("plan");
   cli("check");
+  if (matrix) {
+    result.source = digest(snapshot(root, cwd));
+    if (
+      mode !== "configured" &&
+      (result.source !== result.reviewed ||
+        (!result.approvals.length && result.initial !== result.source))
+    )
+      throw Error("Source edits outside review");
+  }
   result.risks = (plan?.migrationRisks ?? []).map((r) => r.path);
   if (
-    ((mode === "original" && app.risk) || app.migration === "blocked") &&
+    ((mode === "original" && app.risk) ||
+      (mode === "assisted" &&
+        app.risk &&
+        !result.approvals.some((a) => a.file === "package.json")) ||
+      app.migration === "blocked") &&
     (result.plan !== 1 || !plan?.migrationRisks?.some((r) => r.kind === app.risk))
   )
     throw Error(`Expected migration safeguard for ${app.repo}`);
   if (result.plan !== 0 || result.risks.length) return result;
   const file = join(cwd, ".epsylon/Dockerfile");
   const dockerfile = readFileSync(file, "utf8");
+  if (artifacts && useProxy) {
+    // Keep identical npm ci inputs. Only the build step opts into the benchmark proxy.
+    if (!dockerfile.includes("\nRUN npm run build\n")) throw Error("Unexpected build command");
+    writeFileSync(
+      file,
+      dockerfile.replace("\nRUN npm run build\n", "\nRUN NODE_USE_ENV_PROXY=1 npm run build\n"),
+    );
+  }
   if (manifest.database.migrations) {
     const command = dockerfile.match(/FROM deps AS migrator[\s\S]*?\nCMD (.+)\n/)?.[1];
     if (
@@ -241,8 +316,14 @@ export async function GET() {
     )
       throw Error("Missing migration stage");
     result.migration = JSON.parse(command);
+    if (conditional) result.conditional = true;
   }
-  const values = inputs(app, manifest, mode, comparison);
+  const values = inputs(app, manifest, mode, comparison || database);
+  if (database && app.repo === "ixartz/Next-js-Boilerplate") {
+    delete values.NEXT_PUBLIC_BETTER_STACK_SOURCE_TOKEN;
+    delete values.NEXT_PUBLIC_BETTER_STACK_INGESTING_HOST;
+    result.adjustments.push("Leave optional Better Stack forwarding unset");
+  }
   const base = dockerfile.match(/^FROM (node:\d+-alpine) AS base/m)?.[1];
   if (!base) throw Error("Unexpected base image");
   const tag = `${builder}-${key}`;
@@ -282,9 +363,10 @@ export async function GET() {
   }
   try {
     result.build = build();
-    if (result.build !== 0) return result;
+    if (artifacts || result.build !== 0) return result;
     startup(tag, values, result, app);
     if (!database) return result;
+    if (!offlineMatches(review(app), result)) return { ...result, blocked: "offline-control" };
     if (!eligible(app, result)) return { ...result, blocked: "unreviewed-migration-or-build" };
     if (app.repo === "umami-software/umami") {
       values.APP_SECRET = randomBytes(32).toString("hex");
@@ -312,9 +394,76 @@ if (
   ]).trim() !== builder
 )
   throw Error("Expected an isolated BuildKit network");
-if (database) {
+if (profile === "--artifact-builds") {
+  const { cliDownloads } = await import("./cli-downloads.mjs");
+  cliDownloads({ apps, work, out, proxy, builder, env, checkout, run });
+} else if (fixes) {
+  const samples = apps.filter(
+    (app) => followUpRepos.includes(app.repo) && (!selected || app.repo === selected),
+  );
+  if (!samples.length) throw Error("Unknown sample");
+  for (const app of samples) {
+    process.stdout.write(`${app.repo} assisted\n`);
+    const result = benchmark(app, "assisted");
+    writeFileSync(
+      join(out, `${app.sha.slice(0, 12)}.json`),
+      JSON.stringify({ repo: app.repo, sha: app.sha, ...result }, null, 2),
+    );
+  }
+} else if (artifacts) {
+  const app = apps.find((a) => a.repo === "prisma/nextjs-prisma-postgres-demo");
+  if (app?.sha !== "46c82a2d42053ca6d65608263bd3f9b6a06b9f3b") throw Error("Review demo pin");
   const rows = [];
-  const samples = apps.filter((a) => !selected || selected === a.repo);
+  for (const useProxy of [false, true]) {
+    const variant = useProxy ? "approved" : "restricted";
+    const run = benchmark(app, "configured", useProxy);
+    const log = join(out, `${app.sha.slice(0, 12)}-${variant}.log`);
+    const requested =
+      existsSync(log) && /downloading (?:@next\/)?swc/i.test(readFileSync(log, "utf8"));
+    const diagnostics = [];
+    if (existsSync(log)) {
+      const doctor = runDoctorLog(join(work, `${app.sha.slice(0, 12)}-${variant}`), log);
+      for (const { artifact, stage, cause } of doctor) diagnostics.push({ artifact, stage, cause });
+    }
+    rows.push({ variant, nodeUseEnvProxy: useProxy, requested, build: run.build, diagnostics });
+  }
+  const { engineControls } = await import("./artifacts.mjs");
+  const prisma = engineControls({ work, out, builder, proxy, run, diagnose: runDoctorLog });
+  writeFileSync(
+    join(out, "artifacts.json"),
+    `${JSON.stringify(
+      {
+        repo: app.repo,
+        sha: app.sha,
+        network: "Internal BuildKit network with allowlisted HTTPS proxy for dependencies",
+        prisma,
+        rows,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  if (
+    !rows.every((r) => r.requested) ||
+    rows[0].build !== 1 ||
+    rows[1].build !== 0 ||
+    !rows[0].diagnostics.some(
+      (d) => d.artifact === "swc" && d.stage === "build" && d.cause === "network",
+    ) ||
+    rows[1].diagnostics.length ||
+    prisma.rows[0].build !== 1 ||
+    prisma.rows[1].build !== 0 ||
+    !prisma.rows[0].diagnostics.some(
+      (d) => d.artifact === "prisma-engine" && d.stage === "generate" && d.cause === "network",
+    ) ||
+    prisma.rows[1].diagnostics.length
+  )
+    process.exitCode = 1;
+} else if (database) {
+  const rows = [];
+  const samples = apps.filter((a) =>
+    conditional ? a.repo === "vercel/chatbot" : !selected || selected === a.repo,
+  );
   if (!samples.length) throw Error("Unknown sample");
   for (const app of samples) {
     process.stdout.write(`${app.repo} postgres\n`);
@@ -330,8 +479,10 @@ if (database) {
         run = { blocked: "invalid-source-or-generated-output" };
       }
       row.offline = { startup: run.startup, errors: run.startupErrors ?? [] };
+      if (run.guestRedirect !== undefined) row.offline.guestRedirect = run.guestRedirect;
       if (run.runtimeControl) row.runtimeControl = run.runtimeControl;
       row.adjustments = run.adjustments;
+      if (conditional) row.approvals = run.approvals;
       row.steps = {
         init: run.init,
         plan: run.plan,
@@ -351,7 +502,9 @@ if (database) {
       `${JSON.stringify(
         {
           schemaVersion: 1,
-          profile: "postgres",
+          profile: conditional ? "conditional" : "postgres",
+          network:
+            "BuildKit dependency proxy (HTTPS CONNECT allowlist), offline control, isolated PostgreSQL bridge",
           verified: rows.filter((r) => r.postgres?.verified).length,
           rows,
         },
@@ -363,17 +516,21 @@ if (database) {
   if (rows.some((row) => row.failed || (!row.blocked && !row.postgres?.verified)))
     process.exitCode = 1;
 } else {
-  for (const mode of ["original", "configured"]) {
-    for (const app of apps) {
+  const samples = apps.filter((app) => !sample || app.repo === sample);
+  if (!samples.length) throw Error("Unknown sample");
+  for (const mode of matrix ? ["original", "assisted", "configured"] : ["original", "configured"]) {
+    for (const app of samples) {
       const key = `${app.sha.slice(0, 12)}-${mode}`;
       process.stdout.write(`${app.repo} ${mode}\n`);
       const result = benchmark(app, mode);
       writeFileSync(join(out, `${key}.json`), `${JSON.stringify(result, null, 2)}\n`);
     }
   }
-  const results = report(out, comparison ? 8 : 6);
-  writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
-  process.stdout.write(
-    `Images: ${results.original} original, ${results.configured} configured, goal ${results.goal} of ${results.total}\n`,
-  );
+  if (!matrix) {
+    const results = report(out, comparison ? 8 : 6);
+    writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
+    process.stdout.write(
+      `Images: ${results.original} original, ${results.configured} configured, goal ${results.goal} of ${results.total}\n`,
+    );
+  }
 }

@@ -257,7 +257,12 @@ function mergeVariables(existing: ManifestV1, detected: ManifestV1, hasCrons: bo
     found.add("CRON_SECRET");
   }
   const additions = detected.environment.variables.filter((variable) => !known.has(variable.name));
-  const list = [...current, ...additions].sort((a, b) => compare(a.name, b.name));
+  // Keep the operator's ordering on a no-op. A sort alone would rewrite
+  // the YAML even though the dry run reports no changes.
+  const list =
+    additions.length || current.length !== existing.environment.variables.length
+      ? [...current, ...additions].sort((a, b) => compare(a.name, b.name))
+      : current;
   return {
     list,
     removed: existing.environment.variables

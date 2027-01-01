@@ -22,6 +22,7 @@ import { checkMigrationPlan } from "../targets/migrations.js";
 import type { TargetDeployResult } from "../targets/target.js";
 import {
   DEFAULT_WAIT_TIMEOUT_SECONDS,
+  parseTimeout,
   WaitFailure,
   type WaitResult,
   waitForDeployment,
@@ -379,16 +380,6 @@ export async function runDeploy(
       nextStep: "Check local files and the first failing step in the deployment logs.",
     });
   }
-}
-
-function parseTimeout(value: string | undefined): number | undefined {
-  if (value === undefined) {
-    return DEFAULT_WAIT_TIMEOUT_SECONDS;
-  }
-  const seconds = Number(value);
-  return Number.isSafeInteger(seconds * 1000) && Number.isInteger(seconds) && seconds > 0
-    ? seconds
-    : undefined;
 }
 
 function writeHuman(

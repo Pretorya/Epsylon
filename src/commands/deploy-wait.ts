@@ -169,3 +169,13 @@ async function probe(fetchImpl: typeof fetch, url: string): Promise<number | str
     return networkReason(error);
   }
 }
+
+export function parseTimeout(value: string | undefined): number | undefined {
+  if (value === undefined) {
+    return DEFAULT_WAIT_TIMEOUT_SECONDS;
+  }
+  const seconds = Number(value);
+  return Number.isSafeInteger(seconds * 1000) && Number.isInteger(seconds) && seconds > 0
+    ? seconds
+    : undefined;
+}

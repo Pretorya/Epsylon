@@ -2,6 +2,7 @@ import { isFunction, matchesPattern, type Node, traverse } from "@babel/types";
 import { type DatabaseQuery, queryDetector } from "./database-queries.js";
 import { parseSource } from "./javascript.js";
 import { BUILD, scriptChain } from "./package-scripts.js";
+import type { SourceReview } from "./source-review.js";
 
 type Evidence = {
   source: string;
@@ -47,7 +48,7 @@ export function buildScripts(cwd: string, inputs: BuildInputs) {
   return files;
 }
 
-function readName(node: Node) {
+export function readName(node: Node) {
   if (node.type !== "MemberExpression" || node.object.type !== "MemberExpression") return;
   const env = node.object;
   if (env.property.type !== "Identifier" || env.property.name !== "env" || env.computed) return;
@@ -147,6 +148,8 @@ export function inspectSource(
   inputs: BuildInputs,
   queries: DatabaseQuery[],
   reference: (name: string, fallback: boolean) => void,
+  review?: SourceReview,
+  prefix = "",
 ): void {
   const route =
     application &&
@@ -156,7 +159,17 @@ export function inspectSource(
     path,
   );
   const candidate = (route || config || script) && /\b(?:prisma|db|pool|client)\s*\./.test(text);
-  if (!script && !validation && !text.includes(".env") && !candidate) return;
+  const examine = review && (script || config || application);
+  const inventory = script || validation || text.includes(".env") || candidate;
+  if (
+    !inventory &&
+    !(
+      examine &&
+      (route ||
+        /\b(?:import|prisma|db|pool|client|stripe|postgres|drizzle|PrismaClient)\b/.test(text))
+    )
+  )
+    return;
   const ast = parseSource(path, text);
   if (!ast) {
     // Unsupported syntax should not break the existing inventory.
@@ -167,6 +180,8 @@ export function inspectSource(
     }
     return;
   }
+  if (examine) review.inspect(path, ast.program, script || config, prefix);
+  if (!inventory) return;
   const query = candidate ? queryDetector(ast.program, path, script || config, queries) : undefined;
   traverse(ast, (node, ancestors) => {
     if (

@@ -1,32 +1,38 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
+import { readArtifactLog } from "../detectors/artifact-log.js";
+import { scanEnv } from "../detectors/env-scan.js";
 import { hasCompose, localExecutable } from "../detectors/local-tools.js";
 import { migrationMessage, migrationRisks } from "../detectors/migrations.js";
 import { inspectNextConfig } from "../detectors/next-config.js";
 import { prismaPackages } from "../detectors/prisma.js";
 import { assessPrisma, prismaImages } from "../detectors/prisma-compatibility.js";
-import { UnsupportedStackError, workspaceApps } from "../detectors/stack.js";
+import { SourceReview } from "../detectors/source-review.js";
+import { UnsupportedStackError, workspaceApps, workspacePackages } from "../detectors/stack.js";
 import { acceptsNodeVersion } from "../detectors/toolchain.js";
 import { workspaceRoot } from "../detectors/workspace.js";
 import { nodeImage } from "../generators/docker.js";
 import type { ProgramIO } from "../io.js";
+import { localEvidence } from "../local/evidence.js";
 import { MANIFEST_FILENAME, readManifestFile } from "../manifest/document.js";
 import type { ManifestV1 } from "../manifest/schema.js";
 import { EXIT_ERROR, EXIT_SUCCESS, type JsonObject, writeJsonEnvelope } from "../output/json.js";
-import { buildDiagnostics, buildMessages, databaseAccess } from "./build-inputs.js";
+import {
+  buildDiagnostics,
+  buildMessages,
+  databaseAccess,
+  routeAccess,
+  routeMessages,
+} from "./build-inputs.js";
+import { environmentInputs } from "./environment-inputs.js";
 import { buildManifest, detectionWarnings } from "./init.js";
 import { installDiagnostics } from "./install.js";
 import { nextConfigMessage } from "./next-config.js";
+import { type DoctorCheck as Check, describeReadiness, readiness } from "./readiness.js";
 import { stepByName } from "./steps.js";
 
-type Options = { cwd?: string; json?: boolean };
-type Check = {
-  id: string;
-  status: "pass" | "error" | "warning" | "skipped";
-  operation: string;
-  message: string;
-};
+type Options = { cwd?: string; json?: boolean; buildLog?: string; buildResult?: string };
 
 export function registerDoctor(program: Command, io: ProgramIO): void {
   const step = stepByName("doctor");
@@ -35,6 +41,11 @@ export function registerDoctor(program: Command, io: ProgramIO): void {
     .description(step.description)
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "inspect another application directory", process.cwd())
+    .option("--build-log <file>", "inspect a local build log for SWC and Prisma engine failures")
+    .option(
+      "--build-result <file>",
+      "check a saved local build or smoke JSON result against this checkout",
+    )
     .action((options: Options) => {
       process.exitCode = runDoctor(options, io);
     });
@@ -43,10 +54,33 @@ export function registerDoctor(program: Command, io: ProgramIO): void {
 export function runDoctor(options: Options, io: ProgramIO): number {
   const cwd = resolve(options.cwd ?? process.cwd());
   const checks: Check[] = [];
+  let saved: ManifestV1 | undefined;
   const data: JsonObject = { checks };
   const add = (id: string, status: Check["status"], operation: string, message: string) => {
     checks.push({ id, status, operation, message });
   };
+  if (options.buildLog !== undefined) {
+    try {
+      const findings = readArtifactLog(resolve(options.buildLog));
+      data.artifactDiagnostics = findings;
+      if (!findings.length)
+        add(
+          "build-log",
+          "skipped",
+          "log analysis",
+          "No SWC or Prisma engine failure identified in the last 128 KiB. Check the first failing step.",
+        );
+      for (const { artifact, stage, cause, evidence, action } of findings)
+        add("build-log", "warning", stage, `${artifact} (${cause}). ${evidence} ${action}`);
+    } catch {
+      add(
+        "build-log",
+        "error",
+        "log analysis",
+        "Cannot read the build log. Provide a readable regular file without a symlink.",
+      );
+    }
+  }
   const node = process.versions.node;
   const supported = Number.parseInt(node, 10) >= 24;
   add(
@@ -104,7 +138,7 @@ export function runDoctor(options: Options, io: ProgramIO): number {
         `Choose a Next.js app: ${apps.map((app) => `epsylon doctor --cwd ${app}`).join(" or ")}.`,
       );
     } else {
-      inspectProject(cwd, git, data, add);
+      saved = inspectProject(cwd, git, data, add);
     }
   } catch (error) {
     const reason =
@@ -117,6 +151,8 @@ export function runDoctor(options: Options, io: ProgramIO): number {
     if (!checks.some((check) => check.id === id))
       add(id, "skipped", "project analysis", "Resolve the project error and rerun epsylon doctor.");
   }
+  const report = readiness(checks, localEvidence(cwd, saved, options.buildResult), !!saved);
+  data.readiness = report;
   const errors = checks
     .filter((check) => check.status === "error")
     .map((check) => ({
@@ -131,8 +167,7 @@ export function runDoctor(options: Options, io: ProgramIO): number {
       ...(errors.length ? { errors } : {}),
     });
   } else {
-    for (const check of checks)
-      io.writeOut(`[${check.status}] ${check.id} (${check.operation}): ${check.message}\n`);
+    io.writeOut(describeReadiness(report, checks));
   }
   return errors.length ? EXIT_ERROR : EXIT_SUCCESS;
 }
@@ -143,13 +178,14 @@ function inspectProject(
   data: JsonObject,
   add: (id: string, status: Check["status"], operation: string, message: string) => void,
 ) {
-  const detected = buildManifest(cwd, "coolify", git);
+  const review = new SourceReview();
+  const detected = buildManifest(cwd, "coolify", git, review);
   const { tools, buildInputs } = detected;
-  let manifest: ManifestV1 = detected.manifest;
+  let saved: ManifestV1 | undefined;
   const path = join(cwd, MANIFEST_FILENAME);
   if (existsSync(path)) {
     try {
-      manifest = readManifestFile(path);
+      saved = readManifestFile(path);
     } catch {
       add(
         "manifest",
@@ -159,6 +195,7 @@ function inspectProject(
       );
     }
   }
+  const manifest = saved ?? detected.manifest;
   const root = detected.manifest.project.root;
   data.root = root;
   if (
@@ -220,13 +257,8 @@ function inspectProject(
     [install.summary, ...issues].join(" "),
   );
   for (const warning of install.vercelWarnings) add("vercel", "warning", "image build", warning);
-  if (tool.lockfile && tool.metadata.status === "unchecked")
-    add(
-      "lockfile-metadata",
-      "skipped",
-      "image install",
-      `Cannot verify resolutions statically. In a clean copy run ${tool.check} at the ${tool.root}.`,
-    );
+  if (install.skipped.length)
+    add("lockfile-metadata", "skipped", "image install", install.skipped.join(" "));
 
   const { config, findings } = inspectNextConfig(cwd);
   data.nextConfig = { file: config.file, findings };
@@ -236,7 +268,7 @@ function inspectProject(
     const status = state === "compatible" ? "pass" : state === "incompatible" ? "error" : "warning";
     const hint =
       safe && state === "missing"
-        ? " Preview with epsylon init --fix-next in the app directory."
+        ? " Preview with epsylon fix or epsylon init --fix-next in the app directory."
         : "";
     add("next-config", status, "image build", nextConfigMessage(config.file, finding) + hint);
   }
@@ -256,20 +288,65 @@ function inspectProject(
     add("build-inputs", "warning", "image build", message);
   if (!inputs.length) add("build-inputs", "pass", "image build", "No build inputs detected.");
   const risks = migrationRisks(cwd);
-  const access = databaseAccess(inputs, detected.databaseQueries, risks);
+  const routes = routeAccess(detected.databaseQueries, review.linked());
+  const access = databaseAccess(inputs, routes, risks);
   if (access.length) data.databaseAccess = access;
-  for (const finding of access) {
-    // Existing build-input and migration checks already render these locations.
-    if (["migration", "validation", "build-input"].includes(finding.phase)) continue;
+  for (const { phase, message } of routeMessages(routes))
+    add("database-access", phase === "runtime" ? "pass" : "warning", phase, message);
+
+  for (const dep of workspacePackages(cwd, tools)) {
+    if (dep.build) scanEnv(join(tools.dir, dep.dir), review, `${dep.dir}/`);
+  }
+  // An ORM datasource is evidence of a possible connection, not proof of a read.
+  const datasource = review.inputs
+    .get("DATABASE_URL")
+    ?.some((item) => item.reason === "Prisma datasource");
+  if (datasource)
+    for (const route of routes) {
+      if (
+        route.kind !== "query" ||
+        route.phase === "uncertain" ||
+        !review.prismaQueries.has(route.source)
+      )
+        continue;
+      review.add("DATABASE_URL", {
+        phase: route.phase === "runtime" ? "runtime" : "build",
+        requirement: "conditional",
+        source: route.source,
+        reason: "possible Prisma datasource use",
+      });
+    }
+  const environment = environmentInputs(review, manifest);
+  if (environment.length) data.environmentInputs = environment;
+  for (const item of environment) {
+    const paths = [...new Set(item.evidence.map((e) => e.source))].slice(0, 3);
+    const status =
+      item.delivery === "blocked" ||
+      (item.delivery === "private-runtime" &&
+        (item.phase === "build-only" || item.phase === "shared")) ||
+      (item.requirement === "required" && !item.settings?.required) ||
+      item.phase === "unknown"
+        ? "warning"
+        : "pass";
     add(
-      "database-access",
-      finding.phase === "runtime" ? "pass" : "warning",
-      finding.phase,
-      `${finding.source} (${finding.confidence}): ${finding.evidence}. ${finding.action}`,
+      "environment-input",
+      status,
+      item.phase,
+      `${item.name} (${item.requirement}, ${item.delivery}, ${paths.join(", ") || "epsylon.yaml"}). ${item.action}`,
+    );
+  }
+  if (review.dynamic.size) {
+    data.dynamicEnvironment = [...review.dynamic].sort();
+    add(
+      "environment-input",
+      "warning",
+      "unknown",
+      `Dynamic environment access at ${[...review.dynamic].sort().join(", ")}. Trace keys manually. No names or values inferred.`,
     );
   }
   if (risks.length) data.migrationRisks = risks;
   for (const risk of risks) add("migrations", "error", "plan", migrationMessage(risk));
   if (!risks.length)
     add("migrations", "pass", "plan", "No migration risks detected in install or build scripts.");
+  return saved;
 }
