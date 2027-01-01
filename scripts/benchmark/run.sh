@@ -3,13 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 usage() {
-  echo 'Usage: bash scripts/benchmark/run.sh --allow-public-builds NEW_OUTPUT_DIRECTORY [--fixes [owner/repo] | --conditional | --postgres [owner/repo] | --comparison REVIEWED_IXARTZ_LOCK | --matrix REVIEWED_IXARTZ_LOCK [owner/repo] | --artifacts]' >&2
+  echo 'Usage: bash scripts/benchmark/run.sh --allow-public-builds NEW_OUTPUT_DIRECTORY [--fixes [owner/repo] | --conditional | --postgres [owner/repo] | --comparison REVIEWED_IXARTZ_LOCK | --matrix REVIEWED_IXARTZ_LOCK [owner/repo] | --artifacts | --artifact-builds]' >&2
   exit 2
 }
 [[ ${1:-} == --allow-public-builds && -n ${2:-} ]] || usage
 case ${3:-} in
   "") [[ $# -eq 2 ]] || usage ;;
-  --conditional|--artifacts) [[ $# -eq 3 ]] || usage ;;
+  --conditional|--artifacts|--artifact-builds) [[ $# -eq 3 ]] || usage ;;
   --fixes) [[ $# -le 4 ]] || usage ;;
   --matrix) [[ $# -ge 4 && $# -le 5 && -f ${4:-} ]] || usage ;;
   --comparison) [[ $# -eq 4 && -f ${4:-} ]] || usage ;;

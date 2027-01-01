@@ -145,7 +145,16 @@ export function imageRecipe(manifest: ManifestV1): PackageManagerRecipe {
     : { ...recipe, build: `pnpm --filter '{./${manifest.project.root}}...' run build` };
 }
 
-export function generateDockerfile(manifest: ManifestV1): string {
+// Only the opt-in local build passes this variant to BuildKit on stdin.
+// The value lives in a secret mount for the duration of a RUN, never an ARG or ENV.
+export function generateDockerfile(manifest: ManifestV1, artifactProxy = false): string {
+  const checkNode = artifactProxy
+    ? `RUN node -e "const [major,minor]=process.versions.node.split('.').map(Number); if (!(major>=24 || major===22 && minor>=21)) throw Error('Unsupported Node version for artifact proxy')"\n`
+    : "";
+  const run = (command: string, extra = "") =>
+    artifactProxy
+      ? `RUN --mount=type=secret,id=EPSYLON_ARTIFACT_PROXY,env=HTTPS_PROXY,required=true ${extra}export HTTP_PROXY="$HTTPS_PROXY" http_proxy="$HTTPS_PROXY" https_proxy="$HTTPS_PROXY"${command.startsWith("apk ") ? "" : " NODE_USE_ENV_PROXY=1"} && ${command}`
+      : `RUN ${extra}${command}`;
   const { stack } = manifest;
   const recipe = imageRecipe(manifest);
   const workspace = manifest.project.root !== ".";
@@ -160,7 +169,10 @@ export function generateDockerfile(manifest: ManifestV1): string {
       : `# next@${stack.nextVersion}`;
   // One COPY per entry: a file and a directory then land at the same path.
   const installFiles = (stack.installFiles ?? []).map((file) => `COPY ${file} ./${file}`);
-  const tool = recipe.toolLines.length === 0 ? "" : `${recipe.toolLines.join("\n")}\n`;
+  const tool =
+    recipe.toolLines.length === 0
+      ? ""
+      : `${recipe.toolLines.map((line) => (line.startsWith("RUN ") ? run(line.slice(4)) : line)).join("\n")}\n`;
   const buildArgs = buildTimeVariables(manifest);
   const privateNames = buildSecretNames(manifest);
   const mounts = privateNames
@@ -177,7 +189,7 @@ export function generateDockerfile(manifest: ManifestV1): string {
     : `FROM base AS builder\n${tool}COPY --from=deps /app/node_modules ./node_modules\n${copy}`;
   const generate = workspace
     ? (stack.prismaGenerators ?? [])
-        .map((dir) => `RUN pnpm --dir ./${dir} exec prisma generate\n`)
+        .map((dir) => `${run(`pnpm --dir ./${dir} exec prisma generate`)}\n`)
         .join("")
     : "";
   const command =
@@ -205,17 +217,17 @@ CMD ${JSON.stringify(command)}
 ${version}
 # packageManager: ${packageManagerLabel(stack)}
 FROM ${nodeImage(stack)} AS base
-RUN apk add --no-cache libc6-compat
+${checkNode}${run("apk add --no-cache libc6-compat")}
 WORKDIR /app
 
 FROM base AS deps
 ${tool}${dependencies}
-RUN ${recipe.install}
+${run(recipe.install)}
 ${generate}${migrator}
 ${builder}
 RUN mkdir -p ${prefix}public
 ENV NEXT_TELEMETRY_DISABLED=1
-${args}${mounts ? "ARG EPSYLON_BUILD_ID\n" : ""}RUN ${mounts}${recipe.build}
+${args}${mounts ? "ARG EPSYLON_BUILD_ID\n" : ""}${run(recipe.build, mounts)}
 
 FROM base AS runner
 ENV NODE_ENV=production

@@ -394,7 +394,10 @@ if (
   ]).trim() !== builder
 )
   throw Error("Expected an isolated BuildKit network");
-if (fixes) {
+if (profile === "--artifact-builds") {
+  const { cliDownloads } = await import("./cli-downloads.mjs");
+  cliDownloads({ apps, work, out, proxy, builder, env, checkout, run });
+} else if (fixes) {
   const samples = apps.filter(
     (app) => followUpRepos.includes(app.repo) && (!selected || app.repo === selected),
   );

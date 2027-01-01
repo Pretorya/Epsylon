@@ -1,9 +1,12 @@
+import { lstatSync } from "node:fs";
 import type { Command } from "commander";
+import type { artifactDiagnostics } from "../detectors/artifact-log.js";
 import type { ProgramIO } from "../io.js";
 import { BuildError, Docker, type DockerRun, runDocker } from "../local/docker.js";
 import { contextStamp } from "../local/evidence.js";
 import { prepareBuild } from "../local/plan.js";
 import { type Stage, smokeTest } from "../local/smoke.js";
+import { DEFAULT_NODE_MAJOR } from "../manifest/schema.js";
 import { EXIT_ERROR, EXIT_SUCCESS, type JsonError, writeJsonEnvelope } from "../output/json.js";
 import { DEFAULT_WAIT_TIMEOUT_SECONDS, parseTimeout } from "./deploy-wait.js";
 import { probeSettings } from "./probe.js";
@@ -14,6 +17,7 @@ interface BuildOptions {
   json?: boolean;
   envFile?: string;
   smoke?: boolean;
+  artifactProxy?: boolean;
   probePath?: string;
   expectStatus?: string;
   timeout?: string;
@@ -26,6 +30,10 @@ export function registerBuild(program: Command, io: ProgramIO) {
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "application directory containing epsylon.yaml", process.cwd())
     .option("--env-file <path>", "read declared inputs from a private dotenv file")
+    .option(
+      "--artifact-proxy",
+      "use EPSYLON_ARTIFACT_PROXY for dependency and build steps (BuildKit, Node 22.21+ or 24+)",
+    )
     .option("--smoke", "run the image with disposable services, then remove the test resources")
     .option("--probe-path <path>", "with --smoke, GET this path (default: /)")
     .option(
@@ -41,6 +49,24 @@ export function registerBuild(program: Command, io: ProgramIO) {
     });
 }
 
+const proxyScope =
+  "Use BuildKit secret environment mounts during dependency setup, install, generation and build. Requires Node 22.21+ on 22.x or Node 24+, and a reachable, trusted HTTP(S) proxy without credentials. Runtime and base-image pulls are unchanged.";
+
+function approvedProxy(raw: string | undefined) {
+  if (raw && /^https?:\/\/[^\s/?#@\\]+\/?$/.test(raw)) {
+    try {
+      const url = new URL(raw);
+      if (url.hostname && !url.username && !url.password) return url.origin;
+    } catch {
+      /* Do not expose a URL or parser error. */
+    }
+  }
+  throw new BuildError(
+    "INPUT_INVALID",
+    `Set EPSYLON_ARTIFACT_PROXY to a proxy origin with no path, query or credentials. ${proxyScope}`,
+  );
+}
+
 export async function runBuild(
   options: BuildOptions,
   io: ProgramIO,
@@ -54,7 +80,8 @@ export async function runBuild(
   const signal = deps.signal
     ? AbortSignal.any([controller.signal, deps.signal])
     : controller.signal;
-  const docker = new Docker(deps.run ?? runDocker, signal, env);
+  let docker: Docker | undefined;
+  let diagnostics: ReturnType<typeof artifactDiagnostics> = [];
   const errors: JsonError[] = [];
   let stage: Stage = "plan";
   let image: { id: string; tag: string } | null = null;
@@ -81,6 +108,29 @@ export async function runBuild(
       cancel();
     }, timeout * 1000);
     const plan = prepareBuild(options.cwd ?? process.cwd(), smoke, env, options.envFile);
+    if (options.artifactProxy) {
+      if (lstatSync(`${plan.dockerfile}.dockerignore`, { throwIfNoEntry: false }))
+        throw new BuildError(
+          "INPUT_INVALID",
+          "Review the Dockerfile-specific ignore file. The artifact proxy requires the root .dockerignore rules.",
+        );
+      const version = plan.manifest.stack.nodeVersion ?? String(DEFAULT_NODE_MAJOR);
+      const [major, minor] = version.split(".").map(Number);
+      if (!major || !(major >= 24 || (major === 22 && (minor === undefined || minor >= 21))))
+        throw new BuildError("INPUT_INVALID", proxyScope);
+      if (
+        plan.manifest.environment.variables.some((v) =>
+          /^(?:(?:https?|no|all)_proxy|NODE_USE_ENV_PROXY|EPSYLON_ARTIFACT_PROXY)$/i.test(v.name),
+        )
+      )
+        throw new BuildError(
+          "INPUT_INVALID",
+          "Remove conflicting proxy declarations from environment.variables before enabling the build proxy.",
+        );
+    }
+    const proxy = options.artifactProxy ? approvedProxy(env.EPSYLON_ARTIFACT_PROXY) : undefined;
+    if (proxy && !options.json) io.writeOut(`${proxyScope}\n`);
+    docker = new Docker(deps.run ?? runDocker, signal, env, proxy);
     if (options.json) stamp = contextStamp(plan.context, plan.manifest.project.root);
     stage = "docker";
     await docker.check();
@@ -93,6 +143,7 @@ export async function runBuild(
       probe = { ...settings, status };
     }
   } catch (error) {
+    if (error instanceof BuildError) diagnostics = error.diagnostics;
     if (signal.aborted)
       errors.push({
         code: timedOut ? "TIMEOUT" : "CANCELLED",
@@ -115,7 +166,7 @@ export async function runBuild(
       });
   } finally {
     clearTimeout(timer);
-    cleanup = await docker.cleanup(!smoke && !errors.length);
+    if (docker) cleanup = await docker.cleanup(!smoke && !errors.length);
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
   }
@@ -140,6 +191,8 @@ export async function runBuild(
         remove,
         cleanupFailures: cleanup,
         contextStamp: stamp,
+        ...(options.artifactProxy ? { artifactProxy: { enabled: true, scope: proxyScope } } : {}),
+        ...(diagnostics.length ? { artifactDiagnostics: diagnostics } : {}),
       },
       errors,
     });

@@ -62,6 +62,9 @@ Voir [comment lire le rapport](docs/deploy.fr.md#diagnostic-local).
 Dans la 0.9 en développement, utilisez `epsylon doctor --build-log ./build.log`
 pour [diagnostiquer les téléchargements de SWC et de Prisma](docs/deploy.fr.md#téléchargements-de-swc-et-de-prisma-en-réseau-restreint)
 à partir d’un journal local privé.
+Utilisez [`epsylon fix --lockfile`](docs/deploy.fr.md#réparation-du-lockfile-npm)
+pour un lockfile npm obsolète dans une application autonome. En réseau
+restreint, vérifiez les [prérequis de `--artifact-proxy`](docs/deploy.fr.md#proxy-de-téléchargement-autorisé).
 
 Lancez `epsylon fix` depuis le dossier de
 l’application. [Examinez les changements](docs/deploy.fr.md#mode-standalone-de-nextjs)

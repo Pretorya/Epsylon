@@ -56,6 +56,9 @@ checks alone return 0. See [how to read the report](docs/deploy.md#local-diagnos
 In the 0.9 development version, use `epsylon doctor --build-log ./build.log`
 to [diagnose SWC and Prisma downloads](docs/deploy.md#restricted-swc-and-prisma-downloads)
 from a private local log.
+Use [`epsylon fix --lockfile`](docs/deploy.md#reviewed-npm-lockfile-repair)
+for a stale standalone npm lock. For restricted local builds, review the
+[`--artifact-proxy` prerequisites](docs/deploy.md#approved-artifact-proxy).
 
 Run `epsylon fix` in the app directory.
 [Review the masked diff](docs/deploy.md#nextjs-standalone-output) before

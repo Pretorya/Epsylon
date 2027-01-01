@@ -213,6 +213,37 @@ vérifications TLS et d’intégrité. Fournissez les identifiants via les
 la seule commande concernée. Excluez-les des arguments Dockerfile, des
 variables persistantes, des couches d’image, des caches et des journaux.
 
+### Proxy de téléchargement autorisé
+
+Pour un build local, vérifiez que le moteur de build peut joindre le proxy
+HTTP(S) approuvé et récupérer les images de base. Utilisez BuildKit avec
+montage des secrets en variables d’environnement et une image compatible
+avec le [proxy de Node](https://nodejs.org/api/cli.html#node_use_env_proxy1)
+(22.21 ou plus sur la branche 22, ou 24 et plus, hors 23). Remplacez
+l’adresse de cet exemple par celle de votre proxy.
+
+```sh
+EPSYLON_ARTIFACT_PROXY=http://proxy.example.org:3128 epsylon build --artifact-proxy
+```
+
+Cette option lit uniquement l’environnement du processus. Les identifiants,
+chemins, paramètres d’URL et déclarations de proxy dans `environment.variables`
+sont refusés. Transférez les règles spécifiques au Dockerfile dans le
+`.dockerignore` racine avant de retirer le fichier spécifique. Après
+vérification du plan, Epsylon transmet la recette sur l’entrée standard
+sans réutiliser les couches. Un secret BuildKit fournit le proxy aux étapes
+de préparation, d’installation, de génération Prisma et de compilation.
+Les étapes Node activent `NODE_USE_ENV_PROXY=1`. Vérifiez les scripts et
+le proxy avant utilisation. Les scripts peuvent lire l’adresse, et certains
+outils ignorent ces variables. Limitez les sorties au niveau du réseau.
+
+Les scripts, fichiers générés, téléchargements des images de base,
+conteneurs en exécution et builds distants restent inchangés. Sans cette
+option, Docker conserve son comportement réseau habituel. Les contrôles
+TLS et d’intégrité restent actifs. En cas d’échec, consultez
+`data.artifactDiagnostics`. Une bibliothèque native absente exige toujours
+une image ou une cible compatible. Voir [l’essai isolé](spikes/repair-downloads-0.9.md).
+
 ### Moteurs Prisma et Docker
 
 Si Prisma est détecté, `doctor --json` fournit `data.prisma.images` et
@@ -542,6 +573,42 @@ la commande `repair` proposée à la racine d’installation dans une copie prop
 avec le gestionnaire sélectionné. Relisez le diff, puis vérifiez-le avec
 `npm ci --ignore-scripts` ou `pnpm install --frozen-lockfile --ignore-scripts`.
 Dans le benchmark, cette mise à jour compte comme une adaptation manuelle.
+
+### Réparation du lockfile npm
+
+Pour une application Next.js autonome, commencez hors ligne. Vérifiez la
+racine sélectionnée, l’origine de la version npm, la commande `npm ci` et
+la dépendance directe incompatible. Préchargez une image Docker locale
+de confiance `node:<version-sélectionnée>-alpine`. Pour choisir une autre
+image par tag ou empreinte, définissez `EPSYLON_NPM_IMAGE` pour les deux
+commandes en ligne. Elle doit fournir les versions Node et npm sélectionnées
+et un utilisateur `node`. Si la version npm est libre, contrôlez la version
+embarquée dans `npmVersion`. La commande ne télécharge aucune image.
+
+```sh
+epsylon fix --lockfile
+epsylon fix --lockfile --resolve --allow-network
+# Examinez le diff complet puis remplacez PREVIEW_ID par l’identifiant obtenu.
+epsylon fix --lockfile --apply PREVIEW_ID --allow-network
+epsylon fix --lockfile
+```
+
+Seul `package-lock.json` v2/v3 du registre public avec des dépendances
+semver est pris en charge. Conservez les lockfiles concurrents et confirmez
+le gestionnaire de référence. Si npm est confirmé pour une application
+autonome, examinez une copie isolée du manifeste et du lockfile npm.
+Les workspaces, shrinkwrap, pnpm, Yarn, Bun, sources privées, fichiers
+`.npmrc` du projet, correctifs locaux et liens demandent une revue manuelle.
+
+La résolution exécute `npm install --package-lock-only --ignore-scripts`
+dans un conteneur jetable avec accès au registre. Vérifiez chaque entrée
+modifiée, y compris les dépendances facultatives et transitives. Arrêtez-vous
+ici pour refuser. L’application répète la résolution, contrôle l’identifiant
+puis exécute `npm ci --ignore-scripts` dans un autre conteneur propre avant
+de remplacer le seul lockfile. Un identifiant périmé ou un échec de
+vérification préserve l’original. Suspendez les éditions pendant l’application.
+Attendez `verified: true` puis `unchanged`. Vérifiez séparément les scripts
+avant le build normal. La recette générée conserve `npm ci`.
 
 ### Versions de l'image
 

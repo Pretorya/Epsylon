@@ -1,6 +1,6 @@
 # ADR-0018 Local image and isolated smoke test
 
-**Status** Accepted for #271 and #272
+**Status** Accepted for #271, #272 and #288
 
 ## Context
 
@@ -27,6 +27,18 @@ Register each resource before issuing a creation command. On cancellation,
 timeout or failure, use independent bounded Docker calls to find owned resources
 and remove them in reverse order. Report incomplete cleanup alongside any
 primary failure. Leave shared Docker caches and base images alone.
+
+### Approved download proxy
+
+After plan validation, `build --artifact-proxy` streams an in-memory
+variant of the same recipe to BuildKit. Use a required secret environment
+mount for each dependency, generation and build command. Accept a trusted
+credential-free proxy origin only. Reject incompatible Node versions and
+conflicting environment declarations. Disable layer reuse for this build
+because the proxy policy can change without invalidating the secret mount.
+Never persist this choice or forward it to smoke containers. Return scope
+in `data.artifactProxy` and classified failures in `data.artifactDiagnostics`.
+Never retry by changing network policy.
 
 ## Consequences
 

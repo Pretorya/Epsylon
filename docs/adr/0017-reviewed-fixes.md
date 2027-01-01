@@ -5,7 +5,7 @@
 | **Status** | Accepted |
 | **Date** | 2026-12-30 |
 | **Amends** | [ADR-0016](./0016-next-config-edits.md) |
-| **Issues** | #261, #262, #263, #264, #265, #285, #287 |
+| **Issues** | #261, #262, #263, #264, #265, #285, #286, #287 |
 
 ## Context
 
@@ -49,7 +49,24 @@ remains a runtime check.
 A `fix` preview also reports offline install evidence in `data.toolchain`
 and `data.installWarnings`. This advice is independent of the Next.js edit.
 A lockfile refresh always requires separate manual review and verification
-in a clean install. It never forms part of the approval.
+in a clean install. It has a separate approval from any other fix.
+
+### Standalone npm repair
+
+`fix --lockfile` is offline. Only `--resolve --allow-network` can propose
+an edit. Limit it to a confirmed stale public npm v2 or v3 lock at an
+unambiguous standalone root. Pass the manifest and lock over stdin to
+a local disposable container with scripts disabled. The operator supplies
+a trusted image with the selected tools. Reject unexpected files or edits.
+Show changed package entries, including nested and optional packages.
+Refuse credentials, linked inputs and private sources before review.
+
+With `--apply ID --allow-network`, reproduce the exact candidate and npm
+version. Bind the ID to inputs, mode, app path and image selection. Verify
+with a separate clean `npm ci --ignore-scripts` before the final recheck
+and rename. Report `npmVersion` and `verified` with the proposal. Failures
+use `FIX_NETWORK_REQUIRED`, `FIX_NPM_IMAGE`, `FIX_RESOLUTION_FAILED` or
+`FIX_INSTALL_FAILED` in addition to the general approval errors below.
 
 ### Migration hook approval
 
