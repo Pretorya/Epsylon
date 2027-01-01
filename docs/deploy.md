@@ -6,10 +6,11 @@ This guide is the path from a Next.js repository to an HTTPS application on
 Coolify. For Dokploy, see [deploy-dokploy.md](deploy-dokploy.md). It does not certify GDPR compliance. `check` reports technical gaps
 only.
 
-Install:
+Install [Epsylon 0.9.0](release/0.9.0.md) with Node.js 24 or later.
 
 ```bash
-npm install -g epsylon
+npm install -g epsylon@0.9.0
+epsylon --version
 epsylon --help
 ```
 
@@ -19,7 +20,7 @@ From this repository, `pnpm install && pnpm build` then `node dist/cli.js`, or
 For 0.5 through 0.8 projects, see the
 [0.9 upgrade steps and compatibility matrix](release/upgrade-0.9.md).
 
-The [0.8 rehearsal](dogfood/0.8-runbook.md) uses a Prisma route that
+The [0.9 rehearsal](dogfood/0.9-runbook.md) uses a Prisma route that
 requires 42 rows at the expected revision. If a migration fails, check its
 history and the deployment ID first. The previous application can still
 return HTTP 200. Running a probe does not trigger a deployment.
@@ -108,7 +109,7 @@ CommonJS. This keeps shared files in the image and places the server at
 `.next/standalone/apps/web/server.js`. An environment variable or
 `process.cwd()` alone cannot establish that root during static analysis.
 
-In the 0.9 development version, select the same app at each step. Omit
+Select the same app at each step. Omit
 `--cwd apps/web` when running inside the app. Save your changes and stop
 other writers before applying. Replace `PREVIEW_ID` with the ID from the
 diff you reviewed.
@@ -334,12 +335,24 @@ rows at runtime and test the same offline image with and without a secret.
 
 ## Order
 
+For a new app, review `doctor` warnings and `fix` proposals before
+continuing. Approve edits separately. For an existing project, start
+with `epsylon init --update --dry-run` and preserve your saved IDs.
+
 ```bash
+epsylon doctor
+epsylon fix
 epsylon init
+epsylon fix --build-inputs
+epsylon fix --migrations
 epsylon plan
 epsylon check
-# commit and push .epsylon/ before deploy
-epsylon deploy
+# Optional with local Docker and test inputs
+epsylon build --smoke
+# Review, commit and push generated files before deploying.
+epsylon deploy --dry-run
+# Review the proposed changes on Coolify.
+epsylon deploy --wait
 ```
 
 | Command | Result |
@@ -355,7 +368,7 @@ Every command accepts `--json` (one JSON object on stdout, no human prose) and
 
 For Dokploy, `target.dokploy.serverId: null` selects local deployment on a
 self-hosted instance that allows it. A quoted ID such as `"srv_eu_1"` selects
-an existing active deployment server in Epsylon 0.8. Set it before
+an existing active deployment server. Set it before
 `deploy --dry-run` on Dokploy Cloud or a remote-only instance.
 The app, database and migration worker must share one server and environment.
 If placement differs, restore the original selection before retrying. See
@@ -930,7 +943,7 @@ history, configuration and a lockfile including the CLI. Keep credentials
 out of command arguments. Leave the field absent or set it to `null` to skip
 migrations. Explicit `null` survives detection.
 
-In the 0.9 development version, save your work and review a separate
+Save your work and review a separate
 `package.json` proposal after `init`. Use the same app directory throughout.
 
 ```sh

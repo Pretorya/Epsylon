@@ -38,6 +38,8 @@ réglages. L’état de pause est enregistré chez l’hébergeur.
 epsylon doctor --json
 epsylon fix --json
 epsylon fix --migrations --json
+epsylon fix --build-inputs --json
+epsylon fix --lockfile --json
 epsylon init --update --dry-run --json
 # Vérifiez les changements et les entrées conservées avant toute écriture.
 epsylon init --update --json
@@ -48,7 +50,7 @@ epsylon status --json
 ```
 
 1. Consultez le [diagnostic de préparation](../deploy.fr.md#préparation-au-déploiement)
-   et les deux aperçus de correction. Seul `--apply` avec l’identifiant
+   et les aperçus de correction. Seul `--apply` avec l’identifiant
    correspondant autorise une modification des sources. Vérifiez le service
    de migration et l’historique SQL avant de séparer une migration d’un
    script d’installation ou de compilation.
@@ -67,6 +69,19 @@ epsylon status --json
 4. Après le déploiement, utilisez `epsylon status --probe --probe-path /api/health --expect-status 204`
    uniquement si la route doit renvoyer 204. Une ancienne version peut encore
    répondre. Vérifiez séparément la révision déployée et la base.
+
+## Options à examiner séparément
+
+- Vérifiez chaque secret avec `epsylon fix --build-input NOM`. Seule
+  l’option `--apply` avec l’identifiant relu active cet accès dans le manifeste.
+  Fournissez la valeur en privé à chaque build qui l’exige.
+- La [réparation du lockfile npm](../deploy.fr.md#réparation-du-lockfile-npm)
+  exige `--resolve --allow-network`, puis `--apply ID --allow-network`.
+  Préchargez l’image Docker de confiance. Les workspaces et les lockfiles
+  concurrents restent à traiter manuellement.
+- Pour SWC et Prisma, examinez le [proxy autorisé](../deploy.fr.md#proxy-de-téléchargement-autorisé)
+  avant de lancer `build --artifact-proxy`. Cette option ne modifie pas
+  le réseau des builds distants.
 
 ## Vérification et limites
 

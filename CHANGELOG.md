@@ -2,6 +2,26 @@
 
 All notable changes to the published npm package are documented here.
 
+## [0.9.0]
+
+Review changes before editing the app and test the planned image locally
+before deploying it. See the [release notes](docs/release/0.9.0.md) and
+the upgrade guides in [English](docs/release/upgrade-0.9.md) and
+[French](docs/release/upgrade-0.9.fr.md).
+
+### Added
+
+- `epsylon fix` previews a single Next.js configuration edit, including supported BotID and Fumadocs wrappers. Apply the reviewed ID in the same checkout. Stale proposals are rejected (#261–#263).
+- Review private build access one variable at a time with `fix --build-inputs` and `fix --build-input NAME`. Use `fix --migrations` to move supported migration hooks into a separate job while retaining client generation and reviewed conditional behavior (#265, #285, #287).
+- `fix --lockfile` diagnoses conflicts offline. Standalone public npm projects can explicitly allow network access to review a repair and verify a clean frozen install before replacement (#264, #286).
+- `epsylon build` builds the planned runner with local Docker. Add `--smoke` for an isolated HTTP probe with disposable PostgreSQL when managed. Use `--artifact-proxy` for an approved dependency proxy during a local build (#271, #272, #288).
+- `doctor` reports deployment readiness, distinguishes build and runtime inputs, and identifies possible database access during prerendering. Use `--build-result` for local evidence or `--build-log` to diagnose SWC and Prisma failures (#267–#269, #273).
+
+### Upgrade considerations
+
+- Keep your schema v1 manifest and saved host IDs. Review `init --update --dry-run` and regenerate the plan. Unresolved database mutations can block planning. Standalone output remains required (#266, #274).
+- The [ten-app comparison](docs/spikes/public-apps-0.9.md) reached eight configured builds and six verified PostgreSQL runs. The untouched, assisted and HTTP targets were missed. The [live rehearsal](docs/dogfood/0.9-runbook.md) covered four deployment paths and two S3 restores (#270, #275, #276).
+
 ## [0.8.0] - 2026-12-29
 
 Read the [release notes](docs/release/0.8.0.md) and the
@@ -209,6 +229,7 @@ First usable release for migrating a Vercel-style Next.js app to Coolify on sove
 - Normalize duplicated `EPSYLON_GIT_REPOSITORY` values.
 - Send GitHub `owner/repo` slug to Coolify to avoid doubled clone URLs.
 
+[0.9.0]: docs/release/0.9.0.md
 [0.8.0]: docs/release/0.8.0.md
 [0.7.0]: docs/release/0.7.0.md
 [0.6.0]: docs/release/0.6.0.md

@@ -36,6 +36,8 @@ paused with the same IDs and settings. The pause lives on the host.
 epsylon doctor --json
 epsylon fix --json
 epsylon fix --migrations --json
+epsylon fix --build-inputs --json
+epsylon fix --lockfile --json
 epsylon init --update --dry-run --json
 # Review changes and kept entries before writing.
 epsylon init --update --json
@@ -46,7 +48,7 @@ epsylon status --json
 ```
 
 1. Review the [local readiness report](../deploy.md#deployment-readiness)
-   and the two fix previews. Only an explicit `--apply` with a matching
+   and the fix previews. Only an explicit `--apply` with a matching
    preview ID authorizes a source edit. Check the migration job and SQL
    history before separating any install or build hook.
 2. Compare the database major, generator paths, migration command, input
@@ -63,6 +65,19 @@ epsylon status --json
 4. After rollout, use `epsylon status --probe --probe-path /api/health --expect-status 204`
    only if the endpoint should return 204. A previous version can still
    serve the route. Verify the deployed revision and database separately.
+
+## Options to review separately
+
+- Review each secret with `epsylon fix --build-input NAME`. Only `--apply`
+  with the reviewed ID enables that access in the manifest. Supply the
+  value privately for every build that requires it.
+- [npm lock repair](../deploy.md#reviewed-npm-lockfile-repair) requires
+  `--resolve --allow-network` followed by `--apply ID --allow-network`.
+  Preload a trusted Docker image. Workspaces and competing locks require
+  manual review.
+- For SWC and Prisma, review the [approved proxy](../deploy.md#approved-artifact-proxy)
+  before running `build --artifact-proxy`. The option leaves remote build
+  networking unchanged.
 
 ## Verification and limits
 

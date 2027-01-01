@@ -8,8 +8,8 @@ technical GDPR checks along the way. Deploy locally with self-hosted
 Dokploy or select an [existing server](docs/deploy-dokploy.md#server-selection)
 on self-hosted Dokploy or Dokploy Cloud.
 
-Install [Epsylon 0.8.0](docs/release/0.8.0.md) with
-`npm install -g epsylon@0.8.0` on Node.js 24 or later.
+Install [Epsylon 0.9.0](docs/release/0.9.0.md) with
+`npm install -g epsylon@0.9.0` on Node.js 24 or later.
 Run `epsylon doctor` before generating files and
 `epsylon deploy --dry-run` to preview changes using authenticated reads.
 See the [Coolify guide](docs/deploy.md) ([français](docs/deploy.fr.md))
@@ -26,7 +26,7 @@ To run `check` on every pull request, copy the workflow in
 | Command          | What it does                                                                             |
 | ---------------- | ---------------------------------------------------------------------------------------- |
 | `epsylon doctor` | Checks local tools and project compatibility without writing files                       |
-| `epsylon fix`    | Review and apply Next.js changes or migration hook splits (0.9 development version)      |
+| `epsylon fix`    | Review Next.js settings, migration hooks, private build inputs and npm lock repairs      |
 | `epsylon init`   | Analyses your repository and writes `epsylon.yaml`                                       |
 | `epsylon plan`   | Generates a `Dockerfile`, a `docker-compose.yml` and a migration runbook                 |
 | `epsylon check`  | Runs technical compliance checks (hosting region, secrets, TLS, backups…)                |
@@ -53,7 +53,7 @@ Run `epsylon doctor` before `init` or `epsylon doctor --cwd apps/web --json`
 from a workspace. Exit 1 means a blocking error. Warnings and skipped
 checks alone return 0. See [how to read the report](docs/deploy.md#local-diagnostics).
 
-In the 0.9 development version, use `epsylon doctor --build-log ./build.log`
+Use `epsylon doctor --build-log ./build.log`
 to [diagnose SWC and Prisma downloads](docs/deploy.md#restricted-swc-and-prisma-downloads)
 from a private local log.
 Use [`epsylon fix --lockfile`](docs/deploy.md#reviewed-npm-lockfile-repair)
@@ -66,14 +66,32 @@ running `epsylon fix --apply PREVIEW_ID` there. Only the selected Next.js
 config can change in this mode. After `init`, review a separate
 [`epsylon fix --migrations` proposal](docs/deploy.md#schema-migrations)
 for the job and build scripts. Use [`epsylon fix --build-inputs`](docs/deploy.md#server-variables-during-the-build)
-to review private build access one name at a time. On 0.8 use `epsylon init --fix-next` for both steps.
+to review private build access one name at a time.
+The earlier `epsylon init --fix-next` command remains available for Next.js settings.
 
 When upgrading, keep your saved service IDs and review
 `epsylon init --update --dry-run`. A migration hidden in an install or
 build script can now stop `plan`. Follow the [upgrade steps](docs/release/upgrade-0.9.md)
 before deploying.
 
-With 0.8, choose a public route that reads the database and fails when
+## Test before deploying
+
+After `epsylon init` and `epsylon plan`, review the scripts and supply
+test inputs only. With local Docker, adapt the probe to a public route
+in your app. Save the result outside the checkout for `doctor` to read.
+
+```sh
+result=$(mktemp)
+epsylon build --smoke --probe-path /api/health --expect-status 200 --json > "$result"
+epsylon doctor --build-result "$result" --json
+```
+
+With managed PostgreSQL the test starts an empty database and runs the
+planned migration job. Unset external connection variables before testing.
+The CLI removes test resources afterward. An HTTP success alone cannot
+verify the data or the remote deployment.
+
+For the remote deployment, choose a public route that reads the database and fails when
 expected data is missing. Adapt this optional check to your application.
 Requiring HTTP 200 rejects a redirect to a sign-in page.
 
