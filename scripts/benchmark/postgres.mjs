@@ -363,6 +363,28 @@ export function postgresRun({ app, root, result, tag, values, run, env }) {
     stage = "migration";
     const db = { [profile.url]: url };
     if (app.repo === "spliit-app/spliit") db.POSTGRES_URL_NON_POOLING = url;
+    if (result.conditional) {
+      // Exercise the wrapper directly. Deployment Compose refuses an empty URL.
+      const skip = launch(worker, `${tag}-migrate`, {}, false);
+      if (!migrationSkipped(skip)) throw Error();
+      check(["rm", "-v", worker]);
+      record.skippedWithoutUrl = true;
+      // The unprivileged user cannot create the migration schema in this control.
+      sql("REVOKE CREATE ON DATABASE bench FROM PUBLIC; ALTER DATABASE bench OWNER TO postgres;");
+      try {
+        launch(worker, `${tag}-migrate`, { [profile.url]: url }, false);
+      } catch {
+        if (
+          check(["inspect", "-f", "{{.State.ExitCode}}", worker]) === "1" &&
+          sql("SELECT to_regclass('drizzle.__drizzle_migrations') IS NULL;") === "t"
+        )
+          record.failedWithoutPermission = true;
+      }
+      if (!record.failedWithoutPermission) throw Error();
+      record.errors = [];
+      check(["rm", "-v", worker]);
+      sql("ALTER DATABASE bench OWNER TO bench;");
+    }
     const migration = launch(worker, `${tag}-migrate`, db, false);
     if (migrationSkipped(migration)) throw Error();
     const count = sql(
@@ -372,6 +394,17 @@ export function postgresRun({ app, root, result, tag, values, run, env }) {
     );
     record.migrations = /^\d+$/.test(count) ? Number(count) : null;
     if (record.migrations !== profile.count) throw Error();
+    if (result.conditional) {
+      const expected = createHash("sha256")
+        .update(readFileSync(join(root, profile.history, "0000_initial.sql")))
+        .digest("hex");
+      if (
+        sql("SELECT hash || ':' || created_at FROM drizzle.__drizzle_migrations;") !==
+        `${expected}:1710000000000`
+      )
+        throw Error();
+      record.exactHistory = true;
+    }
     sql("SELECT pg_stat_statements_reset();");
     stage = "startup";
     launch(web, tag, { ...values, ...db }, true);

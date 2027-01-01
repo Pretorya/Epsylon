@@ -3,13 +3,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 usage() {
-  echo 'Usage: bash scripts/benchmark/run.sh --allow-public-builds NEW_OUTPUT_DIRECTORY [--postgres [owner/repo] | --comparison REVIEWED_IXARTZ_LOCK | --artifacts]' >&2
+  echo 'Usage: bash scripts/benchmark/run.sh --allow-public-builds NEW_OUTPUT_DIRECTORY [--fixes [owner/repo] | --conditional | --postgres [owner/repo] | --comparison REVIEWED_IXARTZ_LOCK | --matrix REVIEWED_IXARTZ_LOCK [owner/repo] | --artifacts]' >&2
   exit 2
 }
 [[ ${1:-} == --allow-public-builds && -n ${2:-} ]] || usage
 case ${3:-} in
   "") [[ $# -eq 2 ]] || usage ;;
-  --artifacts) [[ $# -eq 3 ]] || usage ;;
+  --conditional|--artifacts) [[ $# -eq 3 ]] || usage ;;
+  --fixes) [[ $# -le 4 ]] || usage ;;
+  --matrix) [[ $# -ge 4 && $# -le 5 && -f ${4:-} ]] || usage ;;
   --comparison) [[ $# -eq 4 && -f ${4:-} ]] || usage ;;
   --postgres)
     [[ $# -le 4 ]] || usage
@@ -56,7 +58,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
-if [[ ${3:-} == --postgres ]]; then
+if [[ ${3:-} == --postgres || ${3:-} == --conditional ]]; then
   pg_image=$(node --input-type=module -e 'import {postgresImage} from "./scripts/benchmark/postgres.mjs"; console.log(postgresImage)')
   docker image inspect "$pg_image" >/dev/null 2>&1 || timeout 180 docker pull "$pg_image"
 fi
