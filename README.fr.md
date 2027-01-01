@@ -9,8 +9,8 @@ Déployez en local avec Dokploy auto-hébergé ou choisissez un
 [serveur existant](docs/deploy-dokploy.fr.md) sur Dokploy auto-hébergé
 ou Dokploy Cloud.
 
-Installez [Epsylon 0.8.0](docs/release/0.8.0.md) avec
-`npm install -g epsylon@0.8.0` sur Node.js 24 ou plus.
+Installez [Epsylon 0.9.0](docs/release/0.9.0.md) avec
+`npm install -g epsylon@0.9.0` sur Node.js 24 ou plus.
 Lancez `epsylon doctor` avant de générer les fichiers.
 Pour prévisualiser les changements, `epsylon deploy --dry-run` interroge
 l’hébergeur en lecture seule avec vos identifiants. Le parcours
@@ -28,7 +28,7 @@ Pour lancer `check` sur chaque pull request, copiez le workflow de
 | Commande         | Ce qu'elle fait                                                                                                |
 | ---------------- | -------------------------------------------------------------------------------------------------------------- |
 | `epsylon doctor` | Vérifie les outils et la compatibilité du projet sans écrire de fichier                                        |
-| `epsylon fix`    | Propose des corrections Next.js ou la séparation des migrations (0.9 en développement)                         |
+| `epsylon fix`    | Propose des corrections pour Next.js, les migrations, les variables de build et le lockfile npm                |
 | `epsylon init`   | Analyse votre dépôt et écrit `epsylon.yaml`                                                                    |
 | `epsylon plan`   | Génère un `Dockerfile`, un `docker-compose.yml` et un runbook de migration                                     |
 | `epsylon check`  | Lance des contrôles de conformité techniques (région, secrets, TLS, sauvegardes…)                              |
@@ -59,7 +59,7 @@ vaut 1 en cas d’erreur bloquante et 0 si le rapport ne contient que des
 succès, des avertissements ou des contrôles ignorés.
 Voir [comment lire le rapport](docs/deploy.fr.md#diagnostic-local).
 
-Dans la 0.9 en développement, utilisez `epsylon doctor --build-log ./build.log`
+Utilisez `epsylon doctor --build-log ./build.log`
 pour [diagnostiquer les téléchargements de SWC et de Prisma](docs/deploy.fr.md#téléchargements-de-swc-et-de-prisma-en-réseau-restreint)
 à partir d’un journal local privé.
 Utilisez [`epsylon fix --lockfile`](docs/deploy.fr.md#réparation-du-lockfile-npm)
@@ -73,8 +73,7 @@ Next.js sélectionnée peut changer dans ce mode. Après `init`, examinez
 séparément la [proposition de `epsylon fix --migrations`](docs/deploy.fr.md#migrations-du-schéma)
 pour la tâche et les scripts de build. Examinez chaque accès privé avec
 [`epsylon fix --build-inputs`](docs/deploy.fr.md#variables-serveur-pendant-le-build).
-En 0.8, utilisez `epsylon init --fix-next`
-pour les deux étapes.
+L’ancienne commande `epsylon init --fix-next` reste disponible pour la configuration Next.js.
 
 Lors de la mise à niveau, conservez vos identifiants de services et vérifiez
 le résultat de `epsylon init --update --dry-run`. Une migration dans un
@@ -82,7 +81,25 @@ script d’installation ou de build peut désormais bloquer `plan`. Consultez
 les [étapes de mise à niveau](docs/release/upgrade-0.9.fr.md)
 avant de déployer.
 
-Avec la 0.8, choisissez une route publique qui lit la base et renvoie une
+## Tester avant de déployer
+
+Après `epsylon init` et `epsylon plan`, vérifiez les scripts et fournissez
+uniquement des valeurs de test. Avec Docker local, adaptez la sonde à
+une route publique de votre application. Enregistrez le résultat hors du
+dépôt pour que `doctor` puisse le relire.
+
+```sh
+result=$(mktemp)
+epsylon build --smoke --probe-path /api/health --expect-status 200 --json > "$result"
+epsylon doctor --build-result "$result" --json
+```
+
+Avec PostgreSQL géré, le test crée une base vide et exécute la migration
+prévue. Retirez les variables de connexion externes avant le test. Le CLI
+supprime ensuite les ressources temporaires. Une réponse HTTP réussie
+ne suffit pas à valider les données ni le déploiement distant.
+
+Pour le déploiement distant, choisissez une route publique qui lit la base et renvoie une
 erreur si les données attendues manquent. Adaptez ce contrôle facultatif
 à votre application. Une redirection vers une page de connexion échoue
 si vous exigez un code 200.

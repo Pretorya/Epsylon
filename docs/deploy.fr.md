@@ -7,10 +7,11 @@ Dokploy, voir [deploy-dokploy.fr.md](deploy-dokploy.fr.md). Il ne
 certifie pas la conformité au RGPD : `check` signale seulement des manques
 techniques.
 
-Installation :
+Installez [Epsylon 0.9.0](release/0.9.0.md) avec Node.js 24 ou plus.
 
 ```bash
-npm install -g epsylon
+npm install -g epsylon@0.9.0
+epsylon --version
 epsylon --help
 ```
 
@@ -20,7 +21,7 @@ Depuis ce dépôt, `pnpm install && pnpm build` puis `node dist/cli.js`, ou
 Pour passer d’une version 0.5 à 0.8 à la 0.9, suivez le
 [guide de mise à niveau et sa matrice de compatibilité](release/upgrade-0.9.fr.md).
 
-La [répétition de la 0.8](dogfood/0.8-runbook.md) utilise une route Prisma
+La [répétition de la 0.9](dogfood/0.9-runbook.md) utilise une route Prisma
 qui exige 42 lignes à la révision attendue. Si une migration échoue,
 vérifiez d’abord son historique et l’identifiant du déploiement. L’ancienne
 application peut encore répondre 200. Une sonde ne relance aucun déploiement.
@@ -120,7 +121,7 @@ se trouve dans `.next/standalone/apps/web/server.js`. Une variable
 d’environnement ou `process.cwd()` ne suffit pas à confirmer cette racine
 par analyse statique.
 
-Avec la 0.9 en développement, sélectionnez la même application à chaque
+Sélectionnez la même application à chaque
 étape. Omettez `--cwd apps/web` depuis son dossier. Sauvegardez vos
 modifications et arrêtez les autres processus qui écrivent dans les
 fichiers concernés. Remplacez `PREVIEW_ID` par l’identifiant du diff vérifié.
@@ -368,12 +369,25 @@ installation des dépendances, vérifier la lecture de lignes Postgres
 
 ## Ordre
 
+Pour une nouvelle application, examinez les avertissements de `doctor`
+et les propositions de `fix` avant de poursuivre. Chaque modification
+nécessite un accord séparé. Pour un projet existant, commencez par
+`epsylon init --update --dry-run` et conservez les identifiants.
+
 ```bash
+epsylon doctor
+epsylon fix
 epsylon init
+epsylon fix --build-inputs
+epsylon fix --migrations
 epsylon plan
 epsylon check
-# commiter et pousser .epsylon/ avant deploy
-epsylon deploy
+# Facultatif avec Docker local et des valeurs de test
+epsylon build --smoke
+# Vérifiez, commitez et poussez les fichiers générés avant le déploiement.
+epsylon deploy --dry-run
+# Vérifiez les changements proposés sur Coolify.
+epsylon deploy --wait
 ```
 
 | Commande | Résultat |
@@ -389,7 +403,7 @@ sans texte autour) et `--cwd <chemin>`.
 
 Avec Dokploy, `target.dokploy.serverId: null` sélectionne la machine locale
 si l’instance auto-hébergée le permet. Un identifiant entre guillemets comme
-`"srv_eu_1"` sélectionne un serveur de déploiement actif avec Epsylon 0.8.
+`"srv_eu_1"` sélectionne un serveur de déploiement actif.
 Sur Dokploy Cloud ou une instance qui exige un serveur distant,
 renseignez-le avant `deploy --dry-run`. L’application, la base et le service de
 migration doivent partager le même serveur et le même environnement.
@@ -1005,7 +1019,7 @@ verrouillage incluant l’outil. Ne mettez aucun secret dans les arguments.
 Un champ absent ou à `null` désactive les migrations. La détection conserve
 un choix explicite de `null`.
 
-Dans la 0.9 en développement, sauvegardez votre travail et examinez la
+Sauvegardez votre travail et examinez la
 proposition pour `package.json` après `init`. Restez dans le même dossier.
 
 ```sh

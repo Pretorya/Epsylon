@@ -9,10 +9,11 @@ Ce guide couvre ce qui est propre à Dokploy. Les commandes, `--env-file`,
 
 ## Ce qui est pris en charge
 
-Epsylon 0.8 déploie en local sur Dokploy auto-hébergé ou sur
+Epsylon 0.9.0 déploie en local sur Dokploy auto-hébergé ou sur
 un serveur existant géré par Dokploy auto-hébergé ou Dokploy Cloud.
-Consultez les [essais de la 0.8](dogfood/0.8-runbook.md) pour les versions,
-le placement et les limites des contrôles sur chaque hébergement. La
+Les [essais de la 0.9](dogfood/0.9-runbook.md) couvrent Dokploy v0.31.12
+en local et via SSH, ainsi que Cloud v0.32.1. Les restaurations S3 ont été
+vérifiées sur les deux serveurs distants. La
 [répétition de la 0.7](dogfood/0.7-runbook.md) décrit les essais précédents
 sur Cloud v0.32.0. Les [essais sur Cloud v0.32.1](dogfood/0.8-runbook.md#cloud-timer-observations)
 détaillent la pause et la modification de l’horaire en deux opérations
@@ -25,12 +26,24 @@ application de Coolify vers Dokploy.
 
 ## Ordre
 
+Installez [Epsylon 0.9.0](release/0.9.0.md) avec Node.js 24 ou plus.
+Pour un projet existant, remplacez l’initialisation par un aperçu
+`epsylon init --update --dry-run` puis une mise à jour après vérification.
+Les [tests locaux](deploy.fr.md#image-locale) utilisent des valeurs de
+test. Le proxy facultatif de build reste local et `--smoke` ne teste
+ni le serveur Dokploy ni les sauvegardes.
+
 ```bash
+npm install -g epsylon@0.9.0
+epsylon doctor
+epsylon fix
 epsylon init --target dokploy
 # À distance, renseigner target.dokploy.serverId dans epsylon.yaml
 epsylon plan
 epsylon check
-# commiter et pousser .epsylon/ avant deploy
+# Facultatif avec Docker local et des valeurs de test
+epsylon build --smoke
+# Vérifiez, commitez et poussez les fichiers générés avant le déploiement.
 epsylon deploy --dry-run
 epsylon deploy --wait
 ```
