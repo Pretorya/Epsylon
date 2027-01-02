@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parse, stringify } from "yaml";
 import apps from "./apps.json" with { type: "json" };
 import { assist, digest, followUp, followUpRepos, proposal, snapshot } from "./assisted.mjs";
@@ -120,7 +121,7 @@ function startup(tag, values, result, app) {
         ? JSON.parse(response.stdout)
         : ["failed", false];
     result.startup = code;
-    if ((comparison || database) && app.repo === "vercel/chatbot")
+    if ((comparison || database || expanded) && app.repo === "vercel/chatbot")
       result.guestRedirect = code === 307 && guest;
     if (result.startup === "failed" || result.startup >= 400) {
       // Only include known error names. A stack trace can contain build inputs.
@@ -132,6 +133,7 @@ function startup(tag, values, result, app) {
   }
 }
 
+const expanded = profile === "--assisted";
 const fixes = profile === "--fixes";
 const conditional = profile === "--conditional";
 const database = conditional || profile === "--postgres";
@@ -183,8 +185,8 @@ function benchmark(app, mode, useProxy = false) {
   const key = `${app.sha.slice(0, 12)}-${variant}`;
   // An unnamed package inherits its directory name during init. Keep that
   // name identical without sharing the checkout or generated files.
-  const root = matrix ? join(work, mode, app.sha.slice(0, 12)) : join(work, key);
-  if (matrix) mkdirSync(join(work, mode), { recursive: true });
+  const root = matrix || expanded ? join(work, mode, app.sha.slice(0, 12)) : join(work, key);
+  if (matrix || expanded) mkdirSync(join(work, mode), { recursive: true });
   const cwd = join(root, app.root ?? ".");
   checkout(app, root);
   const result = {
@@ -215,11 +217,17 @@ function benchmark(app, mode, useProxy = false) {
   cli("init");
   if (result.init !== 0) return result;
   if (fixes || conditional) result.approvals = followUp(app, root, cwd, fixer(cwd));
-  if (matrix) {
+  let reviewed;
+  if (matrix || expanded) {
     const before = snapshot(root, cwd);
     result.initial = digest(before);
-    result.approvals = mode === "assisted" ? assist(app, root, cwd, fixer(cwd), before) : [];
-    result.reviewed = digest(snapshot(root, cwd));
+    result.approvals = expanded
+      ? followUp(app, root, cwd, fixer(cwd), before)
+      : mode === "assisted"
+        ? assist(app, root, cwd, fixer(cwd), before)
+        : [];
+    reviewed = snapshot(root, cwd);
+    result.reviewed = digest(reviewed);
   }
   const path = join(cwd, "epsylon.yaml");
   const manifest = parse(readFileSync(path, "utf8"));
@@ -276,11 +284,12 @@ export async function GET() {
   }
   const plan = cli("plan");
   cli("check");
-  if (matrix) {
-    result.source = digest(snapshot(root, cwd));
+  if (matrix || expanded) {
+    const source = snapshot(root, cwd);
+    result.source = digest(source);
     if (
       mode !== "configured" &&
-      (result.source !== result.reviewed ||
+      (!isDeepStrictEqual(source, reviewed) ||
         (!result.approvals.length && result.initial !== result.source))
     )
       throw Error("Source edits outside review");
@@ -316,7 +325,7 @@ export async function GET() {
     )
       throw Error("Missing migration stage");
     result.migration = JSON.parse(command);
-    if (conditional) result.conditional = true;
+    if (conditional || (expanded && app.repo === "vercel/chatbot")) result.conditional = true;
   }
   const values = inputs(app, manifest, mode, comparison || database);
   if (database && app.repo === "ixartz/Next-js-Boilerplate") {
@@ -397,11 +406,16 @@ if (
 if (profile === "--artifact-builds") {
   const { cliDownloads } = await import("./cli-downloads.mjs");
   cliDownloads({ apps, work, out, proxy, builder, env, checkout, run });
-} else if (fixes) {
+} else if (fixes || expanded) {
   const samples = apps.filter(
-    (app) => followUpRepos.includes(app.repo) && (!selected || app.repo === selected),
+    (app) => (expanded || followUpRepos.includes(app.repo)) && (!selected || app.repo === selected),
   );
   if (!samples.length) throw Error("Unknown sample");
+  if (expanded) {
+    const first = ["mickasmt/next-saas-stripe-starter", "spliit-app/spliit", "vercel/chatbot"];
+    const priority = (app) => (first.includes(app.repo) ? first.indexOf(app.repo) : first.length);
+    samples.sort((a, b) => priority(a) - priority(b));
+  }
   for (const app of samples) {
     process.stdout.write(`${app.repo} assisted\n`);
     const result = benchmark(app, "assisted");

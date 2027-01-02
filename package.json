@@ -68,6 +68,7 @@
     "@babel/parser": "^7.29.17",
     "@babel/types": "^7.29.17",
     "commander": "^15.1.0",
+    "ignore": "^7.0.19",
     "semver": "^7.8.6",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
