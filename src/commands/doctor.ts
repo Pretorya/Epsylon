@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
-import { readArtifactLog } from "../detectors/artifact-log.js";
+import { artifactDiagnostics, readLogTail } from "../detectors/artifact-log.js";
 import { scanEnv } from "../detectors/env-scan.js";
 import { hasCompose, localExecutable } from "../detectors/local-tools.js";
 import { migrationMessage, migrationRisks } from "../detectors/migrations.js";
 import { inspectNextConfig } from "../detectors/next-config.js";
+import { pageDiagnostics } from "../detectors/page-log.js";
 import { prismaPackages } from "../detectors/prisma.js";
 import { assessPrisma, prismaImages } from "../detectors/prisma-compatibility.js";
 import { SourceReview } from "../detectors/source-review.js";
@@ -49,7 +50,10 @@ export function registerDoctor(program: Command, io: ProgramIO): void {
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "inspect another application directory", process.cwd())
     .option("--env-file <file>", "check public input formats in an explicit dotenv file only")
-    .option("--build-log <file>", "inspect a local build log for SWC and Prisma engine failures")
+    .option(
+      "--build-log <file>",
+      "inspect local logs for artifact, page build and runtime failures",
+    )
     .option(
       "--build-result <file>",
       "check a saved local build or smoke JSON result against this checkout",
@@ -67,21 +71,27 @@ export function runDoctor(options: Options, io: ProgramIO): number {
   const add = (id: string, status: Check["status"], operation: string, message: string) => {
     checks.push({ id, status, operation, message });
   };
-  if (options.buildLog !== undefined) {
+  const review = new SourceReview();
+  function inspectLog(file: string, record: typeof add) {
     try {
-      const findings = readArtifactLog(resolve(options.buildLog));
+      const log = readLogTail(resolve(file));
+      const findings = artifactDiagnostics(log);
+      const pages = pageDiagnostics(log, review.routes);
       data.artifactDiagnostics = findings;
-      if (!findings.length)
-        add(
+      data.pageDiagnostics = pages;
+      if (!findings.length && !pages.length)
+        record(
           "build-log",
           "skipped",
           "log analysis",
-          "No SWC or Prisma engine failure identified in the last 128 KiB. Check the first failing step.",
+          "No recognized artifact, page build or runtime failure in the last 128 KiB. Check the first failing step.",
         );
       for (const { artifact, stage, cause, evidence, action } of findings)
-        add("build-log", "warning", stage, `${artifact} (${cause}). ${evidence} ${action}`);
+        record("build-log", "warning", stage, `${artifact} (${cause}). ${evidence} ${action}`);
+      for (const { phase, route, evidence, action } of pages)
+        record("build-log", "warning", phase, `${route ? `${route} · ` : ""}${evidence} ${action}`);
     } catch {
-      add(
+      record(
         "build-log",
         "error",
         "log analysis",
@@ -146,7 +156,7 @@ export function runDoctor(options: Options, io: ProgramIO): number {
         `Choose a Next.js app: ${apps.map((app) => `epsylon doctor --cwd ${app}`).join(" or ")}.`,
       );
     } else {
-      saved = inspectProject(cwd, git, data, add, options.envFile);
+      saved = inspectProject(cwd, git, data, add, options.envFile, review);
     }
   } catch (error) {
     const reason =
@@ -154,6 +164,14 @@ export function runDoctor(options: Options, io: ProgramIO): number {
         ? error.message
         : "Cannot inspect this project. Check directory access, package.json and workspace configuration.";
     add("project", "error", "init", `${reason} Run epsylon doctor --cwd <Next.js app>.`);
+  }
+  if (options.buildLog !== undefined) {
+    // Resolve routes after the scan while keeping log checks first in the v1 envelope.
+    const logs: Check[] = [];
+    inspectLog(options.buildLog, (id, status, operation, message) =>
+      logs.push({ id, status, operation, message }),
+    );
+    checks.unshift(...logs);
   }
   for (const id of ["package-manager", "lockfile", "build-inputs", "migrations", "next-config"]) {
     if (!checks.some((check) => check.id === id))
@@ -186,8 +204,8 @@ function inspectProject(
   data: JsonObject,
   add: (id: string, status: Check["status"], operation: string, message: string) => void,
   envFile: string | undefined,
+  review: SourceReview,
 ) {
-  const review = new SourceReview();
   const detected = buildManifest(cwd, "coolify", git, review);
   const { tools, buildInputs } = detected;
   let saved: ManifestV1 | undefined;

@@ -91,6 +91,7 @@ function key(path: string) {
 }
 
 export class SourceReview {
+  readonly routes = new Set<string>();
   readonly inputs = new Map<string, InputEvidence[]>();
   readonly dynamic = new Set<string>();
   readonly prismaQueries = new Set<string>();
@@ -116,6 +117,7 @@ export class SourceReview {
 
   inspect(path: string, program: Program, build: boolean, prefix: string) {
     const route = prefix ? undefined : routeName(path);
+    if (route) this.routes.add(route);
     const mod: Module = {
       path,
       dependencies: new Set(),

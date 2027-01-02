@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { artifactDiagnostics, readArtifactLog } from "../src/detectors/artifact-log.js";
+import { pageDiagnostics } from "../src/detectors/page-log.js";
 import { buildProgram } from "../src/program.js";
 
 const temp: string[] = [];
@@ -58,6 +59,100 @@ const swc = [
   "#15 0.931 Found lockfile missing swc dependencies, patching...",
   "#15 1.063 Downloading swc package @next/swc-linux-x64-gnu... to /private-value",
 ];
+
+const pricing = [
+  "#15 31.45 Collecting page data ...",
+  '#15 49.29 Error occurred prerendering page "/pricing". Read more: https://private-value.invalid',
+  "#15 49.29 Error: An error occurred with our connection to Stripe.",
+  "#15 49.29   type: 'StripeConnectionError',",
+  "#15 49.29   detail: Error: getaddrinfo EAI_AGAIN api.stripe.com",
+  "#15 49.29 Authorization: Bearer private-value",
+  "#15 49.29 STRIPE_SECRET_KEY=private-value",
+].join("\n");
+
+it("reports the prerender request independently of a missing build input or SWC", () => {
+  const cwd = fixture();
+  const log = join(cwd, "private-value.log");
+  mkdirSync(join(cwd, "app", "(dashboard)", "pricing"), { recursive: true });
+  writeFileSync(
+    join(cwd, "app/(dashboard)/pricing/page.tsx"),
+    "export default function Page(){return null}",
+  );
+  writeFileSync(log, [...swc, "#15 TypeError: fetch failed", pricing].join("\n"));
+  const { data } = doctor(cwd, log);
+  expect(data.checks[0].id).toBe("build-log");
+  expect(data.artifactDiagnostics).toMatchObject([{ artifact: "swc", cause: "network" }]);
+  expect(data.pageDiagnostics).toMatchObject([
+    { phase: "prerender", route: "/pricing", cause: "stripe-request" },
+  ]);
+  const human = doctor(cwd, log, false);
+  expect(human).toContain("build-log (prerender)");
+  expect(human).toContain("/pricing");
+  expect(human).toContain("request-time");
+  expect(
+    pageDiagnostics(
+      "Error: Missing STRIPE_SECRET_KEY\nFailed to collect page data for /pricing",
+      new Set(["/pricing"]),
+    ),
+  ).toMatchObject([{ phase: "page-collection", route: "/pricing", cause: "stripe-input" }]);
+});
+
+it("only names additional routes confirmed by the checkout and drops partial duplicate summaries", () => {
+  const cwd = fixture();
+  const log = join(cwd, "private-value.log");
+  mkdirSync(join(cwd, "app", "shop"), { recursive: true });
+  writeFileSync(join(cwd, "app/shop/page.tsx"), "export default function Page(){return null}");
+  writeFileSync(
+    log,
+    [
+      "#14 Error: POSTGRES_URL environment variable is not set",
+      "#14 at private-value",
+      "#14 Failed to collect page data for /shop",
+      "Failed to collect page data for /shop",
+    ].join("\n"),
+  );
+  expect(doctor(cwd, log).data.pageDiagnostics).toMatchObject([
+    { route: "/shop", phase: "page-collection", cause: "postgres-input" },
+  ]);
+});
+
+it("requires runtime evidence and distinguishes missing configuration from a protocol error", () => {
+  const missing =
+    "Error [PrismaClientInitializationError]: Environment variable not found: DATABASE_URL.";
+  const direct = "Error [InvalidDatasourceError]: the URL must start with the protocol `prisma://`";
+  for (const [text, cause] of [
+    [missing, "database-input"],
+    [direct, "accelerate"],
+  ] as const) {
+    expect(pageDiagnostics(`next build\n${text}`)).toEqual([]);
+    const cwd = fixture();
+    const log = join(cwd, "startup.log");
+    writeFileSync(log, `Ready in 68ms\n${text}\nprisma://private-value\n`);
+    const { data } = doctor(cwd, log);
+    expect(data.artifactDiagnostics).toEqual([]);
+    expect(data.pageDiagnostics).toMatchObject([{ phase: "runtime", cause }]);
+    expect(doctor(cwd, log, false)).toContain("build-log (runtime)");
+  }
+});
+
+it("keeps conflicting, unrelated, remote and cross-step evidence ambiguous", () => {
+  for (const detail of [
+    "#2 StripeConnectionError",
+    "#1 fetch failed",
+    "#1 Missing STRIPE_SECRET_KEY\n#1 StripeConnectionError",
+    "#1 DONE\n#1 StripeConnectionError",
+    `${"#1 ...\n".repeat(20)}#1 StripeConnectionError`,
+  ]) {
+    const findings = pageDiagnostics(
+      `#1 Error occurred prerendering page "/private-value?key=private-value"\n${detail}`,
+    );
+    expect(findings).toMatchObject([{ phase: "prerender", cause: "unknown" }]);
+    expect(JSON.stringify(findings)).not.toContain("private-value");
+  }
+  expect(
+    pageDiagnostics("stripe installed\nfetch failed\nP6001\nDATABASE_URL=private-value"),
+  ).toEqual([]);
+});
 it("replays the Prisma demo SWC failure and a successful download without disclosing logs", () => {
   const cwd = fixture();
   const log = join(cwd, "private-value.log");
