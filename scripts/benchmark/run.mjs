@@ -403,7 +403,10 @@ if (
   ]).trim() !== builder
 )
   throw Error("Expected an isolated BuildKit network");
-if (profile === "--artifact-builds") {
+if (profile === "--automatic") {
+  const { replay } = await import("./automatic.mjs");
+  replay({ work, out, builder, proxy, env, checkout, run, selected });
+} else if (profile === "--artifact-builds") {
   const { cliDownloads } = await import("./cli-downloads.mjs");
   cliDownloads({ apps, work, out, proxy, builder, env, checkout, run });
 } else if (fixes || expanded) {

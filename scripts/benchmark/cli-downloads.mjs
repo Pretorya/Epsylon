@@ -4,9 +4,9 @@ import { digest, snapshot } from "./assisted.mjs";
 import { configure } from "./configure.mjs";
 
 // Select the isolated builder and the benchmark's explicit base image mirror.
-// Keep the CLI's Dockerfile, stdin, mounts, target and tags intact. Only the
-// restricted controls need a credential-free transport for npm and apk.
-function driver(work, builder, proxy, log, restricted) {
+// Capture the temporary Dockerfile before --auto removes it. Leave stdin,
+// mounts, target and tags intact. Only artifact controls force a cold cache.
+export function driver(work, builder, proxy, log, restricted, capture) {
   const bin = join(work, "bin");
   mkdirSync(bin, { recursive: true });
   const real = process.env.PATH;
@@ -18,10 +18,27 @@ function driver(work, builder, proxy, log, restricted) {
 export PATH=${quote(real)}
 if [ "$1" != build ]; then exec docker "$@"; fi
 shift
+${
+  capture
+    ? `set -e
+args=("$@")
+for i in "\${!args[@]}"; do
+  if [[ \${args[i]} == --file ]]; then
+    file=\${args[i+1]}
+    cp -- "$file" ${quote(capture)}
+    base=$(awk '/^FROM node:[0-9]+-alpine AS base$/ {print $2}' "$file")
+    [[ $base =~ ^node:[0-9]+-alpine$ ]]
+  elif [[ \${args[i]} == --tag ]]; then
+    printf '%s\\n' "\${args[i+1]}" >> ${quote(join(work, "automatic-tags"))}
+  fi
+done
+[[ -n $base ]]`
+    : "base=node:22-alpine"
+}
 ${restricted ? `export HTTP_PROXY=${quote(proxy)} HTTPS_PROXY=${quote(proxy)}` : ""}
 exec docker buildx build --builder ${quote(builder)} --load \\
- --build-context node:22-alpine=docker-image://mirror.gcr.io/library/node:22-alpine \\
- ${restricted ? "--no-cache --build-arg HTTP_PROXY --build-arg HTTPS_PROXY" : ""} "$@" 2> >(tee ${quote(log)} >&2)
+ --build-context "$base=docker-image://mirror.gcr.io/library/$base" \\
+ ${restricted && !capture ? "--no-cache" : ""} ${restricted ? "--build-arg HTTP_PROXY --build-arg HTTPS_PROXY" : ""} "$@" 2> >(tee ${quote(log)} >&2)
 `,
     { mode: 0o700 },
   );

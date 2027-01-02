@@ -3,14 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 usage() {
-  echo 'Usage: bash scripts/benchmark/run.sh --allow-public-builds NEW_OUTPUT_DIRECTORY [--assisted [owner/repo] | --fixes [owner/repo] | --conditional | --postgres [owner/repo] | --comparison REVIEWED_IXARTZ_LOCK | --matrix REVIEWED_IXARTZ_LOCK [owner/repo] | --artifacts | --artifact-builds]' >&2
+  echo 'Usage: bash scripts/benchmark/run.sh --allow-public-builds NEW_OUTPUT_DIRECTORY [--automatic [owner/repo] | --assisted [owner/repo] | --fixes [owner/repo] | --conditional | --postgres [owner/repo] | --comparison REVIEWED_IXARTZ_LOCK | --matrix REVIEWED_IXARTZ_LOCK [owner/repo] | --artifacts | --artifact-builds]' >&2
   exit 2
 }
 [[ ${1:-} == --allow-public-builds && -n ${2:-} ]] || usage
 case ${3:-} in
   "") [[ $# -eq 2 ]] || usage ;;
   --conditional|--artifacts|--artifact-builds) [[ $# -eq 3 ]] || usage ;;
-  --fixes|--assisted) [[ $# -le 4 ]] || usage ;;
+  --fixes|--assisted|--automatic) [[ $# -le 4 ]] || usage ;;
   --matrix) [[ $# -ge 4 && $# -le 5 && -f ${4:-} ]] || usage ;;
   --comparison) [[ $# -eq 4 && -f ${4:-} ]] || usage ;;
   --postgres)
@@ -31,6 +31,13 @@ export DOCKER_CONFIG="$work/docker"
 mkdir "$DOCKER_CONFIG"
 name="epsylon-bench-$(basename "$work" | tr '[:upper:]' '[:lower:]' | tr -d .)"
 cleanup() {
+  # Automatic builds use CLI-generated tags. Retry disposal after interruption.
+  if [[ -f $work/automatic-tags ]]; then
+    while read -r tag; do
+      [[ $tag =~ ^epsylon-[a-f0-9-]+:runner$ ]] || continue
+      timeout 30 docker image rm "$tag" >/dev/null 2>&1 || true
+    done < "$work/automatic-tags"
+  fi
   # Retry cleanup even if a signal interrupted a database probe or a build.
   while read -r container; do
     [[ $container == "$name-"* ]] || continue
@@ -50,6 +57,11 @@ cleanup() {
   remaining=$(timeout 15 docker ps -aq --filter "name=$name" &&
               timeout 15 docker volume ls -q --filter "name=$name" &&
               timeout 15 docker network ls -q --filter "name=$name") || remaining=unknown
+  if [[ -f $work/automatic-tags ]]; then
+    local images
+    images=$(timeout 15 docker image ls --format '{{.Repository}}:{{.Tag}}') || remaining=unknown
+    if grep -Fxf "$work/automatic-tags" <<< "$images" >/dev/null; then remaining=images; fi
+  fi
   rm -rf -- "$work"
   if [[ -n $remaining ]]; then
     echo "Could not verify cleanup for $name" >&2
