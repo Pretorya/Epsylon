@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import assistedBaseline from "../../docs/spikes/assisted-0.9.1.json" with { type: "json" };
 import baseline from "../../docs/spikes/public-apps-0.9.json" with { type: "json" };
 import apps from "./apps.json" with { type: "json" };
-import { reviewedSteps } from "./assisted.mjs";
+import { candidateRepos, reviewedSteps } from "./assisted.mjs";
 import { hasImageEvidence } from "./report.mjs";
 
 const fields = new Set([
@@ -32,21 +33,26 @@ const fields = new Set([
 ]);
 const hash = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 
-function score(app, run, historical) {
+function score(app, run, historical, candidate) {
   const { repo, sha } = app;
   if (run?.repo !== repo || run.sha !== sha || historical.repo !== repo || historical.sha !== sha)
     throw Error("Missing or changed pin");
   if (
     Object.keys(run).some((key) => !fields.has(key)) ||
-    run.mode !== "assisted" ||
+    run.mode !== (candidate ? "candidate" : "assisted") ||
     !isDeepStrictEqual(run.adjustments, []) ||
     run.initial !== historical.original.initial ||
     !Array.isArray(run.risks) ||
     !Array.isArray(run.approvals)
   )
     throw Error(`Unreviewed inputs for ${repo}`);
-  const steps = reviewedSteps(repo, true).filter((step) => step.expected);
+  const steps = reviewedSteps(repo, true, candidate).filter((step) => step.expected);
   if (steps.length !== run.approvals.length) throw Error("Missing or unexpected approval");
+  if (candidate) {
+    const prior = assistedBaseline.rows.find((r) => r.repo === repo && r.sha === sha);
+    if (!prior || prior.counted || run.approvals[prior.approvals.length]?.before !== prior.reviewed)
+      throw Error("Expected the original reviewed tree before additional approvals");
+  }
   let source = run.initial;
   const seen = new Set();
   for (const [index, { flags, expected }] of steps.entries()) {
@@ -95,12 +101,20 @@ function score(app, run, historical) {
   return { ...run, expectedRoot: historical.expectedRoot, counted, http };
 }
 
-export function expanded(rows, cliRevision) {
-  if (rows.length !== apps.length || !/^[0-9a-f]{40}$/.test(cliRevision))
+// Keep additional approvals separate from the ten-pin score.
+function pins(candidate) {
+  return candidate ? apps.filter((app) => candidateRepos.includes(app.repo)) : apps;
+}
+
+export function expanded(rows, cliRevision, candidate = false) {
+  const selected = pins(candidate);
+  if (rows.length !== selected.length || !/^[0-9a-f]{40}$/.test(cliRevision))
     throw Error("Incomplete replay");
-  const scored = apps.map((app, i) => score(app, rows[i], baseline.rows[i]));
+  const scored = selected.map((app, i) =>
+    score(app, rows[i], baseline.rows[apps.indexOf(app)], candidate),
+  );
   return {
-    protocol: "assisted-0.9.1",
+    protocol: candidate ? "assisted-candidates-0.9.1" : "assisted-0.9.1",
     cliRevision,
     total: scored.length,
     observed: {
@@ -117,9 +131,16 @@ export function expanded(rows, cliRevision) {
 }
 
 if (import.meta.main) {
-  const [out, revision] = process.argv.slice(2);
-  const rows = apps.map((app) =>
-    JSON.parse(readFileSync(join(out, `${app.sha.slice(0, 12)}.json`), "utf8")),
+  const [out, revision, profile] = process.argv.slice(2);
+  if (profile && profile !== "--candidates") throw Error("Unknown profile");
+  const candidate = profile === "--candidates";
+  const rows = pins(candidate).map((app) =>
+    JSON.parse(
+      readFileSync(
+        join(out, `${app.sha.slice(0, 12)}${candidate ? "-candidate" : ""}.json`),
+        "utf8",
+      ),
+    ),
   );
-  process.stdout.write(`${JSON.stringify(expanded(rows, revision), null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify(expanded(rows, revision, candidate), null, 2)}\n`);
 }

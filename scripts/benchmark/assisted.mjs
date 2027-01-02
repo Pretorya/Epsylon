@@ -86,7 +86,32 @@ const settings = {
   "umami-software/umami": [],
 };
 export const followUpRepos = Object.keys(settings);
-export function reviewedSteps(repo, expanded) {
+// Additional offline proposals observed after #292. Each line is the
+// insertion point in the manifest after all preceding approvals.
+const extraInputs = {
+  "ixartz/Next-js-Boilerplate": [
+    ["CLERK_SECRET_KEY", 25],
+    ["DATABASE_URL", 29],
+  ],
+  "lukevella/rallly": [["API_BASE_URL", 33]],
+  "shadcn-ui/taxonomy": [
+    ["DATABASE_URL", 20],
+    ["GITHUB_ACCESS_TOKEN", 24],
+    ["GITHUB_CLIENT_ID", 28],
+    ["GITHUB_CLIENT_SECRET", 32],
+    ["NEXTAUTH_SECRET", 36],
+    ["POSTMARK_ACTIVATION_TEMPLATE", 46],
+    ["POSTMARK_API_TOKEN", 50],
+    ["POSTMARK_SIGN_IN_TEMPLATE", 54],
+    ["SMTP_FROM", 58],
+    ["STRIPE_API_KEY", 62],
+    ["STRIPE_PRO_MONTHLY_PLAN_ID", 66],
+    ["STRIPE_WEBHOOK_SECRET", 70],
+  ],
+};
+export const candidateRepos = Object.keys(extraInputs);
+
+export function reviewedSteps(repo, expanded, candidate = false) {
   const base = proposal(repo);
   const steps = [{ flags: [], expected: base?.file === "next.config.ts" ? base : undefined }];
   if (repo !== "vercel/chatbot")
@@ -98,7 +123,8 @@ export function reviewedSteps(repo, expanded) {
   function apply(flags, file, diff) {
     steps.push({ flags, expected: { file, diff: `--- a/${file}\n+++ b/${file}\n${diff}` } });
   }
-  for (const [name, line] of settings[repo] ?? [])
+  const inputs = [...(settings[repo] ?? []), ...(candidate ? (extraInputs[repo] ?? []) : [])];
+  for (const [name, line] of inputs)
     apply(
       ["--build-input", name],
       "epsylon.yaml",
@@ -149,9 +175,9 @@ function matches(change, expected, flags) {
   );
 }
 
-export function assist(app, root, cwd, fix, before, expanded = false) {
+export function assist(app, root, cwd, fix, before, expanded = false, candidate = false) {
   const approvals = [];
-  for (const { flags, expected } of reviewedSteps(app.repo, expanded)) {
+  for (const { flags, expected } of reviewedSteps(app.repo, expanded, candidate)) {
     // Before plan, even a write under .epsylon is an unauthorized edit.
     const initial = digest(before);
     if (!isDeepStrictEqual(snapshot(root), before)) throw Error("Stale source");
@@ -213,6 +239,6 @@ export function assist(app, root, cwd, fix, before, expanded = false) {
   return approvals;
 }
 
-export function followUp(app, root, cwd, fix, before = snapshot(root, cwd)) {
-  return assist(app, root, cwd, fix, before, true);
+export function followUp(app, root, cwd, fix, before = snapshot(root, cwd), candidate = false) {
+  return assist(app, root, cwd, fix, before, true, candidate);
 }
