@@ -36,7 +36,9 @@ To run `check` on every pull request, copy the workflow in
 
 Try [`epsylon build --auto`](docs/deploy.md#experimental-automatic-build)
 to enable standalone output in a temporary copy. This experimental option
-leaves your working tree unchanged.
+keeps a successful image locally and removes the copy. Future deployments
+use your Git revision. To keep the edit, review the `epsylon fix` diff,
+run `epsylon fix --apply <preview-id>` and regenerate the plan.
 
 Every command accepts `--json` for CI or other tools. In a release pipeline,
 run `epsylon check --strict` so an unverifiable error-severity rule fails the

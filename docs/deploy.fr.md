@@ -493,42 +493,106 @@ epsylon build --smoke --env-file ../test.env --probe-path /api/health --expect-s
 
 ### Compilation automatique expérimentale
 
-Après `epsylon init`, vérifiez `epsylon.yaml` et les scripts de compilation.
-Pour essayer le mode standalone sans modifier le projet ni enregistrer de
-plan, lancez la commande suivante.
+Après `epsylon init`, vérifiez `epsylon.yaml`, le contexte Docker et les
+scripts du projet. Utilisez un projet de confiance et un moteur Docker
+local avec BuildKit. Pour essayer le mode standalone, lancez ces commandes
+depuis le dossier de l’application. Omettez `--env-file` si le terminal
+fournit déjà toutes les valeurs de test requises. Cet exemple affiche le
+résultat JSON et le code de sortie même en cas d’échec.
 
 ```sh
-epsylon build --auto --env-file ../test.env --timeout 300 --json
+result=$(mktemp) || exit 1
+status=0
+epsylon build --auto --env-file ../test.env --json > "$result" || status=$?
+cat "$result"
+printf 'Code de sortie %s\n' "$status"
+rm "$result"
 ```
 
-Epsylon copie l’application ou le workspace pnpm avec les modifications
-locales. Il exclut les fichiers ignorés, les emplacements habituels des
-identifiants, les caches et les anciens plans. Vérifiez le [périmètre de
-la copie](spikes/auto-workspace.md) au préalable. Les contrôles habituels
-du plan et des migrations s’exécutent dans la copie. Seul l’ajout de
-`output: "standalone"` reconnu par `fix` est autorisé. Epsylon peut créer
-une configuration absente et laisse intacte une configuration compatible.
-Les réglages contradictoires ou exécutables, les wrappers inconnus et le
-traçage manquant du workspace nécessitent une intervention manuelle.
-La détection n’exécute jamais la configuration. Docker exécute le code du
-projet et peut télécharger des dépendances.
+Pour un membre pnpm, ajoutez `--cwd apps/web` depuis la racine du workspace.
+Si nécessaire, réglez `--timeout` en secondes. Le CLI génère un plan dans
+une copie temporaire et vérifie les migrations avant de tenter l’ajout
+statique de `output: "standalone"` que peut proposer `epsylon fix`. Il peut
+créer une configuration absente ou conserver une configuration compatible.
+Une liste `data.auto.edits` vide peut aussi indiquer un refus.
 
-Vous pouvez utiliser `--cwd`, `--env-file`, `--timeout` et `--json`.
-Fournissez des valeurs de test avec les mêmes permissions que pour une
-compilation classique. Epsylon n’accorde aucun accès supplémentaire, ne
-répare aucun verrou, ne déplace aucune migration, ne modifie pas le rendu
-et n’active aucun proxy. Associer `--auto` à `--artifact-proxy`, `--smoke`,
-`--probe-path` ou `--expect-status` renvoie le code 1.
+#### Interpréter le résultat
 
-Le code 0 indique que l’image est conservée. Le code 1 signale un refus,
-un échec, une annulation, une modification des sources ou un nettoyage
-incomplet. L’objet JSON unique ajoute `data.auto` avec les chemins relatifs
-à l’application, les modifications (liste vide si aucune), l’intégrité,
-le nettoyage et la suite à donner. Consultez aussi `data.image`,
-`data.remove` et `data.cleanupFailures`. Le plan étant temporaire,
-`contextStamp` vaut `null`. Pour conserver une modification, examinez
-`epsylon fix` dans votre projet et régénérez le plan. La commande `deploy`
-n’applique aucune modification automatique.
+| [Exemple testé](spikes/automatic-0.9.1.md) | Résultat | Vérification |
+| --- | --- | --- |
+| Stripe Starter (`mickasmt`) | Avec les entrées publiques synthétiques, Epsylon a ajouté `output: "standalone"` dans la configuration Fumadocs du fichier temporaire `next.config.ts`. Docker a construit l’image. | Vérifiez que `data.auto.config.action` vaut `updated`. Sans `NEXT_PUBLIC_GOOGLE_CLIENT_ID`, le CLI renvoie `INPUT_MISSING` avant Docker. |
+| BoxyHQ | `PLAN_INVALID` a arrêté la compilation avant toute modification. Le script lance `prisma db push`. | Examinez `epsylon fix --migrations` et l’historique SQL. Une écriture directe du schéma ne peut pas servir de tâche de migration. |
+| Rallly (`apps/web`) | `AUTO_CONFIG_UNSAFE` a interrompu la compilation avant Docker. Le simple ajout du mode standalone ne suffit pas pour ce workspace. | Examinez `epsylon fix`, le réglage de l’auto-hébergement et `outputFileTracingRoot`. |
+
+Le code 0 indique que l’image reste disponible en local. Consultez
+`data.image` pour son identifiant et son étiquette, puis utilisez la
+commande affichée dans `data.remove` pour la supprimer après vos essais.
+Le CLI ne démarre ni application, ni base, ni sonde HTTP, ni migration.
+Le code 1 signale un refus, un échec, une annulation, une modification
+des sources ou un nettoyage incomplet. Consultez d’abord `errors`,
+`data.stage` et `data.auto.nextStep`. Si vous disposez d’un journal privé
+distinct du résultat JSON, lancez `epsylon doctor --build-log ../build.log`.
+Combiner `--auto` avec `--smoke`, `--probe-path`, `--expect-status` ou
+`--artifact-proxy` renvoie le code 1.
+
+#### Limites de la copie
+
+- Epsylon copie les fichiers sur disque, y compris les modifications
+  locales, les nouveaux fichiers et les autres paquets du workspace pnpm.
+  Les règles `.gitignore` imbriquées peuvent aussi exclure des fichiers
+  suivis par Git. Les anciens plans, les métadonnées Git, les dépendances,
+  les caches, les fichiers dotenv et les chemins habituels des identifiants
+  sont exclus. Les liens dangereux sont refusés. Vérifiez les
+  [règles de copie](spikes/auto-workspace.md) et `.dockerignore`.
+- Les filtres de noms ne détectent pas les secrets inscrits dans le code.
+  Utilisez uniquement des valeurs de test. Conservez le fichier dotenv
+  explicite hors du workspace ou utilisez un fichier ordinaire `.env*`.
+  Les valeurs non vides du terminal sont prioritaires. Les arguments
+  publics peuvent se retrouver dans le navigateur. Les montages BuildKit
+  sont réservés aux secrets déjà autorisés pour la compilation. Les scripts
+  peuvent intégrer ou transmettre ces valeurs. La copie isole les
+  modifications. Docker peut exécuter du code et télécharger des dépendances.
+- À la fin de l’essai ou en cas d’annulation, Epsylon supprime la copie et
+  compare les sources retenues à leur état initial. Vérifiez que
+  `data.auto.integrity` vaut `unchanged` et `data.auto.cleanup`, `complete`.
+  Les fichiers exclus et les modifications annulées entre les deux lectures
+  échappent au contrôle. Epsylon n’annule aucune modification concurrente.
+  Inspectez `data.cleanupFailures` et supprimez uniquement les ressources
+  restantes identifiées. Un arrêt brutal peut empêcher tout nettoyage.
+  Docker conserve son cache partagé et ses images de base.
+
+#### Conserver une modification pour le déploiement
+
+Une compilation locale réussie laisse la configuration et le plan
+d’origine intacts. `data.contextStamp` vaut `null`. Un futur déploiement
+repart de la révision Git sélectionnée et ne reprend pas cette modification
+temporaire. Pour la conserver, lancez `epsylon fix` dans le projet d’origine,
+examinez le diff, puis lancez `epsylon fix --apply <preview-id>` avec
+l’identifiant de cet aperçu. Régénérez le plan avec `epsylon plan`,
+testez-le et enregistrez les changements validés dans Git avant de déployer.
+La réparation d’un verrou, l’accès à une entrée privée et la séparation
+d’une migration nécessitent chacun une validation distincte.
+
+#### Comparer les quatre modes du benchmark
+
+| Mode | Modifications autorisées sur une copie neuve après initialisation |
+| --- | --- |
+| Intact | Aucune correction ni configuration manuelle. |
+| Assisté | Propositions `fix` examinées et appliquées par identifiant, avec les valeurs synthétiques communes. |
+| Automatique | Un appel réel à `build --auto`, avec des modifications temporaires et sans validation supplémentaire. |
+| Configuré | Réglages propres à l’application ou modifications manuelles, y compris celles du rendu. |
+
+Le [mode automatique](spikes/automatic-0.9.1.md) a produit 1 image sur 10.
+Stripe Starter figure aussi parmi les 3 réussites sur 10 du
+[mode assisté](spikes/assisted-0.9.1.md). Comparez chaque mode séparément.
+Additionner les scores compterait deux fois la même application. Le banc
+d’essai supprime l’étiquette locale après vérification et mesure HTTP et
+PostgreSQL séparément. Les [résultats 0.9.0](spikes/public-apps-0.9.md)
+reposent sur les validations d’origine.
+
+L’intégration de ce mode au déploiement, la réécriture des migrations
+complexes, l’adaptation des images et les corrections du prérendu sont
+reportées à la version 0.10.0.
 
 ## Prévisualiser un déploiement
 
