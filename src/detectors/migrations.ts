@@ -49,7 +49,7 @@ const change =
 const candidate = /(?:^|[/:._-])(?:migrat(?:e|ions?)|db[-_:]?(?:push|reset|deploy))(?=$|[/:._-])/i;
 
 type Risk = "direct" | "conditional" | "unresolved";
-export type MigrationRisk = { kind: Risk; path: string; action: string };
+export type MigrationRisk = { kind: Risk; path: string; action: string; operation?: "schema-push" };
 
 export function migrationMessage(risk: MigrationRisk) {
   const reason = {
@@ -175,7 +175,15 @@ function packageRisks(
   const risks: MigrationRisk[] = [];
   const seen = new Set<string>();
   function script(command: string, path: string, depth: number, conditional = false) {
-    if (change.test(command)) risks.push(finding(conditional ? "conditional" : "direct", path));
+    if (change.test(command)) {
+      const risk = finding(conditional ? "conditional" : "direct", path);
+      if (/\bprisma\s+db\s+push\b/.test(command)) {
+        risk.operation = "schema-push";
+        risk.action =
+          "prisma db push writes the schema directly without applying a versioned SQL history. Never promote a push or reset. Keep the build blocked. Review the SQL history and verify a separate database.migrations job before replacing the install/build hook. Preserve client generation and next build.";
+      }
+      risks.push(risk);
+    }
     for (const [, file] of command.matchAll(
       /(?:^|[\s;&|])(?:node|tsx|ts-node(?:-esm)?|bun)\s+(?:(?:--(?:loader|import|require)|-r)\s+\S+\s+|--[\w=-]+\s+)*["']?([\w./-]+)/g,
     )) {

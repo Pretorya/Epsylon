@@ -422,6 +422,39 @@ export default defineConfig({schema:path.join('prisma','schema.prisma'),migratio
       expect(scripts().build).toBe("next build");
     },
   );
+  it("keeps a frozen npm mismatch visible after approving a supported migration split", () => {
+    writeFileSync(
+      join(root, "package-lock.json"),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          "": { dependencies: { next: "15", pg: "8", prisma: "6" } },
+          "node_modules/next": { version: "15.0.0" },
+          "node_modules/pg": { version: "8.0.0" },
+          "node_modules/prisma": { version: "6.0.0" },
+        },
+      }),
+    );
+    writeFileSync(join(root, "bun.lock"), "private-value");
+    project({ build: "prisma migrate deploy && next build" });
+    const proposal = preview().data;
+    expect(proposal.action).toBe("preview");
+    const result = preview("--apply", proposal.previewId).data;
+    expect(result.action).toBe("applied");
+    expect(scripts().build).toBe("next build");
+    for (const data of [result, preview().data]) {
+      expect(data.next).toContain("fix --lockfile");
+      expect(data.installWarnings.join(" ")).toMatch(
+        /next requested 16, locked 15.0.0.*npm ci.*--allow-network/,
+      );
+    }
+    const repair = fix(root, "--lockfile").data;
+    expect(repair.action).toBe("manual");
+    expect(repair.previewId).toBeUndefined();
+    expect(repair.reason).toContain("configured work");
+    expect(cli(root, "--lockfile").out).toContain("next requested 16, locked 15.0.0");
+    expect(readFileSync(join(root, "bun.lock"), "utf8")).toBe("private-value");
+  });
   it("checks the ixartz journal and leaves dotenv and the named scripts available locally", () => {
     project(
       {
@@ -494,6 +527,11 @@ export default defineConfig({out:'./migrations',dialect:'postgresql',dbCredentia
     const { data } = preview();
     expect(data.action).toBe("manual");
     expect(data.previewId).toBeUndefined();
+    if (build.includes("prisma db push")) {
+      expect(data.reason).toMatch(/scripts.build.*prisma db push.*versioned SQL history/);
+      expect(cli(root, "--migrations").out).toContain("Keep the build blocked");
+      expect(data.diff).toBeUndefined();
+    }
     expect(scripts().build).toBe(build);
   });
   it("fails closed on duplicate JSON keys without exposing unrelated values", () => {
@@ -952,6 +990,9 @@ runMigrate().catch((err)=>{console.error('failure');console.error(err);process.e
       /SKIP_DB_CHECK.*SKIP_DB_MIGRATION.*DIRECT_DATABASE_URL.*prisma\/migrations/,
     );
     expect(data.previewId).toBeUndefined();
+    expect(data.reason).toContain("connection and PostgreSQL version validation");
+    expect(data.reason).toContain("skipped migration cannot authorize rollout");
+    expect(data.diff).toBeUndefined();
     expect(readFileSync(pkg(), "utf8")).toBe(source);
   });
 });

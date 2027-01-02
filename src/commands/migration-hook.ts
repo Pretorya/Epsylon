@@ -29,6 +29,8 @@ export function proposeMigrationHook(
 ) {
   const risks = migrationRisks(cwd);
   if (!risks.length) return { kind: "unchanged" as const, file };
+  const push = risks.find((r) => r.operation === "schema-push");
+  if (push) return manual(`${push.path}. ${push.action}`);
   const risk = risks[0];
   function readLocal(path: string) {
     let dir = cwd;

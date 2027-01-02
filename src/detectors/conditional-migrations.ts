@@ -132,5 +132,5 @@ export function checkDbAdvice(cwd: string, read: (path: string) => string | unde
     !checks.has("checkConnection")
   )
     return;
-  return "From the app root, scripts/check-db.js can exit successfully on SKIP_DB_CHECK. SKIP_DB_MIGRATION guards prisma migrate deploy (DIRECT_DATABASE_URL or DATABASE_URL, prisma/migrations). Preserve environment checks, client generation, connection and PostgreSQL version validation, order and failure exits. Cannot prove equivalent branches for a separate job.";
+  return "From the app root, scripts/check-db.js can exit successfully on SKIP_DB_CHECK. SKIP_DB_MIGRATION guards prisma migrate deploy (DIRECT_DATABASE_URL or DATABASE_URL, prisma/migrations). Preserve environment checks, client generation, connection and PostgreSQL version validation, order and failure exits. A bare migration job cannot prove equivalent validation or skip behavior. Keep the build blocked. Review both branches and verify that failed checks or a skipped migration cannot authorize rollout.";
 }
