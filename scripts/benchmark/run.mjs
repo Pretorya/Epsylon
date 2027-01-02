@@ -40,15 +40,19 @@ function checked(cmd, args, options) {
 function checkout({ repo, sha }, root) {
   const archive = join(work, `${sha}.tar.gz`);
   if (!existsSync(archive))
-    checked("curl", [
-      "-q",
-      "--retry",
-      "2",
-      "-fsSL",
-      `https://codeload.github.com/${repo}/tar.gz/${sha}`,
-      "-o",
-      archive,
-    ]);
+    checked(
+      "curl",
+      [
+        "-q",
+        "--retry",
+        "2",
+        "-fsSL",
+        `https://codeload.github.com/${repo}/tar.gz/${sha}`,
+        "-o",
+        archive,
+      ],
+      { timeout: 600_000 },
+    );
   mkdirSync(root);
   // The root directory of an archive requested by full SHA contains the same SHA.
   const header = checked("tar", ["-tzf", archive]);
@@ -138,7 +142,9 @@ const fixes = profile === "--fixes";
 const conditional = profile === "--conditional";
 const database = conditional || profile === "--postgres";
 const artifacts = profile === "--artifacts";
-const matrix = profile === "--matrix";
+// The release replay runs the expanded assisted profile separately.
+const controls = profile === "--controls";
+const matrix = controls || profile === "--matrix";
 const comparison = matrix || profile === "--comparison";
 const lock = comparison
   ? reviewedLock(selected)
@@ -372,6 +378,8 @@ export async function GET() {
   }
   try {
     result.build = build();
+    if (controls && digest(snapshot(root, cwd)) !== result.source)
+      throw Error("Source changed during the control build");
     if (artifacts || result.build !== 0) return result;
     startup(tag, values, result, app);
     if (!database) return result;
@@ -535,7 +543,9 @@ if (profile === "--automatic") {
 } else {
   const samples = apps.filter((app) => !sample || app.repo === sample);
   if (!samples.length) throw Error("Unknown sample");
-  for (const mode of matrix ? ["original", "assisted", "configured"] : ["original", "configured"]) {
+  for (const mode of matrix && !controls
+    ? ["original", "assisted", "configured"]
+    : ["original", "configured"]) {
     for (const app of samples) {
       const key = `${app.sha.slice(0, 12)}-${mode}`;
       process.stdout.write(`${app.repo} ${mode}\n`);

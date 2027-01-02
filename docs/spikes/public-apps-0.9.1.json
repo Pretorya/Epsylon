@@ -1,0 +1,392 @@
+{
+  "protocol": "release-0.9.1",
+  "cliRevision": "8716876370be2cb91d085fa94f9c50897bda81cc",
+  "baselineRevision": "851a4d4c2a2b99c1f3ff3756e752b5c7da831224",
+  "total": 10,
+  "targets": {
+    "initialized": 10,
+    "assisted": 4,
+    "configured": 8,
+    "http": 7,
+    "postgres": 6
+  },
+  "stretch": {
+    "original": 1,
+    "http": 8
+  },
+  "exploratory": {
+    "automatic": [
+      1,
+      3
+    ]
+  },
+  "observed": {
+    "initialized": 10,
+    "original": 0,
+    "assisted": 3,
+    "automatic": 1,
+    "configured": 8,
+    "http": 7,
+    "postgres": 6
+  },
+  "rows": [
+    {
+      "repo": "nextjs/saas-starter",
+      "sha": "6e33e58b1e553a41fe22e6b941a7229a002de361",
+      "initial": "e1862d3c574386048ec669897cf50644a3a6778896adfce17cd14db0dd53561c",
+      "images": {
+        "original": "failed",
+        "assisted": "failed",
+        "automatic": "failed",
+        "configured": "built"
+      },
+      "checkExit": {
+        "original": 1,
+        "assisted": 1,
+        "automatic": 1,
+        "configured": 1
+      },
+      "approvals": 3,
+      "assistedSource": "aebf9af5020114ac26f5ae1ce1c3976a2fbed9946dc6b36ef0575ff86486b20f",
+      "configuredSource": "037f31a115731dd4214f8e28c545f40d5965746f37ca71b48a8f93af3cc55d34",
+      "temporaryEdit": "updated",
+      "automaticRefusal": null,
+      "assistedRoot": null,
+      "assistedHttp": false,
+      "configuredRoot": 200,
+      "guestRedirect": false,
+      "http": "postgres",
+      "postgres": {
+        "root": 200,
+        "path": "/api/epsylon-benchmark",
+        "status": 200,
+        "operation": "users",
+        "migrations": 1,
+        "verified": true,
+        "cleanup": true
+      },
+      "regressions": []
+    },
+    {
+      "repo": "vercel/chatbot",
+      "sha": "a8989b522fa3672a2ae52f053105e40993b36ca1",
+      "initial": "9773a56cad8a2256729aeef0b443ccf6eef5fbfc65f2f440d4960ef3d72aebbe",
+      "images": {
+        "original": "blocked",
+        "assisted": "built",
+        "automatic": "blocked",
+        "configured": "built"
+      },
+      "checkExit": {
+        "original": 1,
+        "assisted": 1,
+        "automatic": 1,
+        "configured": 1
+      },
+      "approvals": 3,
+      "assistedSource": "2a902a41780c07ee5ff224b4ae03ef3de44d1fcd05a4533902b0073b51857cd6",
+      "configuredSource": "37363ce1b8e5bc639af187ff11f7549c39a4d08c5375a20b187ab7dd1a4d41e7",
+      "temporaryEdit": null,
+      "automaticRefusal": "migration",
+      "assistedRoot": 307,
+      "assistedHttp": true,
+      "configuredRoot": 307,
+      "guestRedirect": true,
+      "http": "postgres",
+      "postgres": {
+        "root": 307,
+        "path": "/api/auth/epsylon-benchmark",
+        "status": 200,
+        "operation": "User",
+        "migrations": 1,
+        "verified": true,
+        "cleanup": true
+      },
+      "regressions": []
+    },
+    {
+      "repo": "ixartz/Next-js-Boilerplate",
+      "sha": "bdb82ed7a8527830f67c11cd9964d57386f30d97",
+      "initial": "551dfd4472f3435809ca5003e5c5174e1637eeaeb7ab0efc041cd4f996f287bb",
+      "images": {
+        "original": "blocked",
+        "assisted": "failed",
+        "automatic": "blocked",
+        "configured": "built"
+      },
+      "checkExit": {
+        "original": 1,
+        "assisted": 1,
+        "automatic": 1,
+        "configured": 1
+      },
+      "approvals": 1,
+      "assistedSource": "2c2a606c69e771db52fa41a3d88503dcb2fa59b984ee4757d39c7526aaa300f7",
+      "configuredSource": "a32a25dccea3acde7253d619d05f513351600d628888db7d4e79c86c796fa460",
+      "temporaryEdit": null,
+      "automaticRefusal": "migration",
+      "assistedRoot": null,
+      "assistedHttp": false,
+      "configuredRoot": 200,
+      "guestRedirect": false,
+      "http": "postgres",
+      "postgres": {
+        "root": 200,
+        "path": "/counter",
+        "status": 200,
+        "operation": "counter",
+        "migrations": 1,
+        "verified": true,
+        "cleanup": true
+      },
+      "regressions": []
+    },
+    {
+      "repo": "spliit-app/spliit",
+      "sha": "f293974bb3f0da063c1ced76a4abeb48eddee1e3",
+      "initial": "9478e533281e6f28269f249842ac5dd135f4f0e79894a20e8ae7f8307cf6e75c",
+      "images": {
+        "original": "blocked",
+        "assisted": "built",
+        "automatic": "blocked",
+        "configured": "built"
+      },
+      "checkExit": {
+        "original": 1,
+        "assisted": 1,
+        "automatic": 1,
+        "configured": 1
+      },
+      "approvals": 3,
+      "assistedSource": "feecf7271d958b791f1173db8beb43a19de547bc99620bcf7c7b6ab7052cacb7",
+      "configuredSource": "9052d37e6a48a6e0b7511d54af433c0e7d782094198f3e20ee552d91b76a51aa",
+      "temporaryEdit": null,
+      "automaticRefusal": "migration",
+      "assistedRoot": 200,
+      "assistedHttp": true,
+      "configuredRoot": 200,
+      "guestRedirect": false,
+      "http": "postgres",
+      "postgres": {
+        "root": 200,
+        "path": "/api/health/readiness",
+        "status": 200,
+        "operation": "readiness",
+        "migrations": 28,
+        "verified": true,
+        "cleanup": true
+      },
+      "regressions": []
+    },
+    {
+      "repo": "prisma/nextjs-prisma-postgres-demo",
+      "sha": "46c82a2d42053ca6d65608263bd3f9b6a06b9f3b",
+      "initial": "3d0701431ebc58eb0312c95d9893a431bbfb69f9c86cd7dcd62a295e60288f12",
+      "images": {
+        "original": "failed",
+        "assisted": "failed",
+        "automatic": "failed",
+        "configured": "built"
+      },
+      "checkExit": {
+        "original": 0,
+        "assisted": 0,
+        "automatic": 0,
+        "configured": 0
+      },
+      "approvals": 1,
+      "assistedSource": "8470cc8fc5b47bcd6e50345d2685afcedc1b226efbbbc62ff51abee00ca48488",
+      "configuredSource": "b00a62d0213c735ab7ec2dbad6c4d9d08aac1e7164f0dba3257ec9b24bf540fb",
+      "temporaryEdit": "updated",
+      "automaticRefusal": null,
+      "assistedRoot": null,
+      "assistedHttp": false,
+      "configuredRoot": 500,
+      "guestRedirect": false,
+      "http": null,
+      "postgres": {
+        "blocked": "missing-migration-history"
+      },
+      "regressions": []
+    },
+    {
+      "repo": "umami-software/umami",
+      "sha": "71b7be542490e6b7b342e4cf6873af592fbc1833",
+      "initial": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+      "images": {
+        "original": "blocked",
+        "assisted": "blocked",
+        "automatic": "blocked",
+        "configured": "built"
+      },
+      "checkExit": {
+        "original": 0,
+        "assisted": 0,
+        "automatic": 0,
+        "configured": 0
+      },
+      "approvals": 0,
+      "assistedSource": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+      "configuredSource": "a1dc55af741379c5f225b01344e451363fc8c6d08328b03124493231cfcb25c3",
+      "temporaryEdit": null,
+      "automaticRefusal": "migration",
+      "assistedRoot": null,
+      "assistedHttp": false,
+      "configuredRoot": 500,
+      "guestRedirect": false,
+      "http": "postgres",
+      "postgres": {
+        "root": 200,
+        "path": "/api/share/epsylon-missing",
+        "status": 404,
+        "operation": "share",
+        "migrations": 27,
+        "verified": true,
+        "cleanup": true
+      },
+      "regressions": []
+    },
+    {
+      "repo": "boxyhq/saas-starter-kit",
+      "sha": "abc9b686823cbfb4973c79bc36fea37a3244be6c",
+      "initial": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+      "images": {
+        "original": "blocked",
+        "assisted": "blocked",
+        "automatic": "blocked",
+        "configured": "blocked"
+      },
+      "checkExit": {
+        "original": 1,
+        "assisted": 1,
+        "automatic": 1,
+        "configured": 1
+      },
+      "approvals": 0,
+      "assistedSource": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+      "configuredSource": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+      "temporaryEdit": null,
+      "automaticRefusal": "migration",
+      "assistedRoot": null,
+      "assistedHttp": false,
+      "configuredRoot": null,
+      "guestRedirect": false,
+      "http": null,
+      "postgres": {
+        "blocked": "unsafe-db-push"
+      },
+      "regressions": []
+    },
+    {
+      "repo": "mickasmt/next-saas-stripe-starter",
+      "sha": "c6df229ae73c207e87356d5e592779c511a9b56d",
+      "initial": "54d2a483da1a147f58811dfafcadf0014250d9c864aff60d053ace32170f7ea8",
+      "images": {
+        "original": "failed",
+        "assisted": "built",
+        "automatic": "built",
+        "configured": "built"
+      },
+      "checkExit": {
+        "original": 1,
+        "assisted": 1,
+        "automatic": 1,
+        "configured": 1
+      },
+      "approvals": 1,
+      "assistedSource": "cc32b2da66052693425594f8cc501e8aadd710e8d35034acf1a544136298f150",
+      "configuredSource": "cc32b2da66052693425594f8cc501e8aadd710e8d35034acf1a544136298f150",
+      "temporaryEdit": "updated",
+      "automaticRefusal": null,
+      "assistedRoot": 200,
+      "assistedHttp": true,
+      "configuredRoot": 200,
+      "guestRedirect": false,
+      "http": "offline",
+      "postgres": {
+        "blocked": "unsupported-neon-websocket"
+      },
+      "regressions": []
+    },
+    {
+      "repo": "lukevella/rallly",
+      "sha": "969fc6ecdbf21f27697ca29260a8a8f0ebbfd07f",
+      "initial": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+      "images": {
+        "original": "failed",
+        "assisted": "failed",
+        "automatic": "blocked",
+        "configured": "built"
+      },
+      "checkExit": {
+        "original": 1,
+        "assisted": 1,
+        "automatic": 1,
+        "configured": 1
+      },
+      "approvals": 3,
+      "assistedSource": "6cf5f5fcbad6c83e22d5c92a96ce56a9c16fb00088cd891659b9cefbef72b03b",
+      "configuredSource": "4cabe5d3fb338a40588318b8dfd9e46e759e276502708a2b96a8605697f24c1c",
+      "temporaryEdit": null,
+      "automaticRefusal": "configuration",
+      "assistedRoot": null,
+      "assistedHttp": false,
+      "configuredRoot": 500,
+      "guestRedirect": false,
+      "http": "postgres",
+      "postgres": {
+        "root": 200,
+        "path": "/login",
+        "status": 200,
+        "operation": "instance_licenses",
+        "migrations": 186,
+        "verified": true,
+        "cleanup": true
+      },
+      "regressions": []
+    },
+    {
+      "repo": "shadcn-ui/taxonomy",
+      "sha": "298a8857c7128a0d121e7f699dfd729f23b3966d",
+      "initial": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+      "images": {
+        "original": "failed",
+        "assisted": "failed",
+        "automatic": "blocked",
+        "configured": "failed"
+      },
+      "checkExit": {
+        "original": 1,
+        "assisted": 1,
+        "automatic": 1,
+        "configured": 1
+      },
+      "approvals": 0,
+      "assistedSource": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+      "configuredSource": "eae0aed583dcbb15a34d3bb293bfd6e91d0703269f40a9e0984cb9d6d2a806c4",
+      "temporaryEdit": null,
+      "automaticRefusal": "configuration",
+      "assistedRoot": null,
+      "assistedHttp": false,
+      "configuredRoot": null,
+      "guestRedirect": false,
+      "http": null,
+      "postgres": {
+        "blocked": "unsupported-mysql"
+      },
+      "regressions": []
+    }
+  ],
+  "checks": {
+    "isolatedBuilders": 4,
+    "cleanProfiles": [
+      "controls",
+      "assisted",
+      "auto",
+      "pg"
+    ],
+    "credentialScan": "passed",
+    "unchangedOriginals": true,
+    "skippedMigrations": 0
+  }
+}
