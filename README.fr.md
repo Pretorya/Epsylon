@@ -38,7 +38,10 @@ Pour lancer `check` sur chaque pull request, copiez le workflow de
 
 Essayez [`epsylon build --auto`](docs/deploy.fr.md#compilation-automatique-expérimentale)
 pour activer le mode standalone dans une copie temporaire. Cette option
-expérimentale laisse vos fichiers de travail intacts.
+expérimentale conserve l’image locale en cas de succès et supprime la
+copie. Les déploiements suivants utilisent votre révision Git. Pour garder
+la modification, examinez le diff de `epsylon fix`, appliquez-le avec
+`epsylon fix --apply <preview-id>` et régénérez le plan.
 
 Chaque commande accepte `--json` pour la CI ou d'autres outils. Dans un pipeline
 de release, lancez `epsylon check --strict` pour qu'une règle de gravité `error`

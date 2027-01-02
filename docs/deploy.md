@@ -447,37 +447,95 @@ epsylon build --smoke --env-file ../test.env --probe-path /api/health --expect-s
 
 ### Experimental automatic build
 
-After `epsylon init`, review `epsylon.yaml` and the build scripts. To try
-standalone output without changing the app or saving a plan, run
+After `epsylon init`, review `epsylon.yaml`, the Docker context and the
+project scripts. Use a trusted project and a local Docker Engine with
+BuildKit. To try standalone output once, run the following from the app
+directory. Omit `--env-file` if the shell already supplies all required
+test inputs. This example displays the JSON and exit code even on failure.
 
 ```sh
-epsylon build --auto --env-file ../test.env --timeout 300 --json
+result=$(mktemp) || exit 1
+status=0
+epsylon build --auto --env-file ../test.env --json > "$result" || status=$?
+cat "$result"
+printf 'Exit code %s\n' "$status"
+rm "$result"
 ```
 
-Epsylon copies the current app or pnpm workspace, including local edits.
-It skips ignored files, common credential paths, caches and old plans.
-Review the [copy boundary](spikes/auto-workspace.md) before building.
-The normal plan and migration checks run in the copy. Only a recognized
-`fix` insertion of `output: "standalone"` is allowed. A missing config can
-be created. An already compatible config needs no edit. Conflicting or
-executable settings, unknown wrappers and missing workspace tracing require
-manual review. Detection never evaluates the config. Docker still runs
-project code and may download dependencies.
+For a pnpm member, add `--cwd apps/web` from the workspace root. Set
+`--timeout` in seconds if needed. The CLI generates a fresh plan in a
+temporary copy and runs the normal migration checks before attempting
+the same static `output: "standalone"` edit that `epsylon fix` can propose. It can
+create a missing config or leave compatible output unchanged. An empty
+`data.auto.edits` alone cannot distinguish a compatible config from a refusal.
 
-Use `--cwd`, `--env-file`, `--timeout` and `--json` as needed. Supply only
-test values under the same permissions as a plain build. Automatic builds
-never grant inputs, repair locks, move migrations, change rendering or
-enable a proxy. Combining `--auto` with `--artifact-proxy`, `--smoke`,
-`--probe-path` or `--expect-status` exits 1.
+#### Reading the result
 
-Exit 0 retains the runner image. Exit 1 indicates refusal, failure,
-cancellation, source drift or incomplete cleanup. The single JSON result
-adds `data.auto` with the app-relative config and plan paths, edits
-(an empty list for a no-op), integrity, cleanup and next step. Check
-`data.image`, `data.remove` and `data.cleanupFailures` separately. The
-temporary build cannot attest to a saved plan, so `contextStamp` is null.
-To keep an edit, review `epsylon fix` in your app and regenerate the plan.
-`deploy` never applies automatic changes.
+| [Pinned example](spikes/automatic-0.9.1.md) | What happened | What to check |
+| --- | --- | --- |
+| Stripe Starter (`mickasmt`) | With synthetic public inputs, Epsylon added `output: "standalone"` to the temporary `next.config.ts` inside the Fumadocs wrapper. Docker built the runner. | Check `data.auto.config.action` for `updated`. An absent required `NEXT_PUBLIC_GOOGLE_CLIENT_ID` causes `INPUT_MISSING` before Docker. |
+| BoxyHQ | `PLAN_INVALID` stopped the build before any edit. The build script runs `prisma db push`. | Inspect `epsylon fix --migrations` and review SQL history. A schema push cannot become a migration job. |
+| Rallly (`apps/web`) | `AUTO_CONFIG_UNSAFE` stopped the build before Docker. The workspace configuration needs more than a standalone insertion. | Inspect `epsylon fix`, the self-hosting setting and `outputFileTracingRoot` manually. |
+
+Exit 0 keeps a local image. Check `data.image` for its ID and tag and use
+the displayed `data.remove` command when finished. No app, database, HTTP
+probe or migration job runs. Exit 1 covers refusals, build failures,
+cancellation, source changes and incomplete cleanup. Start with `errors`,
+`data.stage` and `data.auto.nextStep`. For a private build log obtained
+separately, run `epsylon doctor --build-log ../build.log`. Keep that log
+separate from the JSON result. Combining `--auto` with `--smoke`,
+`--probe-path`, `--expect-status` or `--artifact-proxy` exits 1.
+
+#### What the copy protects
+
+- Epsylon copies the files on disk, including uncommitted changes, new
+  files and pnpm siblings. Nested `.gitignore` rules can exclude tracked
+  files too. Old plans, Git metadata, dependencies, caches, dotenv files
+  and common credential paths are omitted. Unsafe links are refused.
+  Check the [copy rules](spikes/auto-workspace.md) and `.dockerignore`.
+- Filename filters cannot find secrets embedded in source. Use test inputs
+  only. Keep the explicit dotenv file outside the workspace or use a regular
+  `.env*` file. Nonempty shell values take precedence. Public arguments can
+  reach browser bundles. Only previously authorized build secrets use
+  BuildKit mounts. Project scripts can still embed or transmit values.
+  The copy isolates edits. Docker can run code and download dependencies.
+- On completion or cancellation Epsylon removes the temporary copy and
+  compares the selected source with the initial snapshot. Check
+  `data.auto.integrity` and `data.auto.cleanup` for `unchanged` and
+  `complete`. Excluded files and edits reverted between scans escape this
+  check. Concurrent edits are never rolled back. Inspect `data.cleanupFailures`
+  and remove only verified leftovers. A forced stop can prevent cleanup
+  entirely. Docker retains its shared cache and base images.
+
+#### Keeping a change for deployment
+
+A successful local image leaves the original configuration and saved plan
+untouched. `data.contextStamp` is null. A future deployment builds from the
+selected Git revision and cannot reuse this temporary edit. To keep it,
+run `epsylon fix` in the original app, review the diff, then run
+`epsylon fix --apply <preview-id>` with that preview's ID. Regenerate the
+plan with `epsylon plan`, test it and commit the reviewed changes before
+deploying. Lock repairs, private build access and migration splits each
+require their own review.
+
+#### Comparing the four benchmark modes
+
+| Mode | Allowed changes on a fresh checkout after initialization |
+| --- | --- |
+| Untouched | No application fixes or manual settings. |
+| Assisted | Only reviewed `fix` proposals applied by their IDs, with shared synthetic defaults. |
+| Automatic | One real `build --auto` with temporary edits and no extra approvals. |
+| Configured | Explicit application-specific settings or manual changes, including rendering changes. |
+
+The [automatic pass](spikes/automatic-0.9.1.md) built 1/10 images. Stripe
+Starter also appears in the [assisted pass](spikes/assisted-0.9.1.md)
+at 3/10. Compare each mode independently. Adding the scores would count
+the same application twice. The benchmark removes the retained tag after
+inspection and measures HTTP and PostgreSQL separately. The
+[0.9.0 results](spikes/public-apps-0.9.md) use the original approval set.
+
+Automatic deployment integration, complex migration rewrites, image
+adaptation and prerender corrections are deferred to 0.10.0.
 
 ## Preview a deployment
 
