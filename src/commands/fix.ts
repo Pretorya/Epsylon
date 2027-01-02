@@ -149,9 +149,17 @@ export function runFix(
     }
   }
 
-  // Other fix modes only provide installation advice.
+  // A migration approval does not repair the frozen install. Advisory inspection
+  // after a successful write must never turn it into a reported apply failure.
   let routes: ReturnType<typeof routeAccess> = [];
   let install: ReturnType<typeof previewLockfile> | undefined;
+  if (migrations && apply !== undefined && change.file === "package.json") {
+    try {
+      install = previewLockfile(app);
+    } catch {
+      // The next plan will inspect the lockfile again.
+    }
+  }
   if (apply === undefined) {
     try {
       install = previewLockfile(app);
@@ -189,6 +197,15 @@ export function runFix(
     next = migrations
       ? "Check the scripts and database.migrations, then run epsylon doctor."
       : "Review the configuration manually, then run epsylon fix again.";
+  }
+  if (
+    migrations &&
+    (action === "unchanged" || (action === "applied" && change.file === "package.json")) &&
+    install?.toolchain.manager === "npm" &&
+    install.toolchain.metadata.status === "stale"
+  ) {
+    next =
+      "The migration review leaves a frozen npm ci mismatch. Run epsylon fix --lockfile offline to review eligibility before rebuilding. Review the migration job and SQL with epsylon plan.";
   }
   if (json) {
     writeJsonEnvelope(io, {

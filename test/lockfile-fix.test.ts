@@ -68,6 +68,7 @@ afterEach(() => {
 });
 describe("reviewed lockfile repair", () => {
   it("requires explicit resolution and network approval and repeats a clean install before replacing only the lock", () => {
+    expect(invoke().data.reason).toContain("eligible for reviewed repair");
     expect(invoke().data.next).toContain("--resolve --allow-network");
     expect(invoke({ resolve: true }).errors[0].code).toBe("FIX_NETWORK_REQUIRED");
     expect(npm).not.toHaveBeenCalled();

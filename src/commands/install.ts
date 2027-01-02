@@ -163,7 +163,11 @@ function lockfileDiagnostics(
   }
   if (commands && (installWarnings.length || skipped.length)) {
     const verify = manager === "npm" ? "npm ci --ignore-scripts" : commands.check;
-    const advice = `Check in a clean copy at the ${root} with ${commands.check}. If needed, run ${commands.repair}, review the diff and verify with ${verify} before committing.`;
+    const ambiguousNpm =
+      manager === "npm" && otherLockfiles.length && info.metadata.status === "stale";
+    const advice = ambiguousNpm
+      ? "The frozen npm ci install is blocked. Confirm the authoritative manager before any repair. Run epsylon fix --lockfile offline to review eligibility. Only a standalone public npm lock with no competing lockfiles can qualify. Resolution and verification require explicit --allow-network. In a clean npm copy, check with npm ci --dry-run --ignore-scripts. For an approved npm install --package-lock-only --ignore-scripts resolution, review the diff and verify with npm ci --ignore-scripts."
+      : `Check in a clean copy at the ${root} with ${commands.check}. If needed, run ${commands.repair}, review the diff and verify with ${verify} before committing.`;
     const messages = installWarnings.length ? installWarnings : skipped;
     messages[messages.length - 1] += ` ${advice}`;
   }

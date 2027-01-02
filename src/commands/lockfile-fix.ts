@@ -97,7 +97,7 @@ function inspect(app: string) {
   const { toolchain, stack } = previewLockfile(app);
   if (toolchain.otherLockfiles.length)
     return manual(
-      "Competing lockfiles. Confirm the authoritative manager manually. For npm, isolate package.json and package-lock.json in a clean directory and compare the result. Keep the originals.",
+      "Competing lockfiles prevent automatic repair. Confirm the authoritative manager manually. For a standalone public npm project only, isolate package.json and package-lock.json in a clean directory and rerun epsylon fix --lockfile offline there. Keep the originals. This manual selection is configured work.",
     );
   if (toolchain.manager !== "npm" || toolchain.lockfile !== file || toolchain.install !== "npm ci")
     return manual(
@@ -197,7 +197,7 @@ export function runLockfileFix(
         });
       else
         io.writeOut(
-          `${summary}\n${file} ${action}\n${reason}\n${proposal && !proposal.verified ? proposal.diff : ""}${next}\n`,
+          `${summary}\n${file} ${action}\n${reason}\n${installWarnings.map((w) => w + "\n").join("")}${proposal && !proposal.verified ? proposal.diff : ""}${next}\n`,
         );
       return EXIT_SUCCESS;
     };
@@ -210,7 +210,7 @@ export function runLockfileFix(
     if (!resolve && apply === undefined)
       return finish(
         "manual",
-        `Stale npm lock. Review ${inputs.npm ? `npm ${inputs.npm}` : "the bundled npm version"} in ${process.env.EPSYLON_NPM_IMAGE ? "the EPSYLON_NPM_IMAGE override" : `node:${inputs.node}-alpine`}. Resolution requires a local Docker image and network access. Scripts stay disabled.`,
+        `Stale npm lock eligible for reviewed repair. Keep npm ci. Review ${inputs.npm ? `npm ${inputs.npm}` : "the bundled npm version"} in ${process.env.EPSYLON_NPM_IMAGE ? "the EPSYLON_NPM_IMAGE override" : `node:${inputs.node}-alpine`}. Resolution requires a local Docker image and network access. Scripts stay disabled.`,
         `To prepare a candidate, run ${again}`,
       );
     if (!allowNetwork)
