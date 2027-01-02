@@ -236,6 +236,7 @@ export function runFix(
       io.writeOut(
         `${row.name} (${row.phase}) ${row.delivery} -> ${row.proposedDelivery} [${row.decision}]\n`,
       );
+      if (buildInputs && row.review) io.writeOut(`  ${row.review}\n`);
       for (const e of row.evidence)
         io.writeOut(`  ${e.source} ${e.reason} (${e.phase}, ${e.requirement})\n`);
     }

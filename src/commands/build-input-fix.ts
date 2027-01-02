@@ -2,6 +2,7 @@ import { join, relative, sep } from "node:path";
 import { listSourceFiles, scanEnv } from "../detectors/env-scan.js";
 import { SourceReview } from "../detectors/source-review.js";
 import { toolchainInput, workspacePackages } from "../detectors/stack.js";
+import { reviewedUmamiInputs, umamiBuildAdvice } from "../detectors/umami-inputs.js";
 import { MANIFEST_FILENAME as file, parseManifestYaml } from "../manifest/document.js";
 import { isMachineVariable, isPostgresUrl } from "../manifest/environment.js";
 import { environmentInputs } from "./environment-inputs.js";
@@ -40,6 +41,8 @@ export function proposeBuildInput(
     inspect(dir, `${dep.dir}/`);
   }
   const vars = manifest.environment.variables;
+  const umami =
+    cwd === root && manifest.database.postgres.detected && reviewedUmamiInputs(cwd, read);
   const rows = environmentInputs(review, manifest)
     .filter((row) => !name || row.name === name)
     .map((row) => {
@@ -47,8 +50,11 @@ export function proposeBuildInput(
       const required = row.evidence.some(
         (e) => e.requirement === "required" && (e.phase === "shared" || e.phase === "build"),
       );
+      const bypass = row.name === "SKIP_DB_CHECK" || row.name === "SKIP_DB_MIGRATION";
+      const advice = umami ? umamiBuildAdvice(row.name, row.evidence) : undefined;
       const eligible =
-        required &&
+        !bypass &&
+        (required || (advice !== undefined && entries[0]?.secret !== false)) &&
         entries.length <= 1 &&
         /^[A-Za-z_]\w*$/.test(row.name) &&
         entries[0]?.build === undefined &&
@@ -69,7 +75,10 @@ export function proposeBuildInput(
                 row.phase === "runtime-only"
               ? "keep"
               : "manual";
-      return { ...row, proposedDelivery, decision };
+      const action = bypass
+        ? "Keep database checks and migrations enabled. Review the migration job separately."
+        : row.action;
+      return { ...row, action, proposedDelivery, decision, ...(advice ? { review: advice } : {}) };
     });
   const result = { file, environmentInputs: rows };
   const row = rows[0];
@@ -94,6 +103,7 @@ export function proposeBuildInput(
   const path: (string | number)[] = ["environment", "variables"];
   let setting = "build: true";
   let reason = `Require ${name} as a private BuildKit secret during the build. Review the build code before granting access.`;
+  if (row.review) reason += ` ${row.review}`;
   if (variable) {
     variable.build = true;
     path.push(index);

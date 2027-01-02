@@ -145,3 +145,15 @@ review a new preview. To undo a migration split, restore the reviewed
 script values. For Next.js, remove only the inserted lines and import,
 or remove a newly created file after confirming it contains no later edits.
 See the [operator guide](../deploy.md#nextjs-standalone-output).
+
+## Amendment for Umami build inputs (#314)
+
+The reviewed [Umami build](../spikes/umami-inputs-0.9.1.md) admits two
+exceptions to the required-input rule. Its default environment check
+requires a database URL unless an override is set. Its GeoLite downloader
+accepts an optional flag. Keep the original conditional and optional
+observations in the report. Require the exact command sequence, both
+reviewed input scripts and independent approval of each private mount.
+The migration review remains separate. Never propose SKIP_DB_CHECK or
+SKIP_DB_MIGRATION as build inputs. Leave local database restrictions,
+runtime delivery and network access unchanged.
