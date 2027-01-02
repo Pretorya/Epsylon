@@ -17,6 +17,9 @@ importers:
       commander:
         specifier: ^15.1.0
         version: 15.1.0
+      ignore:
+        specifier: ^7.0.19
+        version: 7.0.19
       semver:
         specifier: ^7.8.6
         version: 7.8.6
@@ -646,6 +649,10 @@ packages:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
+
+  ignore@7.0.19:
+    resolution: {integrity: sha512-dCpERGuqnM2t8mqY1DeOi3McgAs3IgQvh/VR26Zlh6MAxw8xjhTt3P07W4jSxHltgraoTQ7cGosQpGmvB6by3A==}
+    engines: {node: '>= 4'}
 
   js-tokens@10.0.2:
     resolution: {integrity: sha512-DXL98F5NsFBwDz7kcb4UUlrg9ePDgBCPjK4inUYi5gahxsTrKNW8Oh6F3WAuh7hntbP41EL/DkUYccRsDfLQLQ==}
@@ -1288,6 +1295,8 @@ snapshots:
 
   fsevents@2.3.3:
     optional: true
+
+  ignore@7.0.19: {}
 
   js-tokens@10.0.2: {}
 

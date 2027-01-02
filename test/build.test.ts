@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +16,7 @@ import { runDoctor } from "../src/commands/doctor.js";
 import { runInit } from "../src/commands/init.js";
 import { runPlan } from "../src/commands/plan.js";
 import { generateDockerFiles } from "../src/generators/docker.js";
+import { autoBuild } from "../src/local/auto-build.js";
 import type { DockerRun } from "../src/local/docker.js";
 import { readManifestFile, writeManifestFile } from "../src/manifest/document.js";
 
@@ -608,5 +618,74 @@ describe("opt-in artifact proxy", () => {
     expect(result.errors[0].message).toContain(hint);
     expect(result.data.artifactDiagnostics?.[0]?.cause).toBe(cause);
     expect(docker.calls.filter((c) => c.args[0] === "build")).toHaveLength(1);
+  });
+});
+
+describe("internal isolated build", () => {
+  it.each(["success", "drift", "build", "cancel", "cleanup"])(
+    "plans only in the copy and handles %s",
+    async (kind) => {
+      const { root, cwd } = project(false, true);
+      const stale = join(cwd, ".epsylon", "Dockerfile");
+      writeFileSync(stale, "stale user output");
+      const source = join(cwd, "local.ts");
+      writeFileSync(source, "pending");
+      const controller = new AbortController();
+      const fake = engine(kind);
+      let context = "";
+      let copyPlan = "";
+      let seen = "";
+      const result = await autoBuild(cwd, controller.signal, {
+        env,
+        run: async (args, values, signal) => {
+          const response = await fake.run(args, values, signal);
+          if (args[0] === "build") {
+            context = args.at(-1) ?? "";
+            copyPlan = readFileSync(args[args.indexOf("--file") + 1] ?? "", "utf8");
+            seen = readFileSync(join(context, "apps/web/local.ts"), "utf8");
+            if (kind === "drift") writeFileSync(source, "other");
+            if (kind === "cancel" || kind === "cleanup") controller.abort();
+          }
+          if (kind === "cleanup" && args[1] === "rm") return { ...response, ok: false };
+          return response;
+        },
+      });
+      expect(context).not.toBe(root);
+      expect(copyPlan).toContain("FROM ");
+      expect(seen).toBe("pending");
+      expect(existsSync(context)).toBe(false);
+      expect(readFileSync(stale, "utf8")).toBe("stale user output");
+      expect(readFileSync(source, "utf8")).toBe(kind === "drift" ? "other" : "pending");
+      expect(result.integrity).toBe(kind === "drift" ? "changed" : "unchanged");
+      expect(result.errors.map((e) => e.code)).toEqual(
+        {
+          success: [],
+          drift: ["SOURCE_CHANGED"],
+          build: ["BUILD_FAILED"],
+          cancel: ["CANCELLED"],
+          cleanup: ["CANCELLED", "CLEANUP_FAILED"],
+        }[kind],
+      );
+      expect(result.cleanupFailures).toHaveLength(kind === "cleanup" ? 1 : 0);
+      expect(Boolean(result.image)).toBe(kind === "success");
+      expect(fake.resources.has("existing")).toBe(true);
+      expect(fake.resources.size).toBe(kind === "success" ? 2 : 1);
+      expect(JSON.stringify(result)).not.toContain("private-");
+    },
+  );
+
+  it("stops before Docker for cancellation, migration guards and missing inputs", async () => {
+    const { cwd } = project(false);
+    const run = vi.fn();
+    const build = (signal = new AbortController().signal) =>
+      autoBuild(cwd, signal, { run, env: {} });
+    expect((await build(AbortSignal.abort())).errors[0]?.code).toBe("CANCELLED");
+    expect((await build()).errors[0]?.code).toBe("INPUT_MISSING");
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({ scripts: { build: "prisma migrate deploy && next build" } }),
+    );
+    expect((await build()).errors[0]?.code).toBe("PLAN_INVALID");
+    expect(run).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,453 @@
+{
+  "protocol": "assisted-0.9.1",
+  "cliRevision": "f910738fd9e5132df38cd6663721580ebd96b049",
+  "total": 10,
+  "observed": {
+    "images": 3,
+    "offline200": 2,
+    "guestRedirects": 1,
+    "noOp": 3,
+    "postgres": "not-run"
+  },
+  "rows": [
+    {
+      "repo": "nextjs/saas-starter",
+      "sha": "6e33e58b1e553a41fe22e6b941a7229a002de361",
+      "mode": "assisted",
+      "init": 0,
+      "plan": 0,
+      "check": 1,
+      "build": 1,
+      "startup": null,
+      "adjustments": [],
+      "risks": [],
+      "migration": [
+        "./node_modules/.bin/drizzle-kit",
+        "migrate"
+      ],
+      "skippedMigration": false,
+      "initial": "e1862d3c574386048ec669897cf50644a3a6778896adfce17cd14db0dd53561c",
+      "approvals": [
+        {
+          "file": "next.config.ts",
+          "preview": "be9fd431c3de38c4b362e05bacb88eb7647bfbe461e89025b7ba08d28aca0275",
+          "applied": "be9fd431c3de38c4b362e05bacb88eb7647bfbe461e89025b7ba08d28aca0275",
+          "flags": [],
+          "path": "next.config.ts",
+          "diff": "--- a/next.config.ts\n+++ b/next.config.ts\n@@ -3,0 +4,1 @@\n+  output: \"standalone\",\n",
+          "before": "e1862d3c574386048ec669897cf50644a3a6778896adfce17cd14db0dd53561c",
+          "after": "581bf063994102d8a16fbef38046704eba5dc9c033471be4320f7c43d57b3ff9"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "8e8b5be3ed00f5607fd1bc5870c3ae8b4935d5e32e892f847278eee60a7d8a66",
+          "applied": "8e8b5be3ed00f5607fd1bc5870c3ae8b4935d5e32e892f847278eee60a7d8a66",
+          "flags": [
+            "--build-input",
+            "POSTGRES_URL"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -25,0 +26,1 @@\n+      build: true\n",
+          "before": "581bf063994102d8a16fbef38046704eba5dc9c033471be4320f7c43d57b3ff9",
+          "after": "cef24730db496cd05eb879e22365de4b0297926dd70f9b95f45c0c57bf0ea194"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "f236b07bebab7c60fb0a03c43e69b06d6900c7bcd8ac79118e9f97e01eb6f275",
+          "applied": "f236b07bebab7c60fb0a03c43e69b06d6900c7bcd8ac79118e9f97e01eb6f275",
+          "flags": [
+            "--build-input",
+            "STRIPE_SECRET_KEY"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -29,0 +30,1 @@\n+      build: true\n",
+          "before": "cef24730db496cd05eb879e22365de4b0297926dd70f9b95f45c0c57bf0ea194",
+          "after": "aebf9af5020114ac26f5ae1ce1c3976a2fbed9946dc6b36ef0575ff86486b20f"
+        }
+      ],
+      "reviewed": "aebf9af5020114ac26f5ae1ce1c3976a2fbed9946dc6b36ef0575ff86486b20f",
+      "source": "aebf9af5020114ac26f5ae1ce1c3976a2fbed9946dc6b36ef0575ff86486b20f",
+      "expectedRoot": [
+        200
+      ],
+      "counted": false,
+      "http": false
+    },
+    {
+      "repo": "vercel/chatbot",
+      "sha": "a8989b522fa3672a2ae52f053105e40993b36ca1",
+      "mode": "assisted",
+      "init": 0,
+      "plan": 0,
+      "check": 1,
+      "build": 0,
+      "startup": 307,
+      "adjustments": [],
+      "risks": [],
+      "migration": [
+        "./node_modules/.bin/tsx",
+        "lib/db/migrate.ts"
+      ],
+      "skippedMigration": false,
+      "initial": "9773a56cad8a2256729aeef0b443ccf6eef5fbfc65f2f440d4960ef3d72aebbe",
+      "approvals": [
+        {
+          "file": "next.config.ts",
+          "preview": "ab88816ac9cd94e8c4d7468863b86906b62e4ce8275023f5bb123b149c1a08e2",
+          "applied": "ab88816ac9cd94e8c4d7468863b86906b62e4ce8275023f5bb123b149c1a08e2",
+          "flags": [],
+          "path": "next.config.ts",
+          "diff": "--- a/next.config.ts\n+++ b/next.config.ts\n@@ -6,0 +7,1 @@\n+  output: \"standalone\",\n",
+          "before": "9773a56cad8a2256729aeef0b443ccf6eef5fbfc65f2f440d4960ef3d72aebbe",
+          "after": "d8e6c743c0a5ba1777ae5a5580faa28e50c1219c6a1684ae29ae164a991d8dbd"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "6128c613d485ae76708fc73e4061e10856b689c502a54f17de4458a8c608efe0",
+          "applied": "6128c613d485ae76708fc73e4061e10856b689c502a54f17de4458a8c608efe0",
+          "flags": [
+            "--migrations"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -12,0 +13,1 @@\n+  migrations: [\"./node_modules/.bin/tsx\",\"lib/db/migrate.ts\"]\n",
+          "before": "d8e6c743c0a5ba1777ae5a5580faa28e50c1219c6a1684ae29ae164a991d8dbd",
+          "after": "5fd4dc21d0b4f9814429df05f719bd8ce3e22e9515a15898946da65136677394"
+        },
+        {
+          "file": "package.json",
+          "preview": "2f440dd323f8b887d4b3e4322001c375feda8e1edc9a03245fabdf1a5b87c159",
+          "applied": "2f440dd323f8b887d4b3e4322001c375feda8e1edc9a03245fabdf1a5b87c159",
+          "flags": [
+            "--migrations"
+          ],
+          "path": "package.json",
+          "diff": "--- a/package.json\n+++ b/package.json\n@@ scripts.build @@\n-\"tsx lib/db/migrate && next build\"\n+\"next build\"\n",
+          "before": "5fd4dc21d0b4f9814429df05f719bd8ce3e22e9515a15898946da65136677394",
+          "after": "2a902a41780c07ee5ff224b4ae03ef3de44d1fcd05a4533902b0073b51857cd6"
+        }
+      ],
+      "reviewed": "2a902a41780c07ee5ff224b4ae03ef3de44d1fcd05a4533902b0073b51857cd6",
+      "source": "2a902a41780c07ee5ff224b4ae03ef3de44d1fcd05a4533902b0073b51857cd6",
+      "conditional": true,
+      "guestRedirect": true,
+      "expectedRoot": [
+        307
+      ],
+      "counted": true,
+      "http": true
+    },
+    {
+      "repo": "ixartz/Next-js-Boilerplate",
+      "sha": "bdb82ed7a8527830f67c11cd9964d57386f30d97",
+      "mode": "assisted",
+      "init": 0,
+      "plan": 0,
+      "check": 1,
+      "build": 1,
+      "startup": null,
+      "adjustments": [],
+      "risks": [],
+      "migration": [
+        "./node_modules/.bin/drizzle-kit",
+        "migrate"
+      ],
+      "skippedMigration": false,
+      "initial": "551dfd4472f3435809ca5003e5c5174e1637eeaeb7ab0efc041cd4f996f287bb",
+      "approvals": [
+        {
+          "file": "package.json",
+          "preview": "183536d9bb6018ab8a8342c5ae63c64b455bc0b16041ccca5396c59bebaf35bb",
+          "applied": "183536d9bb6018ab8a8342c5ae63c64b455bc0b16041ccca5396c59bebaf35bb",
+          "flags": [
+            "--migrations"
+          ],
+          "path": "package.json",
+          "diff": "--- a/package.json\n+++ b/package.json\n@@ scripts.build @@\n-\"run-s db:migrate build:next\"\n+\"run-s build:next\"\n",
+          "before": "551dfd4472f3435809ca5003e5c5174e1637eeaeb7ab0efc041cd4f996f287bb",
+          "after": "2c2a606c69e771db52fa41a3d88503dcb2fa59b984ee4757d39c7526aaa300f7"
+        }
+      ],
+      "reviewed": "2c2a606c69e771db52fa41a3d88503dcb2fa59b984ee4757d39c7526aaa300f7",
+      "source": "2c2a606c69e771db52fa41a3d88503dcb2fa59b984ee4757d39c7526aaa300f7",
+      "expectedRoot": [
+        200
+      ],
+      "counted": false,
+      "http": false
+    },
+    {
+      "repo": "spliit-app/spliit",
+      "sha": "f293974bb3f0da063c1ced76a4abeb48eddee1e3",
+      "mode": "assisted",
+      "init": 0,
+      "plan": 0,
+      "check": 1,
+      "build": 0,
+      "startup": 200,
+      "adjustments": [],
+      "risks": [],
+      "migration": [
+        "./node_modules/.bin/prisma",
+        "migrate",
+        "deploy"
+      ],
+      "skippedMigration": false,
+      "initial": "9478e533281e6f28269f249842ac5dd135f4f0e79894a20e8ae7f8307cf6e75c",
+      "approvals": [
+        {
+          "file": "package.json",
+          "preview": "5a759ab2417c2efa58f79295c31a566b588f33ec7cb9099a7ccc15a42d771e28",
+          "applied": "5a759ab2417c2efa58f79295c31a566b588f33ec7cb9099a7ccc15a42d771e28",
+          "flags": [
+            "--migrations"
+          ],
+          "path": "package.json",
+          "diff": "--- a/package.json\n+++ b/package.json\n@@ scripts.build @@\n-\"next build\"\n+\"prisma generate && next build\"\n@@ scripts.postinstall @@\n-\"prisma migrate deploy && prisma generate\"\n",
+          "before": "9478e533281e6f28269f249842ac5dd135f4f0e79894a20e8ae7f8307cf6e75c",
+          "after": "ed673c72c8fd24cc2f53e055e51c1b3cad1f4e6cdce306b5cc1b921b095696bb"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "b913ef3ce41ae5d36a92c43128b23e2ef2695e7e4769650a871e029a479f3a69",
+          "applied": "b913ef3ce41ae5d36a92c43128b23e2ef2695e7e4769650a871e029a479f3a69",
+          "flags": [
+            "--build-input",
+            "POSTGRES_PRISMA_URL"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -62,0 +63,1 @@\n+      build: true\n",
+          "before": "ed673c72c8fd24cc2f53e055e51c1b3cad1f4e6cdce306b5cc1b921b095696bb",
+          "after": "5978c0bacbd7f49b578c4ed6440c7d93c115be39c22db50ecf1b432042b515a0"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "d72d80a8db81a2513ea0e4bdf14a157c4100d9c2960f196a45d587bd2cd44fbc",
+          "applied": "d72d80a8db81a2513ea0e4bdf14a157c4100d9c2960f196a45d587bd2cd44fbc",
+          "flags": [
+            "--build-input",
+            "POSTGRES_URL_NON_POOLING"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -66,0 +67,1 @@\n+      build: true\n",
+          "before": "5978c0bacbd7f49b578c4ed6440c7d93c115be39c22db50ecf1b432042b515a0",
+          "after": "feecf7271d958b791f1173db8beb43a19de547bc99620bcf7c7b6ab7052cacb7"
+        }
+      ],
+      "reviewed": "feecf7271d958b791f1173db8beb43a19de547bc99620bcf7c7b6ab7052cacb7",
+      "source": "feecf7271d958b791f1173db8beb43a19de547bc99620bcf7c7b6ab7052cacb7",
+      "expectedRoot": [
+        200
+      ],
+      "counted": true,
+      "http": true
+    },
+    {
+      "repo": "prisma/nextjs-prisma-postgres-demo",
+      "sha": "46c82a2d42053ca6d65608263bd3f9b6a06b9f3b",
+      "mode": "assisted",
+      "init": 0,
+      "plan": 0,
+      "check": 1,
+      "build": 1,
+      "startup": null,
+      "adjustments": [],
+      "risks": [],
+      "migration": null,
+      "skippedMigration": false,
+      "initial": "3d0701431ebc58eb0312c95d9893a431bbfb69f9c86cd7dcd62a295e60288f12",
+      "approvals": [
+        {
+          "file": "next.config.ts",
+          "preview": "aa53cf755a424584e7c8baa70fa027a936ab628b6fe4bda4cdb0e2dfa984696d",
+          "applied": "aa53cf755a424584e7c8baa70fa027a936ab628b6fe4bda4cdb0e2dfa984696d",
+          "flags": [],
+          "path": "next.config.ts",
+          "diff": "--- a/next.config.ts\n+++ b/next.config.ts\n@@ -3,0 +4,1 @@\n+  output: \"standalone\",\n",
+          "before": "3d0701431ebc58eb0312c95d9893a431bbfb69f9c86cd7dcd62a295e60288f12",
+          "after": "8470cc8fc5b47bcd6e50345d2685afcedc1b226efbbbc62ff51abee00ca48488"
+        }
+      ],
+      "reviewed": "8470cc8fc5b47bcd6e50345d2685afcedc1b226efbbbc62ff51abee00ca48488",
+      "source": "8470cc8fc5b47bcd6e50345d2685afcedc1b226efbbbc62ff51abee00ca48488",
+      "expectedRoot": [
+        200
+      ],
+      "counted": false,
+      "http": false
+    },
+    {
+      "repo": "umami-software/umami",
+      "sha": "71b7be542490e6b7b342e4cf6873af592fbc1833",
+      "mode": "assisted",
+      "init": 0,
+      "plan": 1,
+      "check": 1,
+      "build": null,
+      "startup": null,
+      "adjustments": [],
+      "risks": [
+        "package.json scripts.build -> scripts.check:db -> scripts/check-db.js"
+      ],
+      "migration": null,
+      "skippedMigration": false,
+      "initial": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+      "approvals": [],
+      "reviewed": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+      "source": "5222bb2cddfb47b7969b1a621a6bad2c325af566208a4a35df602a99fca00642",
+      "expectedRoot": [
+        200
+      ],
+      "counted": false,
+      "http": false
+    },
+    {
+      "repo": "boxyhq/saas-starter-kit",
+      "sha": "abc9b686823cbfb4973c79bc36fea37a3244be6c",
+      "mode": "assisted",
+      "init": 0,
+      "plan": 1,
+      "check": 1,
+      "build": null,
+      "startup": null,
+      "adjustments": [],
+      "risks": [
+        "package.json scripts.build"
+      ],
+      "migration": null,
+      "skippedMigration": false,
+      "initial": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+      "approvals": [],
+      "reviewed": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+      "source": "b2100304f06a9838179d6a46616eab1f076fcfa4f80c31a22406d6cc598f977a",
+      "expectedRoot": [
+        200
+      ],
+      "counted": false,
+      "http": false
+    },
+    {
+      "repo": "mickasmt/next-saas-stripe-starter",
+      "sha": "c6df229ae73c207e87356d5e592779c511a9b56d",
+      "mode": "assisted",
+      "init": 0,
+      "plan": 0,
+      "check": 1,
+      "build": 0,
+      "startup": 200,
+      "adjustments": [],
+      "risks": [],
+      "migration": [
+        "./node_modules/.bin/drizzle-kit",
+        "migrate"
+      ],
+      "skippedMigration": false,
+      "initial": "54d2a483da1a147f58811dfafcadf0014250d9c864aff60d053ace32170f7ea8",
+      "approvals": [
+        {
+          "file": "next.config.ts",
+          "preview": "7d9249453cad017b7ec52e92d605028c7f5f47aa3f6cd057d64fcac6c0f38162",
+          "applied": "7d9249453cad017b7ec52e92d605028c7f5f47aa3f6cd057d64fcac6c0f38162",
+          "flags": [],
+          "path": "next.config.ts",
+          "diff": "--- a/next.config.ts\n+++ b/next.config.ts\n@@ -4,0 +5,1 @@\n+  output: \"standalone\",\n",
+          "before": "54d2a483da1a147f58811dfafcadf0014250d9c864aff60d053ace32170f7ea8",
+          "after": "cc32b2da66052693425594f8cc501e8aadd710e8d35034acf1a544136298f150"
+        }
+      ],
+      "reviewed": "cc32b2da66052693425594f8cc501e8aadd710e8d35034acf1a544136298f150",
+      "source": "cc32b2da66052693425594f8cc501e8aadd710e8d35034acf1a544136298f150",
+      "expectedRoot": [
+        200
+      ],
+      "counted": true,
+      "http": true
+    },
+    {
+      "repo": "lukevella/rallly",
+      "sha": "969fc6ecdbf21f27697ca29260a8a8f0ebbfd07f",
+      "mode": "assisted",
+      "init": 0,
+      "plan": 0,
+      "check": 1,
+      "build": 1,
+      "startup": null,
+      "adjustments": [],
+      "risks": [],
+      "migration": null,
+      "skippedMigration": false,
+      "initial": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+      "approvals": [
+        {
+          "file": "epsylon.yaml",
+          "preview": "d0002c0cec64f01304f30cf2dfac8e7ee8656de6ead8647778019a7a6e0b7197",
+          "applied": "d0002c0cec64f01304f30cf2dfac8e7ee8656de6ead8647778019a7a6e0b7197",
+          "flags": [
+            "--build-input",
+            "DATABASE_URL"
+          ],
+          "path": "apps/web/epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -63,0 +64,1 @@\n+      build: true\n",
+          "before": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+          "after": "adef12c69e289604333e7749c870323bf85bd6f0b6c689a088dc081a2e10d1ea"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "37d1b32c0c506b24a805a1aa2931cfe1581f5a3f3b84278d1f94a5eccc08fc4c",
+          "applied": "37d1b32c0c506b24a805a1aa2931cfe1581f5a3f3b84278d1f94a5eccc08fc4c",
+          "flags": [
+            "--build-input",
+            "SECRET_PASSWORD"
+          ],
+          "path": "apps/web/epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -256,0 +257,1 @@\n+      build: true\n",
+          "before": "adef12c69e289604333e7749c870323bf85bd6f0b6c689a088dc081a2e10d1ea",
+          "after": "f922002f94d96048ddfbd00bc7f25b244baa6930c1fad6a3bf7c0296557c1a47"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "4f5b3a70e734242395f2f548616e4634f8b66cb455e6b8c3a3586a564c402c6e",
+          "applied": "4f5b3a70e734242395f2f548616e4634f8b66cb455e6b8c3a3586a564c402c6e",
+          "flags": [
+            "--build-input",
+            "SUPPORT_EMAIL"
+          ],
+          "path": "apps/web/epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -305,0 +306,1 @@\n+      build: true\n",
+          "before": "f922002f94d96048ddfbd00bc7f25b244baa6930c1fad6a3bf7c0296557c1a47",
+          "after": "6cf5f5fcbad6c83e22d5c92a96ce56a9c16fb00088cd891659b9cefbef72b03b"
+        }
+      ],
+      "reviewed": "6cf5f5fcbad6c83e22d5c92a96ce56a9c16fb00088cd891659b9cefbef72b03b",
+      "source": "6cf5f5fcbad6c83e22d5c92a96ce56a9c16fb00088cd891659b9cefbef72b03b",
+      "expectedRoot": [
+        200,
+        307
+      ],
+      "counted": false,
+      "http": false
+    },
+    {
+      "repo": "shadcn-ui/taxonomy",
+      "sha": "298a8857c7128a0d121e7f699dfd729f23b3966d",
+      "mode": "assisted",
+      "init": 0,
+      "plan": 0,
+      "check": 1,
+      "build": 1,
+      "startup": null,
+      "adjustments": [],
+      "risks": [],
+      "migration": null,
+      "skippedMigration": false,
+      "initial": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+      "approvals": [],
+      "reviewed": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+      "source": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+      "expectedRoot": [
+        200
+      ],
+      "counted": false,
+      "http": false
+    }
+  ]
+}

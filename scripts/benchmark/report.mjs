@@ -24,7 +24,7 @@ export function eligible(app, run) {
 }
 
 // Mode-specific source and approval checks belong to the caller.
-export function hasImageEvidence(app, run) {
+export function hasImageEvidence(app, run, { reviewedWrapper = false } = {}) {
   if (
     run.init !== 0 ||
     run.plan !== 0 ||
@@ -37,7 +37,7 @@ export function hasImageEvidence(app, run) {
     return false;
   if (run.conditional)
     return (
-      run.mode === "configured" &&
+      (run.mode === "configured" || (reviewedWrapper && run.mode === "assisted")) &&
       app.repo === "vercel/chatbot" &&
       app.sha === "a8989b522fa3672a2ae52f053105e40993b36ca1" &&
       app.migration === "drizzle" &&
