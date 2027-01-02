@@ -1,6 +1,9 @@
 import { matchesPattern, type Node } from "@babel/types";
 import { readName } from "./build-inputs.js";
 
+export const BOOLEAN_STRING = "boolean string (true or false)";
+export const COOKIE_DOMAIN = "registrable cookie domain without protocol, port or path";
+
 export type Phase = "build" | "runtime" | "shared" | "unknown";
 export type Requirement = "required" | "conditional" | "optional" | "unknown";
 export type InputEvidence = {
@@ -60,14 +63,13 @@ function shape(node: Node) {
           ["true", "false"].every((v) =>
             arg.elements.some((el) => el?.type === "StringLiteral" && el.value === v),
           )
-          ? "boolean string (true or false)"
+          ? BOOLEAN_STRING
           : "one of the allowed strings in the schema",
       );
     rule = rule.callee.object;
   }
   if (rule.type !== "Identifier") return;
-  if (rule.name === "cookieDomainSchema")
-    formats.add("registrable cookie domain without protocol, port or path");
+  if (rule.name === "cookieDomainSchema") formats.add(COOKIE_DOMAIN);
   else if (rule.name !== "z") return;
   return { optional, shape: [...formats].join(", ") || "schema-compatible value" };
 }
@@ -278,6 +280,6 @@ export function readEvidence(
     ...base,
     reason: flag ? "feature flag" : "environment read",
     requirement: optional ? "optional" : conditional(ancestors) || flag ? "conditional" : "unknown",
-    ...(flag ? { shape: "boolean string (true or false)" } : {}),
+    ...(flag ? { shape: BOOLEAN_STRING } : {}),
   };
 }

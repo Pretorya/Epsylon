@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "profile": "postgres",
+  "network": "BuildKit dependency proxy (HTTPS CONNECT allowlist), offline control, isolated PostgreSQL bridge",
+  "verified": 1,
+  "rows": [
+    {
+      "repo": "lukevella/rallly",
+      "sha": "969fc6ecdbf21f27697ca29260a8a8f0ebbfd07f",
+      "offline": {
+        "startup": 500,
+        "errors": [
+          "PrismaClientKnownRequestError",
+          "P1001"
+        ]
+      },
+      "adjustments": [
+        "Trace from workspace root. Enable self-hosting and use a bare cookie domain. Preserve vercel.json db:deploy as a separate workspace job",
+        "Synthetic build inputs: DATABASE_URL, SECRET_PASSWORD, SUPPORT_EMAIL"
+      ],
+      "steps": {
+        "init": 0,
+        "plan": 0,
+        "check": 1,
+        "build": 0,
+        "migrationBuild": 0
+      },
+      "postgres": {
+        "image": "mirror.gcr.io/library/postgres:18-alpine",
+        "ready": true,
+        "migrations": 186,
+        "expectedMigrations": 186,
+        "expectedRoot": [
+          200,
+          307
+        ],
+        "expectedRedirect": "/login",
+        "path": "/login",
+        "expectedStatus": 200,
+        "operation": "instance_licenses",
+        "root": 200,
+        "redirectOK": true,
+        "status": 200,
+        "data": true,
+        "errors": [],
+        "cleanup": true,
+        "verified": true
+      }
+    }
+  ]
+}

@@ -309,6 +309,19 @@ avec `data.buildInputs`. Chaque entrée décrit une variable.
   de confiance qui exigent un secret BuildKit. `init --update` conserve
   les réglages des variables déjà vérifiées.
 
+Pour vérifier les formats publics dans un seul fichier, lancez
+`epsylon doctor --cwd apps/web --env-file ../public.env --json`.
+Le chemin est relatif au répertoire de lancement. Doctor compare les entrées
+du fichier aux schémas publics de domaine de cookie et de chaîne booléenne
+reconnus. Il ignore les valeurs du shell, ne révèle aucune valeur, ne change
+aucune option et ne valide aucun accès privé. `data.publicBuildInputs` indique
+la racine sélectionnée, le nom, les emplacements et l’état de chaque entrée.
+`missing` inclut les affectations vides, `invalid` signale un format incorrect
+et `matches` confirme uniquement la syntaxe. Vérifiez séparément que le
+domaine est enregistrable. Une simple comparaison ou des indices divergents
+nécessitent un examen manuel (`manual`). Vérifiez si les entrées facultatives
+sont utiles avant de les définir.
+
 L’analyse inclut les dépendances du monorepo qui ont une étape de build.
 Elle n’exécute aucun code applicatif. Vérifiez manuellement les appels
 non résolus et les clés dynamiques.

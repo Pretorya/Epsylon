@@ -36,7 +36,13 @@ describe("epsylon", () => {
       return command?.options.map((option) => option.long);
     };
 
-    expect(flags("doctor")).toEqual(["--json", "--cwd", "--build-log", "--build-result"]);
+    expect(flags("doctor")).toEqual([
+      "--json",
+      "--cwd",
+      "--env-file",
+      "--build-log",
+      "--build-result",
+    ]);
     expect(flags("fix")).toEqual([
       "--migrations",
       "--build-inputs",

@@ -279,6 +279,17 @@ existing `data.buildInputs`. Each entry describes one name.
   Only enable `build: true` for a trusted build that needs a private
   BuildKit secret. `init --update` preserves reviewed variable settings.
 
+To check public formats in one file, run
+`epsylon doctor --cwd apps/web --env-file ../public.env --json`.
+The path is relative to the invoking directory. Doctor compares only the
+file's inputs with recognised public cookie-domain and boolean-string schemas.
+It does not merge shell values, print values, change switches or approve
+private inputs. `data.publicBuildInputs` gives the selected root, variable
+name, evidence locations and a status. `missing` includes empty assignments,
+`invalid` indicates a format mismatch and `matches` covers syntax only.
+Verify domain registrability separately. A comparison alone or conflicting
+evidence calls for `manual` review. Check optional inputs before setting them.
+
 The scan includes workspace dependencies with a build step. It never runs
 application code. Review unknown callers and dynamic keys manually.
 
