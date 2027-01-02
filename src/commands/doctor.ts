@@ -29,10 +29,17 @@ import { environmentInputs } from "./environment-inputs.js";
 import { buildManifest, detectionWarnings } from "./init.js";
 import { installDiagnostics } from "./install.js";
 import { nextConfigMessage } from "./next-config.js";
+import { publicInputChecks } from "./public-inputs.js";
 import { type DoctorCheck as Check, describeReadiness, readiness } from "./readiness.js";
 import { stepByName } from "./steps.js";
 
-type Options = { cwd?: string; json?: boolean; buildLog?: string; buildResult?: string };
+type Options = {
+  cwd?: string;
+  json?: boolean;
+  buildLog?: string;
+  buildResult?: string;
+  envFile?: string;
+};
 
 export function registerDoctor(program: Command, io: ProgramIO): void {
   const step = stepByName("doctor");
@@ -41,6 +48,7 @@ export function registerDoctor(program: Command, io: ProgramIO): void {
     .description(step.description)
     .option("--json", "print machine-readable JSON output")
     .option("--cwd <path>", "inspect another application directory", process.cwd())
+    .option("--env-file <file>", "check public input formats in an explicit dotenv file only")
     .option("--build-log <file>", "inspect a local build log for SWC and Prisma engine failures")
     .option(
       "--build-result <file>",
@@ -138,7 +146,7 @@ export function runDoctor(options: Options, io: ProgramIO): number {
         `Choose a Next.js app: ${apps.map((app) => `epsylon doctor --cwd ${app}`).join(" or ")}.`,
       );
     } else {
-      saved = inspectProject(cwd, git, data, add);
+      saved = inspectProject(cwd, git, data, add, options.envFile);
     }
   } catch (error) {
     const reason =
@@ -177,6 +185,7 @@ function inspectProject(
   git: string | null,
   data: JsonObject,
   add: (id: string, status: Check["status"], operation: string, message: string) => void,
+  envFile: string | undefined,
 ) {
   const review = new SourceReview();
   const detected = buildManifest(cwd, "coolify", git, review);
@@ -334,6 +343,33 @@ function inspectProject(
       item.phase,
       `${item.name} (${item.requirement}, ${item.delivery}, ${paths.join(", ") || "epsylon.yaml"}). ${item.action}`,
     );
+  }
+  if (envFile !== undefined) {
+    try {
+      const checks = publicInputChecks(resolve(envFile), root, environment);
+      data.publicBuildInputs = checks;
+      for (const { name, status, action, sources } of checks)
+        add(
+          "environment-input",
+          status === "matches" ? "pass" : "warning",
+          "image build",
+          `${root} / ${name} (${sources.join(", ")}): ${status} in --env-file. ${action}`,
+        );
+      if (!checks.length)
+        add(
+          "environment-input",
+          "skipped",
+          "image build",
+          "No public input formats identified. Review the app schema manually.",
+        );
+    } catch {
+      add(
+        "environment-input",
+        "error",
+        "image build",
+        "Cannot read or parse --env-file. Supply a regular dotenv file without a symlink.",
+      );
+    }
   }
   if (review.dynamic.size) {
     data.dynamicEnvironment = [...review.dynamic].sort();

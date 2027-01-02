@@ -742,6 +742,125 @@ describe("environment phases and route review (#267, #268)", () => {
     return data.environmentInputs.find((v: { name: string }) => v.name === name);
   }
 
+  it("checks only schema-backed public formats in the selected workspace and explicit file", () => {
+    const root = directory();
+    cpSync("test/e2e/pnpm-turbo", root, { recursive: true });
+    const cwd = join(root, "apps/web");
+    source(
+      cwd,
+      "env.ts",
+      `createEnv({
+      server: { TOKEN:z.enum(["true","false"]) },
+      client: { NEXT_PUBLIC_SITE:cookieDomainSchema.optional() }
+    });`,
+    );
+    source(
+      root,
+      "packages/shared/build.js",
+      'z.object({NEXT_PUBLIC_SWITCH:z.enum(["false","true"])}).parse(process.env)',
+    );
+    source(root, "apps/other/env.ts", "createEnv({client:{NEXT_PUBLIC_OTHER:cookieDomainSchema}})");
+    source(
+      cwd,
+      "next.config.ts",
+      'export default {output: process.env.NEXT_PUBLIC_SWITCH === "true" ? "standalone": undefined}',
+    );
+    const file = join(directory(), "public.env");
+    const run = (text: string, json = true) => {
+      writeFileSync(file, `${text}\nTOKEN=private-value`);
+      const { io, read } = output();
+      buildProgram(io).parse(
+        ["doctor", "--cwd", cwd, "--env-file", file, ...(json ? ["--json"] : [])],
+        { from: "user" },
+      );
+      expect(process.exitCode).toBe(0);
+      const { out, err } = read();
+      expect(err).toBe("");
+      expect(out).not.toContain("private-value");
+      return json ? JSON.parse(out).data.publicBuildInputs : out;
+    };
+    vi.stubEnv("NEXT_PUBLIC_SWITCH", "true");
+    const bad = "NEXT_PUBLIC_SITE=https://private-value.test\nNEXT_PUBLIC_SWITCH=private-value";
+    expect(run(bad)).toMatchObject([
+      { name: "NEXT_PUBLIC_SITE", root: "apps/web", status: "invalid", sources: ["env.ts:3"] },
+      {
+        name: "NEXT_PUBLIC_SWITCH",
+        root: "apps/web",
+        status: "invalid",
+        sources: expect.arrayContaining(["packages/shared/build.js:1"]),
+      },
+    ]);
+    const human = run(bad, false);
+    expect(human).toContain("apps/web / NEXT_PUBLIC_SITE");
+    expect(human).toContain("invalid in --env-file");
+    expect(human).toContain("without protocol");
+    for (const host of ["-a.example", "a-.example", `${"a".repeat(64)}.example`, "127.0.0.1"]) {
+      expect(run(`NEXT_PUBLIC_SITE=${host}\nNEXT_PUBLIC_SWITCH=TRUE`)).toMatchObject([
+        { status: "invalid" },
+        { status: "invalid" },
+      ]);
+    }
+    expect(run("NEXT_PUBLIC_SITE=")).toMatchObject([{ status: "missing" }, { status: "missing" }]);
+    expect(run("NEXT_PUBLIC_SITE=.private-value.test\nNEXT_PUBLIC_SWITCH=false")).toMatchObject([
+      { status: "matches" },
+      { status: "matches" },
+    ]);
+    expect(inspect(cwd).publicBuildInputs).toBeUndefined();
+    expect(existsSync(join(cwd, "epsylon.yaml"))).toBe(false);
+  });
+
+  it("keeps conflicting schemas and comparisons manual and rejects unreadable input safely", () => {
+    const cwd = app();
+    source(
+      cwd,
+      "env.ts",
+      `createEnv({client:{NEXT_PUBLIC_SITE:cookieDomainSchema}});
+      new URL(process.env.NEXT_PUBLIC_SITE);
+      const flag=process.env.NEXT_PUBLIC_FLAG==="true";`,
+    );
+    const envFile = join(directory(), "values");
+    writeFileSync(envFile, "NEXT_PUBLIC_SITE=private-value");
+    const result = output();
+    expect(runDoctor({ cwd, envFile, json: true }, result.io)).toBe(0);
+    expect(JSON.parse(result.read().out).data.publicBuildInputs).toMatchObject([
+      { name: "NEXT_PUBLIC_FLAG", status: "manual" },
+      { name: "NEXT_PUBLIC_SITE", status: "manual" },
+    ]);
+    writeFileSync(envFile, "private-value");
+    const invalid = output();
+    expect(runDoctor({ cwd, envFile, json: true }, invalid.io)).toBe(1);
+    expect(invalid.read().out).toContain("Cannot read or parse --env-file");
+    expect(invalid.read().out).not.toContain("private-value");
+  });
+
+  it("skips blocked public names and leaves private build approvals unchanged", () => {
+    const cwd = app();
+    source(
+      cwd,
+      "env.ts",
+      `createEnv({client:{NEXT_PUBLIC_SITE:cookieDomainSchema},server:{TOKEN:z.enum(["true","false"])}});
+      export const keys=[process.env.NEXT_PUBLIC_SITE,process.env.TOKEN];`,
+    );
+    expect(runInit({ cwd }, output().io)).toBe(0);
+    const path = join(cwd, "epsylon.yaml");
+    const doc = readManifestFile(path);
+    for (const variable of doc.environment.variables) {
+      variable.secret = true;
+      if (variable.name === "TOKEN") variable.build = true;
+    }
+    writeManifestFile(path, doc);
+    const before = readFileSync(path, "utf8");
+    const envFile = join(directory(), "values");
+    writeFileSync(envFile, "NEXT_PUBLIC_SITE=private-value\nTOKEN=private-value");
+    const { io, read } = output();
+    expect(runDoctor({ cwd, envFile, json: true }, io)).toBe(0);
+    const data = JSON.parse(read().out).data;
+    expect(data.publicBuildInputs).toEqual([]);
+    expect(input(data, "NEXT_PUBLIC_SITE").delivery).toBe("blocked");
+    expect(input(data, "TOKEN").delivery).toBe("build-secret");
+    expect(readFileSync(path, "utf8")).toBe(before);
+  });
+
   it("explains Rallly's public switch and domain, validation shapes and unknown accesses without reading values", () => {
     const cwd = app();
     source(
