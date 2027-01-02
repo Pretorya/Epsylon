@@ -20,6 +20,12 @@ case ${3:-} in
       exit 2
     fi
     ;;
+  --controls)
+    [[ $# -ge 4 && $# -le 5 && -f ${4:-} ]] || {
+      echo 'Expected --controls REVIEWED_IXARTZ_LOCK [owner/repo]' >&2
+      exit 2
+    }
+    ;;
   *) usage ;;
 esac
 unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH BUILDX_BUILDER
@@ -56,6 +62,7 @@ cleanup() {
   local remaining
   remaining=$(timeout 15 docker ps -aq --filter "name=$name" &&
               timeout 15 docker volume ls -q --filter "name=$name" &&
+              timeout 15 docker image ls -q --filter "reference=$name-*:latest" &&
               timeout 15 docker network ls -q --filter "name=$name") || remaining=unknown
   if [[ -f $work/automatic-tags ]]; then
     local images
