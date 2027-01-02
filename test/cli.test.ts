@@ -65,6 +65,7 @@ describe("epsylon", () => {
       "--cwd",
       "--env-file",
       "--artifact-proxy",
+      "--auto",
       "--smoke",
       "--probe-path",
       "--expect-status",

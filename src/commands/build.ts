@@ -2,6 +2,7 @@ import { lstatSync } from "node:fs";
 import type { Command } from "commander";
 import type { artifactDiagnostics } from "../detectors/artifact-log.js";
 import type { ProgramIO } from "../io.js";
+import { autoBuild, autoReport } from "../local/auto-build.js";
 import { BuildError, Docker, type DockerRun, runDocker } from "../local/docker.js";
 import { contextStamp } from "../local/evidence.js";
 import { prepareBuild } from "../local/plan.js";
@@ -17,6 +18,7 @@ interface BuildOptions {
   json?: boolean;
   envFile?: string;
   smoke?: boolean;
+  auto?: boolean;
   artifactProxy?: boolean;
   probePath?: string;
   expectStatus?: string;
@@ -34,6 +36,7 @@ export function registerBuild(program: Command, io: ProgramIO) {
       "--artifact-proxy",
       "use EPSYLON_ARTIFACT_PROXY for dependency and build steps (BuildKit, Node 22.21+ or 24+)",
     )
+    .option("--auto", "enable standalone output and plan in a temporary local copy (experimental)")
     .option("--smoke", "run the image with disposable services, then remove the test resources")
     .option("--probe-path <path>", "with --smoke, GET this path (default: /)")
     .option(
@@ -76,6 +79,7 @@ export async function runBuild(
   const controller = new AbortController();
   const cancel = () => controller.abort();
   const smoke = !!options.smoke;
+  let auto = options.auto ? autoReport() : undefined;
   const env = deps.env ?? process.env;
   const signal = deps.signal
     ? AbortSignal.any([controller.signal, deps.signal])
@@ -99,6 +103,17 @@ export async function runBuild(
         "INPUT_INVALID",
         "Use --timeout with whole seconds between 1 and 2147483.",
       );
+    if (
+      auto &&
+      (smoke ||
+        options.artifactProxy ||
+        options.probePath !== undefined ||
+        options.expectStatus !== undefined)
+    )
+      throw new BuildError(
+        "INPUT_INVALID",
+        "Use --auto without --smoke, probe options or --artifact-proxy.",
+      );
     if (!smoke && (options.probePath !== undefined || options.expectStatus !== undefined))
       throw new BuildError("INPUT_INVALID", "--probe-path and --expect-status require --smoke.");
     const settings = probeSettings(options.probePath, options.expectStatus);
@@ -107,40 +122,59 @@ export async function runBuild(
       timedOut = true;
       cancel();
     }, timeout * 1000);
-    const plan = prepareBuild(options.cwd ?? process.cwd(), smoke, env, options.envFile);
-    if (options.artifactProxy) {
-      if (lstatSync(`${plan.dockerfile}.dockerignore`, { throwIfNoEntry: false }))
-        throw new BuildError(
-          "INPUT_INVALID",
-          "Review the Dockerfile-specific ignore file. The artifact proxy requires the root .dockerignore rules.",
-        );
-      const version = plan.manifest.stack.nodeVersion ?? String(DEFAULT_NODE_MAJOR);
-      const [major, minor] = version.split(".").map(Number);
-      if (!major || !(major >= 24 || (major === 22 && (minor === undefined || minor >= 21))))
-        throw new BuildError("INPUT_INVALID", proxyScope);
-      if (
-        plan.manifest.environment.variables.some((v) =>
-          /^(?:(?:https?|no|all)_proxy|NODE_USE_ENV_PROXY|EPSYLON_ARTIFACT_PROXY)$/i.test(v.name),
-        )
-      )
-        throw new BuildError(
-          "INPUT_INVALID",
-          "Remove conflicting proxy declarations from environment.variables before enabling the build proxy.",
-        );
-    }
-    const proxy = options.artifactProxy ? approvedProxy(env.EPSYLON_ARTIFACT_PROXY) : undefined;
-    if (proxy && !options.json) io.writeOut(`${proxyScope}\n`);
-    docker = new Docker(deps.run ?? runDocker, signal, env, proxy);
-    if (options.json) stamp = contextStamp(plan.context, plan.manifest.project.root);
-    stage = "docker";
-    await docker.check();
-    stage = "build";
-    image = await docker.build(plan, "runner");
-    if (smoke) {
-      const status = await smokeTest(docker, plan, image.id, settings, signal, (value) => {
-        stage = value;
+    if (auto) {
+      const result = await autoBuild(options.cwd ?? process.cwd(), signal, {
+        run: deps.run ?? runDocker,
+        env,
+        envFile: options.envFile,
       });
-      probe = { ...settings, status };
+      auto = result.auto;
+      stage = result.stage;
+      image = result.image ?? null;
+      cleanup = result.cleanupFailures;
+      for (const error of result.errors) {
+        if (error.code === "CLEANUP_FAILED") continue;
+        if (error.code === "CANCELLED" && timedOut)
+          errors.push({ code: "TIMEOUT", message: `Local ${stage} timed out.` });
+        else errors.push({ code: error.code, message: error.message });
+        diagnostics.push(...error.diagnostics);
+      }
+    } else {
+      const plan = prepareBuild(options.cwd ?? process.cwd(), smoke, env, options.envFile);
+      if (options.artifactProxy) {
+        if (lstatSync(`${plan.dockerfile}.dockerignore`, { throwIfNoEntry: false }))
+          throw new BuildError(
+            "INPUT_INVALID",
+            "Review the Dockerfile-specific ignore file. The artifact proxy requires the root .dockerignore rules.",
+          );
+        const version = plan.manifest.stack.nodeVersion ?? String(DEFAULT_NODE_MAJOR);
+        const [major, minor] = version.split(".").map(Number);
+        if (!major || !(major >= 24 || (major === 22 && (minor === undefined || minor >= 21))))
+          throw new BuildError("INPUT_INVALID", proxyScope);
+        if (
+          plan.manifest.environment.variables.some((v) =>
+            /^(?:(?:https?|no|all)_proxy|NODE_USE_ENV_PROXY|EPSYLON_ARTIFACT_PROXY)$/i.test(v.name),
+          )
+        )
+          throw new BuildError(
+            "INPUT_INVALID",
+            "Remove conflicting proxy declarations from environment.variables before enabling the build proxy.",
+          );
+      }
+      const proxy = options.artifactProxy ? approvedProxy(env.EPSYLON_ARTIFACT_PROXY) : undefined;
+      if (proxy && !options.json) io.writeOut(`${proxyScope}\n`);
+      docker = new Docker(deps.run ?? runDocker, signal, env, proxy);
+      if (options.json) stamp = contextStamp(plan.context, plan.manifest.project.root);
+      stage = "docker";
+      await docker.check();
+      stage = "build";
+      image = await docker.build(plan, "runner");
+      if (smoke) {
+        const status = await smokeTest(docker, plan, image.id, settings, signal, (value) => {
+          stage = value;
+        });
+        probe = { ...settings, status };
+      }
     }
   } catch (error) {
     if (error instanceof BuildError) diagnostics = error.diagnostics;
@@ -175,6 +209,14 @@ export async function runBuild(
       code: "CLEANUP_FAILED",
       message: `Check and remove remaining local resources: ${cleanup.join(", ")}.`,
     });
+  if (auto && errors.length && !cleanup.length) {
+    auto.nextStep =
+      errors[0]?.code === "TIMEOUT"
+        ? "Review the build duration and retry with a longer --timeout."
+        : errors[0]?.code === "CANCELLED"
+          ? "Retry epsylon build --auto when ready."
+          : (errors[0]?.message ?? auto.nextStep);
+  }
   const elapsedMs = Date.now() - start;
   const remove = image && !smoke ? `docker image rm ${image.tag}` : null;
   const status = errors.length ? "error" : "success";
@@ -191,12 +233,25 @@ export async function runBuild(
         remove,
         cleanupFailures: cleanup,
         contextStamp: stamp,
-        ...(options.artifactProxy ? { artifactProxy: { enabled: true, scope: proxyScope } } : {}),
+        ...(auto ? { auto } : {}),
+        ...(!auto && options.artifactProxy
+          ? { artifactProxy: { enabled: true, scope: proxyScope } }
+          : {}),
         ...(diagnostics.length ? { artifactDiagnostics: diagnostics } : {}),
       },
       errors,
     });
   else {
+    if (auto) {
+      if (auto.config)
+        io.writeOut(
+          `Standalone output enabled in temporary ${auto.config.file} (${auto.config.action}).\n`,
+        );
+      if (auto.planDirectory) io.writeOut(`Planned in temporary ${auto.planDirectory}\n`);
+      io.writeOut(`Original source ${auto.integrity}. Temporary cleanup ${auto.cleanup}.\n`);
+      if (!errors.some((error) => error.message === auto.nextStep))
+        io.writeOut(`${auto.nextStep}\n`);
+    }
     if (image) io.writeOut(`Built ${image.tag} (${image.id}).\n`);
     if (probe) io.writeOut(`GET ${probe.path} returned HTTP ${probe.status}.\n`);
     if (remove) io.writeOut(`Local image retained. Remove with ${remove}.\n`);

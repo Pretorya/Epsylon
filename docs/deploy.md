@@ -425,6 +425,40 @@ epsylon build --smoke --env-file ../test.env --probe-path /api/health --expect-s
   Docker retains base images and cached layers. Inspect them with `docker system df`
   and review shared cache use before any `docker builder prune`.
 
+### Experimental automatic build
+
+After `epsylon init`, review `epsylon.yaml` and the build scripts. To try
+standalone output without changing the app or saving a plan, run
+
+```sh
+epsylon build --auto --env-file ../test.env --timeout 300 --json
+```
+
+Epsylon copies the current app or pnpm workspace, including local edits.
+It skips ignored files, common credential paths, caches and old plans.
+Review the [copy boundary](spikes/auto-workspace.md) before building.
+The normal plan and migration checks run in the copy. Only a recognized
+`fix` insertion of `output: "standalone"` is allowed. A missing config can
+be created. An already compatible config needs no edit. Conflicting or
+executable settings, unknown wrappers and missing workspace tracing require
+manual review. Detection never evaluates the config. Docker still runs
+project code and may download dependencies.
+
+Use `--cwd`, `--env-file`, `--timeout` and `--json` as needed. Supply only
+test values under the same permissions as a plain build. Automatic builds
+never grant inputs, repair locks, move migrations, change rendering or
+enable a proxy. Combining `--auto` with `--artifact-proxy`, `--smoke`,
+`--probe-path` or `--expect-status` exits 1.
+
+Exit 0 retains the runner image. Exit 1 indicates refusal, failure,
+cancellation, source drift or incomplete cleanup. The single JSON result
+adds `data.auto` with the app-relative config and plan paths, edits
+(an empty list for a no-op), integrity, cleanup and next step. Check
+`data.image`, `data.remove` and `data.cleanupFailures` separately. The
+temporary build cannot attest to a saved plan, so `contextStamp` is null.
+To keep an edit, review `epsylon fix` in your app and regenerate the plan.
+`deploy` never applies automatic changes.
+
 ## Preview a deployment
 
 After `epsylon plan`, use the same credentials, Git settings, domain and

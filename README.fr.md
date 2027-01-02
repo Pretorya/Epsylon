@@ -36,6 +36,10 @@ Pour lancer `check` sur chaque pull request, copiez le workflow de
 | `epsylon deploy` | Prévisualisez les changements avec `--dry-run`. En déploiement réel, `--wait` aide à diagnostiquer les échecs. |
 | `epsylon status` | Affiche l'application, ses domaines et son dernier déploiement                                                 |
 
+Essayez [`epsylon build --auto`](docs/deploy.fr.md#compilation-automatique-expérimentale)
+pour activer le mode standalone dans une copie temporaire. Cette option
+expérimentale laisse vos fichiers de travail intacts.
+
 Chaque commande accepte `--json` pour la CI ou d'autres outils. Dans un pipeline
 de release, lancez `epsylon check --strict` pour qu'une règle de gravité `error`
 non vérifiable fasse échouer le build. Ajoutez `--report` pour écrire aussi

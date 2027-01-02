@@ -34,6 +34,10 @@ To run `check` on every pull request, copy the workflow in
 | `epsylon deploy` | Preview changes with `--dry-run`. Use `--wait` on a real deploy for failure diagnostics. |
 | `epsylon status` | Shows the application, its domains and its last deployment                               |
 
+Try [`epsylon build --auto`](docs/deploy.md#experimental-automatic-build)
+to enable standalone output in a temporary copy. This experimental option
+leaves your working tree unchanged.
+
 Every command accepts `--json` for CI or other tools. In a release pipeline,
 run `epsylon check --strict` so an unverifiable error-severity rule fails the
 build. Add `--report` to also write `.epsylon/COMPLIANCE.md`, a Markdown

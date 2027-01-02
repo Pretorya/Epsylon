@@ -1,9 +1,8 @@
 # Isolated local build workspace
 
-Issue #293 provides the internal `autoBuild` operation. The caller supplies
-an application directory, an abort signal and optionally a Docker runner
-and environment. The CLI and deployment commands are unchanged. This step
-does not edit Next.js settings or grant build inputs.
+Issues #293–#295 implement the experimental local [`build --auto`](../deploy.md#experimental-automatic-build).
+The command supplies an app directory, an abort signal and declared inputs.
+The automatic path keeps the deployment workflow independent.
 
 ## Source boundary
 
@@ -32,8 +31,12 @@ Otherwise copy the application. Keep its relative location in the new context.
 
 Create a private temporary directory outside the context. Hash the selected
 paths, modes, file contents and link targets while copying. Regenerate the
-plan inside the copy and run normal plan validation and the local Docker
-runner from [ADR-0018](../adr/0018-local-build.md). The build uses the
+plan inside the copy. After the migration guard passes, use the static
+`fix` transformation for standalone output only. Match the exact path,
+permissions, bytes and masked diff and recheck the preview ID before
+writing. Keep compatible output unchanged. Refuse other settings, hidden
+configs, unrecognized wrappers and executable expressions outside the
+supported forms. Run normal plan validation and the local Docker runner from [ADR-0018](../adr/0018-local-build.md). The build uses the
 existing manifest permissions. No extra proxy, lock repair, database or
 runtime probe is enabled. Build scripts still require the operator's trust.
 
@@ -45,5 +48,25 @@ between scans. Keep the runner tag only on success. Report leftover temporary
 directory names and Docker resources alongside failures. An interrupted
 process that cannot run cleanup may leave resources for manual inspection.
 
-Run `pnpm vitest run test/auto-workspace.test.ts test/build.test.ts`
+## Pinned checks for #294 and #295
+
+On the [0.9 pins](../../scripts/benchmark/apps.json), run `init` on fresh
+archives and invoke the built CLI with `build --auto --json`. Stripe Starter
+(`c6df229ae73c`) refused the missing public Google client ID before Docker.
+With the two standard synthetic public arguments, the CLI updated just
+`next.config.ts` inside the Fumadocs reducer, retained a local runner and
+reported an unchanged original and complete cleanup. The test harness
+routed the Docker build through the benchmark's internal BuildKit network,
+dependency allowlist and base-image mirror. The loaded image ID matched
+Docker inspection. An independent GET of `/` inside the container with
+`--network=none` returned 200. No database was started. The harness removed
+the runner and builder after verification.
+
+BoxyHQ (`abc9b686823c`) and Chatbot (`a8989b522fa3`) both exited 1 at the
+plan stage for their schema push and conditional migration respectively.
+Neither run applied edits or built an image. All three original trees
+matched their pre-build snapshots. These checks are independent of the
+historical and assisted scorecards.
+
+Run `pnpm vitest run test/auto-workspace.test.ts test/auto-standalone.test.ts test/build.test.ts`
 for filesystem and injected Docker tests.

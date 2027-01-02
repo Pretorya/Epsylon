@@ -154,6 +154,11 @@ function snapshot(root: string, dest?: string, directories: Directory[] = []) {
     const stat = lstatSync(path);
     const skip = name && ignored(path, stat.isDirectory(), rules);
     if (name === ".dockerignore" && (skip || !stat.isFile())) unsafe();
+    if (skip && /^next\.config\.[cm]?[jt]s$/.test(basename(path)))
+      throw new BuildError(
+        "AUTO_CONFIG_UNSAFE",
+        "Remove the ignore rule hiding a Next.js configuration before building.",
+      );
     if (skip) return;
     hash.update(JSON.stringify([name, stat.mode]));
     if (stat.isSymbolicLink()) {
@@ -214,6 +219,7 @@ export async function withAutoWorkspace<T>(
   cwd: string,
   signal: AbortSignal,
   operation: (copy: string) => Promise<T>,
+  envFile?: string,
 ): Promise<WorkspaceResult<T>> {
   const result: WorkspaceResult<T> = { integrity: "unchecked", cleanupFailures: [] };
   let temp: string | undefined;
@@ -225,6 +231,24 @@ export async function withAutoWorkspace<T>(
     signal.throwIfAborted();
     const app = realpathSync(cwd);
     root = workspaceRoot(app, readRules);
+    // Validate against the original context before copying. The private
+    // file will always look external to prepareBuild in the temporary tree.
+    if (envFile !== undefined) {
+      let file: string;
+      try {
+        file = realpathSync(envFile);
+      } catch {
+        throw new BuildError(
+          "INPUT_INVALID",
+          "Check that --env-file points to a readable dotenv file.",
+        );
+      }
+      if (inside(root, file) && !basename(file).startsWith(".env"))
+        throw new BuildError(
+          "INPUT_INVALID",
+          "Use a .env* file or keep --env-file outside the source workspace.",
+        );
+    }
     const base = realpathSync(tmpdir());
     if (inside(root, base)) unsafe();
     temp = mkdtempSync(join(base, "epsylon-auto-"));

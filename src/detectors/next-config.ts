@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { matchesPattern, type Node, traverseFast } from "@babel/types";
+import { isFunction, matchesPattern, type Node, traverseFast } from "@babel/types";
 import { parseSource } from "./javascript.js";
 import { workspaceRoot } from "./workspace.js";
 
@@ -99,9 +99,14 @@ function wrappedObject(
   program: Node,
   imports: Map<string, Plugin>,
   locals: Map<string, Node>,
+  allowed: Set<Node>,
 ) {
   const { callee, arguments: args } = call;
-  if (args.length === 1 && knownPlugin(callee, imports)) return args[0];
+  if (args.length === 1 && knownPlugin(callee, imports)) {
+    allowed.add(call);
+    allowed.add(callee);
+    return args[0];
+  }
   if (
     args.length !== 2 ||
     callee.type !== "MemberExpression" ||
@@ -135,6 +140,10 @@ function wrappedObject(
     body.arguments[0].name !== config.name
   )
     return;
+  allowed.add(call);
+  allowed.add(reducer);
+  allowed.add(body);
+  for (const plugin of list.elements) if (plugin) allowed.add(plugin);
   return args[1];
 }
 
@@ -161,18 +170,38 @@ function routingSpread(node: Node) {
   );
 }
 
-function staticConfig(file: string, source: string) {
+const executable = new Set<Node["type"]>([
+  "CallExpression",
+  "OptionalCallExpression",
+  "NewExpression",
+  "TaggedTemplateExpression",
+  "AwaitExpression",
+  "ClassExpression",
+  "UpdateExpression",
+  "AssignmentExpression",
+  "ImportExpression",
+]);
+
+function staticConfig(file: string, source: string, auto: boolean) {
   const program = parseSource(file, source)?.program;
   if (!program || program.interpreter) return;
   const plugins = new Map<string, Plugin>();
   const paths = new Set<string>();
   const functions = new Set<string>();
   const locals = new Map<string, Node>();
+  const allowed = new Set<Node>();
   let exported: Node | undefined;
   let commonJS = false;
   for (const statement of program.body) {
     if (statement.type === "ImportDeclaration") {
       if (statement.importKind === "type") continue;
+      if (
+        auto &&
+        !["botid/next/config", "fumadocs-mdx/next", "path", "node:path"].includes(
+          statement.source.value,
+        )
+      )
+        return;
       for (const binding of statement.specifiers) {
         const name = binding.local.name;
         if (["__dirname", "module", "require"].includes(name)) return;
@@ -217,6 +246,7 @@ function staticConfig(file: string, source: string) {
       matchesPattern(statement.expression.left, "module.exports") &&
       !exported
     ) {
+      allowed.add(statement.expression);
       commonJS = true;
       exported = unwrap(statement.expression.right);
     } else if (
@@ -227,9 +257,9 @@ function staticConfig(file: string, source: string) {
       return;
   }
   if (commonJS && /\.m[jt]s$/.test(file)) return;
-  const wrapped = exported?.type === "CallExpression";
+  const wrapper = exported?.type === "CallExpression" ? exported : undefined;
   if (exported?.type === "CallExpression")
-    exported = wrappedObject(exported, program, plugins, locals);
+    exported = wrappedObject(exported, program, plugins, locals, allowed);
   if (exported?.type === "Identifier") {
     if (!singleUse(program, exported.name)) return;
     exported = locals.get(exported.name);
@@ -237,10 +267,23 @@ function staticConfig(file: string, source: string) {
   if (exported?.type !== "ObjectExpression" || exported.start == null) return;
   const fields = new Map<string, Node>();
   for (const property of exported.properties) {
-    if (wrapped && property.type === "SpreadElement" && routingSpread(property.argument)) continue;
+    if (wrapper && property.type === "SpreadElement" && routingSpread(property.argument)) continue;
     const key = propertyName(property);
     if (!key || key === "__proto__" || fields.has(key)) return;
     fields.set(key, property.type === "ObjectProperty" ? unwrap(property.value) : property);
+  }
+  if (auto) {
+    // The automatic path is stricter than a human-reviewed fix. Only the
+    // previously matched wrapper/reducer and verified tracing calls may run.
+    const tracing = fields.get("outputFileTracingRoot");
+    if (tracing) allowed.add(tracing);
+    let unsafe = false;
+    traverseFast(program, (node) => {
+      if (allowed.has(node)) return;
+      if (node.type === "CallExpression" && pathRequire(node)) return;
+      if (isFunction(node) || executable.has(node.type)) unsafe = true;
+    });
+    if (unsafe) return;
   }
   return {
     offset: exported.start + 1,
@@ -307,11 +350,11 @@ function expectedString(node: Node, expected: string): State {
   return "indeterminate";
 }
 
-export function inspectNextConfig(cwd: string, root = workspaceRoot(cwd)) {
+export function inspectNextConfig(cwd: string, root = workspaceRoot(cwd), { auto = false } = {}) {
   const up = relative(cwd, root).split(sep).join("/");
   const config = configFile(cwd);
   const { file, source } = config;
-  const literal = source === undefined ? undefined : staticConfig(file, source);
+  const literal = source === undefined ? undefined : staticConfig(file, source, auto);
   if (literal) {
     config.offset = literal.offset;
     config.commonJS = literal.commonJS;
