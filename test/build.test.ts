@@ -626,6 +626,10 @@ describe("internal isolated build", () => {
     "plans only in the copy and handles %s",
     async (kind) => {
       const { root, cwd } = project(false, true);
+      writeFileSync(
+        join(cwd, "next.config.js"),
+        'module.exports = {outputFileTracingRoot: require("node:path").resolve(__dirname, "../..")};',
+      );
       const stale = join(cwd, ".epsylon", "Dockerfile");
       writeFileSync(stale, "stale user output");
       const source = join(cwd, "local.ts");
@@ -687,5 +691,200 @@ describe("internal isolated build", () => {
     );
     expect((await build()).errors[0]?.code).toBe("PLAN_INVALID");
     expect(run).not.toHaveBeenCalled();
+  });
+});
+describe("epsylon build --auto", () => {
+  it("reports a relative edit, keeps the runner and honors only approved inputs", async () => {
+    const { cwd } = project(false);
+    rmSync(join(cwd, ".epsylon"), { recursive: true });
+    const envFile = join(cwd, ".env.local");
+    writeFileSync(
+      envFile,
+      "NEXT_PUBLIC_URL=public-site\nBUILD_TOKEN=private-build-value\nWEB_TOKEN=private-runtime-value\n",
+    );
+    const docker = engine();
+    const run = docker.run;
+    let config = "";
+    let copiedEnv = true;
+    docker.run = async (...args) => {
+      if (args[0][0] === "build") {
+        const context = args[0].at(-1) ?? "";
+        config = readFileSync(join(context, "next.config.mjs"), "utf8");
+        copiedEnv = existsSync(join(context, ".env.local"));
+      }
+      return run(...args);
+    };
+    const { data, status } = await invoke(
+      cwd,
+      docker,
+      { auto: true, envFile },
+      { EPSYLON_ARTIFACT_PROXY: "private-proxy" },
+    );
+    expect(status).toBe("success");
+    expect(data).toMatchObject({
+      stage: "build",
+      contextStamp: null,
+      smoke: false,
+      probe: null,
+      cleanupFailures: [],
+      auto: {
+        enabled: true,
+        config: { file: "next.config.mjs", action: "created" },
+        planDirectory: ".epsylon/",
+        edits: [{ file: "next.config.mjs", summary: expect.stringContaining("standalone") }],
+        integrity: "unchanged",
+        cleanup: "complete",
+        nextStep: expect.stringContaining("epsylon fix"),
+      },
+    });
+    expect(JSON.stringify(data.auto)).not.toContain(`${tmpdir()}/`);
+    expect(data.remove).toBe(`docker image rm ${data.image.tag}`);
+    expect(docker.resources.has(data.image.tag)).toBe(true);
+    expect(config).toBe('export default {\n  output: "standalone",\n};\n');
+    expect(copiedEnv).toBe(false);
+    expect(existsSync(join(cwd, "next.config.mjs"))).toBe(false);
+    expect(existsSync(join(cwd, ".epsylon"))).toBe(false);
+    const build = docker.calls.find((c) => c.args[0] === "build");
+    expect(build?.env).toMatchObject({
+      NEXT_PUBLIC_URL: "public-site",
+      BUILD_TOKEN: "private-build-value",
+    });
+    expect(build?.env.WEB_TOKEN).toBeUndefined();
+    expect(build?.env.EPSYLON_ARTIFACT_PROXY).toBeUndefined();
+    expect(build?.args).not.toContain("--network");
+  });
+
+  it("distinguishes no-op, refusal and ordinary build output", async () => {
+    const { cwd } = project(false);
+    const file = join(cwd, "next.config.ts");
+    writeFileSync(file, 'export default {output:"standalone",env:{TOKEN:"private-value"}}');
+    const noop = await invoke(cwd, engine(), { auto: true });
+    expect(noop.data.auto).toMatchObject({ config: { action: "unchanged" }, edits: [] });
+    expect(noop.status).toBe("success");
+    writeFileSync(file, 'export default {output:"private-conflict"}');
+    const docker = engine();
+    const refusal = await invoke(cwd, docker, { auto: true });
+    expect(refusal.status).toBe("error");
+    expect(refusal.errors[0].code).toBe("AUTO_CONFIG_UNSAFE");
+    expect(refusal.data.auto).toMatchObject({
+      edits: [],
+      integrity: "unchanged",
+      cleanup: "complete",
+    });
+    expect(refusal.data.image).toBeNull();
+    expect(docker.calls).toHaveLength(0);
+    const plain = await invoke(cwd, docker);
+    expect(plain.data).not.toHaveProperty("auto");
+    expect(plain.status).toBe("success");
+  });
+
+  it.each([
+    { smoke: true },
+    { artifactProxy: true },
+    { probePath: "/" },
+    { expectStatus: "200" },
+    { timeout: "0" },
+  ])("rejects incompatible options %j", async (options) => {
+    const docker = engine();
+    const result = await invoke(project(false).cwd, docker, { auto: true, ...options });
+    expect(result.errors[0].code).toBe("INPUT_INVALID");
+    expect(result.data.auto.cleanup).toBe("not-started");
+    expect(docker.calls).toHaveLength(0);
+  });
+
+  it("refuses a second workspace edit and unsafe or missing inputs", async () => {
+    const docker = engine();
+    const workspace = await invoke(project(false, true).cwd, docker, { auto: true });
+    expect(workspace.errors[0].message).toContain("outputFileTracingRoot");
+    const { cwd } = project(false);
+    const file = join(cwd, "inputs.txt");
+    writeFileSync(file, "BUILD_TOKEN=private-build-value");
+    for (const envFile of [file, join(cwd, "missing")]) {
+      const result = await invoke(cwd, docker, { auto: true, envFile });
+      expect(result.errors[0].code).toBe("INPUT_INVALID");
+    }
+    const result = await invoke(cwd, docker, { auto: true }, { NEXT_PUBLIC_URL: "public-site" });
+    expect(result.errors[0].code).toBe("INPUT_MISSING");
+    expect(result.data.auto.nextStep).toContain("BUILD_TOKEN");
+    expect(docker.calls).toHaveLength(0);
+  });
+
+  it.each(["prisma db push && next build", "tsx lib/db/migrate && next build"])(
+    "retains the BoxyHQ and conditional migration guards for %s",
+    async (build) => {
+      const { cwd } = project(true);
+      const path = join(cwd, "package.json");
+      const pkg = JSON.stringify({ dependencies: { next: "16" }, scripts: { build } });
+      writeFileSync(path, pkg);
+      mkdirSync(join(cwd, "lib/db"), { recursive: true });
+      writeFileSync(
+        join(cwd, "lib/db/migrate.ts"),
+        'if(!process.env.POSTGRES_URL) process.exit(0); await migrate(db,{migrationsFolder:"private-source"});',
+      );
+      const docker = engine();
+      const result = await invoke(cwd, docker, { auto: true });
+      expect(result.errors[0]).toMatchObject({
+        code: "PLAN_INVALID",
+        message: expect.stringContaining("fix --migrations"),
+      });
+      expect(result.data.auto.edits).toEqual([]);
+      expect(readFileSync(path, "utf8")).toBe(pkg);
+      expect(docker.calls).toHaveLength(0);
+    },
+  );
+
+  it("reports plan and Docker failures with no raw config or Docker log", async () => {
+    const { cwd } = project(false);
+    const failure = await invoke(cwd, engine("build"), { auto: true });
+    expect(failure.errors[0].code).toBe("BUILD_FAILED");
+    expect(failure.data.auto.cleanup).toBe("complete");
+    const spawn = await invoke(cwd, engine("missing"), { auto: true });
+    expect(spawn.errors[0].code).toBe("DOCKER_UNAVAILABLE");
+    writeFileSync(join(cwd, "epsylon.yaml"), "private-error: [");
+    const invalid = await invoke(cwd, engine(), { auto: true });
+    expect(invalid.errors[0].code).toBe("PLAN_INVALID");
+    expect(invalid.data.auto.nextStep).toContain("epsylon.yaml");
+  });
+
+  it("keeps timeout and cleanup failures in one envelope", async () => {
+    vi.useFakeTimers();
+    const docker = engine();
+    const run = docker.run;
+    docker.run = async (args, values, signal) => {
+      const response = await run(args, values, signal);
+      if (args[0] === "build")
+        await new Promise((resolve) => signal.addEventListener("abort", resolve));
+      if (args[1] === "rm") return { ...response, ok: false };
+      return response;
+    };
+    const pending = invoke(project(false).cwd, docker, { auto: true, timeout: "1" });
+    await vi.advanceTimersByTimeAsync(1100);
+    const { errors, data } = await pending;
+    expect(errors.map((e: { code: string }) => e.code)).toEqual(["TIMEOUT", "CLEANUP_FAILED"]);
+    expect(data.cleanupFailures).toHaveLength(1);
+    expect(data.auto.cleanup).toBe("incomplete");
+    expect(data.image).toBeNull();
+  });
+
+  it("explains temporary changes and cleanup via ProgramIO", async () => {
+    const { cwd } = project(false);
+    writeFileSync(join(cwd, "next.config.js"), 'module.exports = {env:{TOKEN:"private-value"}}');
+    let text = "";
+    const write = (line: string) => {
+      text += line;
+    };
+    const code = await runBuild(
+      { cwd, auto: true },
+      { writeOut: write, writeErr: write },
+      { run: engine().run, env },
+    );
+    expect(code).toBe(0);
+    expect(text).toContain("next.config.js");
+    expect(text).toMatch(/standalone/i);
+    expect(text).toContain("unchanged");
+    expect(text).toContain("cleanup complete");
+    expect(text).toContain("epsylon fix");
+    expect(text).toContain("docker image rm");
+    expect(text).not.toMatch(/private-|public-site|epsylon-auto-/);
   });
 });

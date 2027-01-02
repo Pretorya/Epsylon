@@ -468,6 +468,45 @@ epsylon build --smoke --env-file ../test.env --probe-path /api/health --expect-s
   de base et les couches en cache. Consultez `docker system df` et vérifiez
   l’usage partagé du cache avant tout `docker builder prune`.
 
+### Compilation automatique expérimentale
+
+Après `epsylon init`, vérifiez `epsylon.yaml` et les scripts de compilation.
+Pour essayer le mode standalone sans modifier le projet ni enregistrer de
+plan, lancez la commande suivante.
+
+```sh
+epsylon build --auto --env-file ../test.env --timeout 300 --json
+```
+
+Epsylon copie l’application ou le workspace pnpm avec les modifications
+locales. Il exclut les fichiers ignorés, les emplacements habituels des
+identifiants, les caches et les anciens plans. Vérifiez le [périmètre de
+la copie](spikes/auto-workspace.md) au préalable. Les contrôles habituels
+du plan et des migrations s’exécutent dans la copie. Seul l’ajout de
+`output: "standalone"` reconnu par `fix` est autorisé. Epsylon peut créer
+une configuration absente et laisse intacte une configuration compatible.
+Les réglages contradictoires ou exécutables, les wrappers inconnus et le
+traçage manquant du workspace nécessitent une intervention manuelle.
+La détection n’exécute jamais la configuration. Docker exécute le code du
+projet et peut télécharger des dépendances.
+
+Vous pouvez utiliser `--cwd`, `--env-file`, `--timeout` et `--json`.
+Fournissez des valeurs de test avec les mêmes permissions que pour une
+compilation classique. Epsylon n’accorde aucun accès supplémentaire, ne
+répare aucun verrou, ne déplace aucune migration, ne modifie pas le rendu
+et n’active aucun proxy. Associer `--auto` à `--artifact-proxy`, `--smoke`,
+`--probe-path` ou `--expect-status` renvoie le code 1.
+
+Le code 0 indique que l’image est conservée. Le code 1 signale un refus,
+un échec, une annulation, une modification des sources ou un nettoyage
+incomplet. L’objet JSON unique ajoute `data.auto` avec les chemins relatifs
+à l’application, les modifications (liste vide si aucune), l’intégrité,
+le nettoyage et la suite à donner. Consultez aussi `data.image`,
+`data.remove` et `data.cleanupFailures`. Le plan étant temporaire,
+`contextStamp` vaut `null`. Pour conserver une modification, examinez
+`epsylon fix` dans votre projet et régénérez le plan. La commande `deploy`
+n’applique aucune modification automatique.
+
 ## Prévisualiser un déploiement
 
 Après `epsylon plan`, utilisez les mêmes identifiants, paramètres Git,

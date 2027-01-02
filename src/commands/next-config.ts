@@ -69,6 +69,27 @@ function edit({ config, findings, up }: Inspection) {
   return { text, diff };
 }
 
+// Automatic builds may use only the exact standalone insertion, including
+// the masked compact-object diff. Never authorize a workspace tracing edit.
+export function isStandaloneEdit(
+  inspection: Inspection,
+  change: { file: string; mode: number | undefined; text: string; diff: string },
+) {
+  const { config, findings } = inspection;
+  const output = findings.find((f) => f.setting === "output");
+  if (
+    output?.state !== "missing" ||
+    findings.some((f) => f !== output && f.state !== "compatible") ||
+    config.problem ||
+    config.file !== change.file ||
+    config.mode !== change.mode ||
+    !/^next\.config\.(?:[jt]s|m[jt]s)$/.test(change.file)
+  )
+    return false;
+  const expected = edit({ ...inspection, findings: [output] });
+  return expected?.diff === change.diff && expected.text === change.text;
+}
+
 function preview(cwd: string) {
   if (workspaceApps(cwd).length) throw Error();
   detectStack(cwd, undefined, null);
