@@ -4,8 +4,17 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse, stringify } from "yaml";
+import assistedBaseline from "../../docs/spikes/assisted-0.9.1.json" with { type: "json" };
 import apps from "./apps.json" with { type: "json" };
-import { assist, digest, followUp, followUpRepos, proposal, snapshot } from "./assisted.mjs";
+import {
+  assist,
+  candidateRepos,
+  digest,
+  followUp,
+  followUpRepos,
+  proposal,
+  snapshot,
+} from "./assisted.mjs";
 import { configure, inputs, reviewedLock } from "./configure.mjs";
 import { markers, offlineMatches, postgresRun, review } from "./postgres.mjs";
 import { eligible, migrationSkipped, report } from "./report.mjs";
@@ -133,7 +142,8 @@ function startup(tag, values, result, app) {
   }
 }
 
-const expanded = profile === "--assisted";
+const candidates = profile === "--candidates";
+const expanded = profile === "--assisted" || candidates;
 const fixes = profile === "--fixes";
 const conditional = profile === "--conditional";
 const database = conditional || profile === "--postgres";
@@ -221,8 +231,16 @@ function benchmark(app, mode, useProxy = false) {
   if (matrix || expanded) {
     const before = snapshot(root, cwd);
     result.initial = digest(before);
+    if (
+      candidates &&
+      !assistedBaseline.rows.some(
+        (r) =>
+          r.repo === app.repo && r.sha === app.sha && r.initial === result.initial && !r.counted,
+      )
+    )
+      throw Error("Unexpected candidate pin or initial tree");
     result.approvals = expanded
-      ? followUp(app, root, cwd, fixer(cwd), before)
+      ? followUp(app, root, cwd, fixer(cwd), before, candidates)
       : mode === "assisted"
         ? assist(app, root, cwd, fixer(cwd), before)
         : [];
@@ -297,7 +315,7 @@ export async function GET() {
   result.risks = (plan?.migrationRisks ?? []).map((r) => r.path);
   if (
     ((mode === "original" && app.risk) ||
-      (mode === "assisted" &&
+      ((mode === "assisted" || candidates) &&
         app.risk &&
         !result.approvals.some((a) => a.file === "package.json")) ||
       app.migration === "blocked") &&
@@ -411,7 +429,11 @@ if (profile === "--automatic") {
   cliDownloads({ apps, work, out, proxy, builder, env, checkout, run });
 } else if (fixes || expanded) {
   const samples = apps.filter(
-    (app) => (expanded || followUpRepos.includes(app.repo)) && (!selected || app.repo === selected),
+    (app) =>
+      (candidates
+        ? candidateRepos.includes(app.repo)
+        : expanded || followUpRepos.includes(app.repo)) &&
+      (!selected || app.repo === selected),
   );
   if (!samples.length) throw Error("Unknown sample");
   if (expanded) {
@@ -420,10 +442,11 @@ if (profile === "--automatic") {
     samples.sort((a, b) => priority(a) - priority(b));
   }
   for (const app of samples) {
-    process.stdout.write(`${app.repo} assisted\n`);
-    const result = benchmark(app, "assisted");
+    const mode = candidates ? "candidate" : "assisted";
+    process.stdout.write(`${app.repo} ${mode}\n`);
+    const result = benchmark(app, mode);
     writeFileSync(
-      join(out, `${app.sha.slice(0, 12)}.json`),
+      join(out, `${app.sha.slice(0, 12)}${candidates ? "-candidate" : ""}.json`),
       JSON.stringify({ repo: app.repo, sha: app.sha, ...result }, null, 2),
     );
   }

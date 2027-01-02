@@ -1,0 +1,336 @@
+{
+  "protocol": "assisted-candidates-0.9.1",
+  "cliRevision": "8716876370be2cb91d085fa94f9c50897bda81cc",
+  "total": 3,
+  "observed": {
+    "images": 0,
+    "offline200": 0,
+    "guestRedirects": 0,
+    "noOp": 0,
+    "postgres": "not-run"
+  },
+  "rows": [
+    {
+      "repo": "ixartz/Next-js-Boilerplate",
+      "sha": "bdb82ed7a8527830f67c11cd9964d57386f30d97",
+      "mode": "candidate",
+      "init": 0,
+      "plan": 0,
+      "check": 1,
+      "build": 1,
+      "startup": null,
+      "adjustments": [],
+      "risks": [],
+      "migration": [
+        "./node_modules/.bin/drizzle-kit",
+        "migrate"
+      ],
+      "skippedMigration": false,
+      "initial": "551dfd4472f3435809ca5003e5c5174e1637eeaeb7ab0efc041cd4f996f287bb",
+      "approvals": [
+        {
+          "file": "package.json",
+          "preview": "4c6746341b5991c6afbe40a921e6f1c60282fbec6fa16eaf529e590ee9a68511",
+          "applied": "4c6746341b5991c6afbe40a921e6f1c60282fbec6fa16eaf529e590ee9a68511",
+          "flags": [
+            "--migrations"
+          ],
+          "path": "package.json",
+          "diff": "--- a/package.json\n+++ b/package.json\n@@ scripts.build @@\n-\"run-s db:migrate build:next\"\n+\"run-s build:next\"\n",
+          "before": "551dfd4472f3435809ca5003e5c5174e1637eeaeb7ab0efc041cd4f996f287bb",
+          "after": "2c2a606c69e771db52fa41a3d88503dcb2fa59b984ee4757d39c7526aaa300f7"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "97649b7e962a046eb9c14595702360837248fdf15d7f428689f0a9b36e4c9952",
+          "applied": "97649b7e962a046eb9c14595702360837248fdf15d7f428689f0a9b36e4c9952",
+          "flags": [
+            "--build-input",
+            "CLERK_SECRET_KEY"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -25,0 +26,1 @@\n+      build: true\n",
+          "before": "2c2a606c69e771db52fa41a3d88503dcb2fa59b984ee4757d39c7526aaa300f7",
+          "after": "7914d1ad8b766853692b3ad649e6b26a55f401b3e918a155f0177aeb08317dd1"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "3fcb5181d008b6ecae171c7092570c0c6da467f3879c8351b649a21539b28a49",
+          "applied": "3fcb5181d008b6ecae171c7092570c0c6da467f3879c8351b649a21539b28a49",
+          "flags": [
+            "--build-input",
+            "DATABASE_URL"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -29,0 +30,1 @@\n+      build: true\n",
+          "before": "7914d1ad8b766853692b3ad649e6b26a55f401b3e918a155f0177aeb08317dd1",
+          "after": "51d2b953d51e7f74e94ff9fab41fb96b687a738cf914e0dd921d05a7a50ebb09"
+        }
+      ],
+      "reviewed": "51d2b953d51e7f74e94ff9fab41fb96b687a738cf914e0dd921d05a7a50ebb09",
+      "source": "51d2b953d51e7f74e94ff9fab41fb96b687a738cf914e0dd921d05a7a50ebb09",
+      "expectedRoot": [
+        200
+      ],
+      "counted": false,
+      "http": false
+    },
+    {
+      "repo": "lukevella/rallly",
+      "sha": "969fc6ecdbf21f27697ca29260a8a8f0ebbfd07f",
+      "mode": "candidate",
+      "init": 0,
+      "plan": 0,
+      "check": 1,
+      "build": 1,
+      "startup": null,
+      "adjustments": [],
+      "risks": [],
+      "migration": null,
+      "skippedMigration": false,
+      "initial": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+      "approvals": [
+        {
+          "file": "epsylon.yaml",
+          "preview": "c4732ee6d581b021f564574a5b298022ec619541c70029f715dd74a8afa8eb78",
+          "applied": "c4732ee6d581b021f564574a5b298022ec619541c70029f715dd74a8afa8eb78",
+          "flags": [
+            "--build-input",
+            "DATABASE_URL"
+          ],
+          "path": "apps/web/epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -63,0 +64,1 @@\n+      build: true\n",
+          "before": "41ee4a5fa9fd8cf9d9bbb5f64ae39df0a725ed81dc36d9f2dbf57e9382ff42e6",
+          "after": "adef12c69e289604333e7749c870323bf85bd6f0b6c689a088dc081a2e10d1ea"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "2a8032543b4e70affe1c9cf7f385f6bd4109038a0b94cb051c94a363873fd2cd",
+          "applied": "2a8032543b4e70affe1c9cf7f385f6bd4109038a0b94cb051c94a363873fd2cd",
+          "flags": [
+            "--build-input",
+            "SECRET_PASSWORD"
+          ],
+          "path": "apps/web/epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -256,0 +257,1 @@\n+      build: true\n",
+          "before": "adef12c69e289604333e7749c870323bf85bd6f0b6c689a088dc081a2e10d1ea",
+          "after": "f922002f94d96048ddfbd00bc7f25b244baa6930c1fad6a3bf7c0296557c1a47"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "37505a83033aa931a3c8350efd79c26543e3070355df77391b69ec69a60e7f4d",
+          "applied": "37505a83033aa931a3c8350efd79c26543e3070355df77391b69ec69a60e7f4d",
+          "flags": [
+            "--build-input",
+            "SUPPORT_EMAIL"
+          ],
+          "path": "apps/web/epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -305,0 +306,1 @@\n+      build: true\n",
+          "before": "f922002f94d96048ddfbd00bc7f25b244baa6930c1fad6a3bf7c0296557c1a47",
+          "after": "6cf5f5fcbad6c83e22d5c92a96ce56a9c16fb00088cd891659b9cefbef72b03b"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "9ecb8f7943ad7b212fd849d642e7dc6aaedd624fb8ad26460ab3b57dd98564fd",
+          "applied": "9ecb8f7943ad7b212fd849d642e7dc6aaedd624fb8ad26460ab3b57dd98564fd",
+          "flags": [
+            "--build-input",
+            "API_BASE_URL"
+          ],
+          "path": "apps/web/epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -33,0 +34,1 @@\n+      build: true\n",
+          "before": "6cf5f5fcbad6c83e22d5c92a96ce56a9c16fb00088cd891659b9cefbef72b03b",
+          "after": "b9fc1c71f1d61ef9f9171cdc3228bed317f3c58ac7922486f85764124a9ed31a"
+        }
+      ],
+      "reviewed": "b9fc1c71f1d61ef9f9171cdc3228bed317f3c58ac7922486f85764124a9ed31a",
+      "source": "b9fc1c71f1d61ef9f9171cdc3228bed317f3c58ac7922486f85764124a9ed31a",
+      "expectedRoot": [
+        200,
+        307
+      ],
+      "counted": false,
+      "http": false
+    },
+    {
+      "repo": "shadcn-ui/taxonomy",
+      "sha": "298a8857c7128a0d121e7f699dfd729f23b3966d",
+      "mode": "candidate",
+      "init": 0,
+      "plan": 0,
+      "check": 1,
+      "build": 1,
+      "startup": null,
+      "adjustments": [],
+      "risks": [],
+      "migration": null,
+      "skippedMigration": false,
+      "initial": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+      "approvals": [
+        {
+          "file": "epsylon.yaml",
+          "preview": "d558911378e33f41575aaa2968372e7550491bfac8cb2f22d4cc1fb58047c2ef",
+          "applied": "d558911378e33f41575aaa2968372e7550491bfac8cb2f22d4cc1fb58047c2ef",
+          "flags": [
+            "--build-input",
+            "DATABASE_URL"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -20,0 +21,1 @@\n+      build: true\n",
+          "before": "b60c867d399e51d3852aab8c69d7bb7266224c9670824a05692bf9da969b945d",
+          "after": "120ff532a5ad3830f18cc514c9bd5772492eda53023d4d696861202d7cfc38bb"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "9fdb5ff7704002e17934142f05431903138fe11cf60c86add0b8e3809d66a893",
+          "applied": "9fdb5ff7704002e17934142f05431903138fe11cf60c86add0b8e3809d66a893",
+          "flags": [
+            "--build-input",
+            "GITHUB_ACCESS_TOKEN"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -24,0 +25,1 @@\n+      build: true\n",
+          "before": "120ff532a5ad3830f18cc514c9bd5772492eda53023d4d696861202d7cfc38bb",
+          "after": "f34f643bd2d7f944d189c6fc45bc5123768d06964e29eac40b9e8ab61db85381"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "4f4f9ec4cbc032dc2c977e561f2f2c49632d2655590a0b68db1b03ab1958f2a7",
+          "applied": "4f4f9ec4cbc032dc2c977e561f2f2c49632d2655590a0b68db1b03ab1958f2a7",
+          "flags": [
+            "--build-input",
+            "GITHUB_CLIENT_ID"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -28,0 +29,1 @@\n+      build: true\n",
+          "before": "f34f643bd2d7f944d189c6fc45bc5123768d06964e29eac40b9e8ab61db85381",
+          "after": "a281b3f7fc7a9c005872021af3648aa65e1a420ded81139747070bd8b013a77c"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "d915a6f7ee8c817317f2601a7635ccfc6f2fab1892e3d8fdcc0506c2f61fbc00",
+          "applied": "d915a6f7ee8c817317f2601a7635ccfc6f2fab1892e3d8fdcc0506c2f61fbc00",
+          "flags": [
+            "--build-input",
+            "GITHUB_CLIENT_SECRET"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -32,0 +33,1 @@\n+      build: true\n",
+          "before": "a281b3f7fc7a9c005872021af3648aa65e1a420ded81139747070bd8b013a77c",
+          "after": "fca718adf07ec1df0592414217409cb9c8f4ac42e481f8ffffa1c9d7bc23be77"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "8d9bc871b218b0632ffd26128ae7685dbc9b0cb73e70b14fe573742668fd62a0",
+          "applied": "8d9bc871b218b0632ffd26128ae7685dbc9b0cb73e70b14fe573742668fd62a0",
+          "flags": [
+            "--build-input",
+            "NEXTAUTH_SECRET"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -36,0 +37,1 @@\n+      build: true\n",
+          "before": "fca718adf07ec1df0592414217409cb9c8f4ac42e481f8ffffa1c9d7bc23be77",
+          "after": "9ceb2415737d1033820ebe2a1a2a1c4e1209febc10b918486060e900d651fe86"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "eec74f1bd3b58c5f7a4620235877ba284f9934e7f4834aeb7724f3b8fca400f8",
+          "applied": "eec74f1bd3b58c5f7a4620235877ba284f9934e7f4834aeb7724f3b8fca400f8",
+          "flags": [
+            "--build-input",
+            "POSTMARK_ACTIVATION_TEMPLATE"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -46,0 +47,1 @@\n+      build: true\n",
+          "before": "9ceb2415737d1033820ebe2a1a2a1c4e1209febc10b918486060e900d651fe86",
+          "after": "de173657179118d9125385a80917d846b21d6b86810ce3a53cde1f9b8d908e00"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "730cca231921b87e6f2b6066aea7f5ee0b8fee5b1dcb76fa6fb2dec6596c3af8",
+          "applied": "730cca231921b87e6f2b6066aea7f5ee0b8fee5b1dcb76fa6fb2dec6596c3af8",
+          "flags": [
+            "--build-input",
+            "POSTMARK_API_TOKEN"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -50,0 +51,1 @@\n+      build: true\n",
+          "before": "de173657179118d9125385a80917d846b21d6b86810ce3a53cde1f9b8d908e00",
+          "after": "57c3194dc05e8bdb6a76d27ab4c4d869d93be004d844f2a7d3cf289e5b8e375d"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "4d8379876c076254d0b52a333bbec37db227f836d06a961ed7b0d309bb270bd9",
+          "applied": "4d8379876c076254d0b52a333bbec37db227f836d06a961ed7b0d309bb270bd9",
+          "flags": [
+            "--build-input",
+            "POSTMARK_SIGN_IN_TEMPLATE"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -54,0 +55,1 @@\n+      build: true\n",
+          "before": "57c3194dc05e8bdb6a76d27ab4c4d869d93be004d844f2a7d3cf289e5b8e375d",
+          "after": "78d7db3770b3ea1d7882e2964c6583a708f4cb21ea7ae129e0eb7f8dacd9f1dc"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "3c2c80a6188b061657646047ca9a620e563c82cca0b555bd6aed67ea1291801d",
+          "applied": "3c2c80a6188b061657646047ca9a620e563c82cca0b555bd6aed67ea1291801d",
+          "flags": [
+            "--build-input",
+            "SMTP_FROM"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -58,0 +59,1 @@\n+      build: true\n",
+          "before": "78d7db3770b3ea1d7882e2964c6583a708f4cb21ea7ae129e0eb7f8dacd9f1dc",
+          "after": "faf663aad15df002ce8aace78942fbf46bdf2905bd63008210c0f03f96bfe79e"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "87878184c5e2a29f9c8d70f03cfe65c0204a88aa6565cd81556cce079378c7bf",
+          "applied": "87878184c5e2a29f9c8d70f03cfe65c0204a88aa6565cd81556cce079378c7bf",
+          "flags": [
+            "--build-input",
+            "STRIPE_API_KEY"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -62,0 +63,1 @@\n+      build: true\n",
+          "before": "faf663aad15df002ce8aace78942fbf46bdf2905bd63008210c0f03f96bfe79e",
+          "after": "7e49884081eca5a63a0da02064423c209c2b0ae1e47e34fb13234a451cbc4e5a"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "918b800f02698e28077261f02476a44e45f4226328a0bf16a78ecce7f5423569",
+          "applied": "918b800f02698e28077261f02476a44e45f4226328a0bf16a78ecce7f5423569",
+          "flags": [
+            "--build-input",
+            "STRIPE_PRO_MONTHLY_PLAN_ID"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -66,0 +67,1 @@\n+      build: true\n",
+          "before": "7e49884081eca5a63a0da02064423c209c2b0ae1e47e34fb13234a451cbc4e5a",
+          "after": "995885afc4ecfe854183a9e96749272bca7533fb7c71aef16acf74970de3bebc"
+        },
+        {
+          "file": "epsylon.yaml",
+          "preview": "926b183ef481c26b5c4c659cada620545a472872a4b2625304294378a5141142",
+          "applied": "926b183ef481c26b5c4c659cada620545a472872a4b2625304294378a5141142",
+          "flags": [
+            "--build-input",
+            "STRIPE_WEBHOOK_SECRET"
+          ],
+          "path": "epsylon.yaml",
+          "diff": "--- a/epsylon.yaml\n+++ b/epsylon.yaml\n@@ -70,0 +71,1 @@\n+      build: true\n",
+          "before": "995885afc4ecfe854183a9e96749272bca7533fb7c71aef16acf74970de3bebc",
+          "after": "e6e606eecaf9aac5df8462c2a79e7e084c8a597493995e734ec67687e5252522"
+        }
+      ],
+      "reviewed": "e6e606eecaf9aac5df8462c2a79e7e084c8a597493995e734ec67687e5252522",
+      "source": "e6e606eecaf9aac5df8462c2a79e7e084c8a597493995e734ec67687e5252522",
+      "expectedRoot": [
+        200
+      ],
+      "counted": false,
+      "http": false
+    }
+  ]
+}
