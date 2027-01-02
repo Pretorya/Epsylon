@@ -160,7 +160,7 @@ export function artifactDiagnostics(text: string) {
 
 const limit = 128 * 1024;
 
-export function readArtifactLog(path: string) {
+export function readLogTail(path: string) {
   if (!lstatSync(path).isFile()) throw Error();
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
@@ -168,8 +168,12 @@ export function readArtifactLog(path: string) {
     if (!file.isFile()) throw Error();
     const buffer = Buffer.alloc(Math.min(limit, file.size));
     const length = readSync(fd, buffer, 0, buffer.length, file.size - buffer.length);
-    return artifactDiagnostics(buffer.toString("utf8", 0, length));
+    return buffer.toString("utf8", 0, length);
   } finally {
     closeSync(fd);
   }
+}
+
+export function readArtifactLog(path: string) {
+  return artifactDiagnostics(readLogTail(path));
 }

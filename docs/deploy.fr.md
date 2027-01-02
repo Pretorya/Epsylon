@@ -194,6 +194,16 @@ une exécution passée. Un fichier absent ou illisible produit une erreur.
 Une liste vide signifie qu’aucun échec reconnu n’a été trouvé. Utilisez
 un extrait privé si la première erreur a été tronquée.
 
+La même option accepte un journal local du serveur Next.js.
+`data.pageDiagnostics` fournit jusqu’à 12 résultats avec la phase
+(`page-collection`, `prerender` ou `runtime`), la cause, les indices et
+l’action conseillée. Doctor indique la racine ou une route statique reconnue
+dans le projet. Si les indices sont ambigus, la cause reste inconnue.
+Vérifiez séparément les entrées manquantes et les appels externes en échec.
+Un téléchargement SWC réussi ne change pas les besoins en base de données
+à l’exécution. Doctor n’active aucun proxy et ne contacte aucun service.
+Voir les [essais isolés](spikes/page-failures-0.9.1.md).
+
 | Cause | Vérification |
 | --- | --- |
 | `network` | Vérifiez le DNS, les certificats et l’accès au proxy ou au cache autorisé depuis l’étape concernée. L’installation des paquets peut réussir avant un échec du téléchargement par Node. |

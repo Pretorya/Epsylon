@@ -176,6 +176,15 @@ are copied from the log. These warnings describe a previous run. A missing
 or unreadable file is an error. An empty list means no failure signature
 was recognised. Supply a private excerpt if the first error was truncated.
 
+The same flag accepts a local Next.js server log. `data.pageDiagnostics`
+lists up to 12 findings with a phase (`page-collection`, `prerender` or
+`runtime`), cause, evidence and next action. Doctor includes the root route
+or a static route it can match to the checkout. Ambiguous page failures
+retain an unknown cause. Check missing inputs separately from failed service
+requests. A successful SWC download leaves runtime database requirements
+unchanged. Doctor never enables a proxy or contacts the service.
+See the [isolated replays](spikes/page-failures-0.9.1.md).
+
 | Cause | What to check |
 | --- | --- |
 | `network` | Check access from the failing stage. Verify DNS, certificate trust and the approved proxy or cache. A successful package install can precede a blocked Node fetch. |
